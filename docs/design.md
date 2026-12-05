@@ -4,9 +4,9 @@ Status: **Draft** · Last updated: 2026-12-05
 
 GitDB is a distributed Git storage service for a single region holding tens of thousands of repositories. Repositories are stored as ordinary Git repositories on local NVMe, with three replicas each. Refs and replica state are kept in PostgreSQL, which is the only source of truth for what each repository contains.
 
-![Architecture](architecture.drawio.svg)
+![Architecture](architecture.drawio.png)
 
-> Diagram source: [`architecture.drawio`](architecture.drawio). Open it in draw.io Desktop, the VS Code draw.io extension, or app.diagrams.net.
+> Diagram source: [`architecture.drawio`](architecture.drawio). Open it in draw.io Desktop, the VS Code draw.io extension, or app.diagrams.net. The PNGs embed their diagram, so they open in draw.io too. Re-render with `make diagrams` (see [Diagrams](#diagrams)).
 
 ---
 
@@ -166,8 +166,20 @@ PostgreSQL must run with `synchronous_commit = on` and a non-empty `synchronous_
 
 The pack moves outside the database. PostgreSQL only ever sees ref commands.
 
+![Write path](diagrams/write-path.drawio.png)
+
+<details>
+<summary>Mermaid source (generates <code>diagrams/write-path.drawio</code>)</summary>
+
 ```mermaid
 sequenceDiagram
+    %% drawio: write-path
+    %% icon C laptop
+    %% icon R go
+    %% icon P postgresql
+    %% icon A git
+    %% icon B git
+    %% icon X git
     autonumber
     participant C as git client
     participant R as gitdb-router
@@ -208,6 +220,8 @@ sequenceDiagram
     R-->>C: report-status ok
     Note over X: lagging: reconciler heals node C later
 ```
+
+</details>
 
 ### 5.1 Steps in detail
 
@@ -365,3 +379,16 @@ Key metrics: push latency by phase (prepare, promote, commit, apply), replicas b
 4. **SHA-256 repos and interop** with SHA-1 clients.
 5. **Archival tier:** moving cold repos' packs to S3 and keeping `.idx`, the MIDX and the commit-graph local.
 6. **Deployment target:** Kubernetes with local PVs plus an operator, or bare metal with systemd.
+
+---
+
+## Diagrams
+
+Diagram sources are kept in the repository and rendered with scripts:
+
+| Source | Generated | How |
+|---|---|---|
+| `architecture.drawio` (hand-drawn) | `architecture.drawio.png` | `scripts/render-diagrams.sh` |
+| ` ```mermaid ` blocks in this doc | `diagrams/<name>.drawio` → `.drawio.png` | `scripts/mermaid2drawio.py`, then `scripts/render-diagrams.sh` |
+
+`make diagrams` runs both. For Mermaid diagrams, the Mermaid block is the source of truth: edit it rather than the generated `.drawio`, which gets overwritten. Vendor icons live in `docs/icons/` and are attached to participants with `%% icon <participant> <icon>` directives.
