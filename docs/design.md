@@ -306,7 +306,9 @@ Pool replicas are not tracked by generation. Pool contents are a superset that's
 
 ---
 
-## 9. gRPC surface (gitdb-node)
+## 9. Node API and transport
+
+### 9.1 Node API (gitdb-node)
 
 ```proto
 service Node {
@@ -324,6 +326,70 @@ service Node {
 ```
 
 All RPCs that change state are idempotent, keyed by `txid` or `(repo, generation)`. They carry a **fencing token**: the repo's `generation` or the txid. A late or duplicate message is a no-op, never a regression.
+
+### 9.2 Transport
+
+**Client-facing transport is fixed by git.** Clients speak SSH, smart HTTP (HTTP/1.1 or HTTP/2 through libcurl) and `git://`. Git's `http.version` setting doesn't offer HTTP/3, so QUIC is not an option toward clients. The router terminates SSH and HTTPS, and everything after that is internal.
+
+**Internal traffic comes in two kinds** with opposite needs:
+
+| Class | RPCs | Size | Sensitive to |
+|---|---|---|---|
+| Control | `Promote`, `Abort`, `Apply`, `Heal`, `RunHooks`, `CreateRepo`, `RunMaintenance` | bytes to KB | latency (p99) |
+| Bulk | `Prepare` (pack tee), `UploadPack`, `InternalFetch` | up to GiB | throughput |
+
+**v1: gRPC over HTTP/2 (TLS 1.3, mTLS between services).** It is mature in Go and comes with deadlines, cancellation, retries, health checks, interceptors for auth and metrics, and tooling such as `grpcurl`. Its known weaknesses for this mix, and the mitigations v1 ships with:
+
+1. **TCP head-of-line blocking.** Every stream on a connection shares one TCP byte stream, so a lost packet stalls an `Apply` behind a multi-GiB tee. *Mitigation:* separate gRPC connections for control and bulk traffic to each peer (`ClientConn` per class), so control RPCs never queue behind bulk bytes.
+2. **Flow-control windows.** If the default windows aren't tuned, they cap per-stream throughput. grpc-go adjusts the window from measured bandwidth by default. *Mitigation:* set `InitialWindowSize` and `InitialConnWindowSize` explicitly on the bulk connections and benchmark them.
+3. **Copies per message.** Packs carried as protobuf `bytes` chunks cost allocations and copies. *Mitigation:* 1 MiB chunks, pooled buffers, and a pass-through codec on the bulk services, so `UploadPack` and `InternalFetch` carry raw git pkt-line bytes without re-framing.
+
+**Transport is hidden behind an interface.** Router, reconciler and node code depend on `transport.NodeClient`, never on gRPC types. Swapping the transport later changes one package.
+
+```go
+package transport
+
+// NodeClient is everything callers need from a storage node.
+// Implementations: grpc (v1), and possibly quic/http3 later.
+type NodeClient interface {
+    // Control plane: small, idempotent, fenced by txid or generation.
+    Promote(ctx context.Context, repo RepoID, tx TxID) error
+    Abort(ctx context.Context, repo RepoID, tx TxID) error
+    Apply(ctx context.Context, repo RepoID, gen Generation) error
+    Heal(ctx context.Context, repo RepoID, target Generation, sibling NodeID) error
+    RunHooks(ctx context.Context, repo RepoID, tx TxID) (HookResult, error)
+
+    // Bulk plane: raw byte streams, so the transport never re-frames packs.
+    Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error) // write pack, then Close() returns PREPARED
+    UploadPack(ctx context.Context, repo RepoID) (io.ReadWriteCloser, error)
+    InternalFetch(ctx context.Context, repo RepoID) (io.ReadWriteCloser, error)
+}
+
+type PackWriter interface {
+    io.Writer
+    // CloseAndVerify ends the stream and waits for the node's verdict.
+    CloseAndVerify() (Prepared, error)
+}
+```
+
+**Candidate later: QUIC.** If the benchmarks below show a need, the preferred route is **ConnectRPC (`connect-go`) over `quic-go`'s `http3` transport**. connect-go runs on any `net/http` transport, so the protobuf schemas, streaming and interceptors carry over. Bidirectional streaming over HTTP/3 must be verified end to end before committing to it. Hand-rolled framing on raw QUIC streams is out of scope. Git pkt-line already frames the bulk paths, and we'd be re-implementing gRPC's deadline, cancellation and retry behaviour.
+
+| | gRPC / HTTP/2 / TCP | Connect / HTTP/3 / QUIC |
+|---|---|---|
+| Head-of-line blocking | per connection (mitigated by splitting control and bulk) | none across streams |
+| Flow control | per stream + per connection (tune windows) | per stream + per connection |
+| CPU per byte | lowest (kernel TCP, TSO, optional kTLS) | higher (userspace, GSO/GRO helps) |
+| `sendfile` / zero-copy | possible | no |
+| Ops | TCP everywhere, mature tooling | UDP through firewalls/LBs, weaker tooling |
+| Go ecosystem | grpc-go (mature) | quic-go (mature), connect-go (mature), the combination less proven |
+
+**Criteria for revisiting the transport.** Benchmark on production-shaped hardware: a 2 GiB tee to 3 replicas while running 500 concurrent small pushes and 200 concurrent clones. Switch to QUIC only if, after the v1 mitigations, at least one of these holds:
+
+- `Apply` p99 latency during a large tee exceeds **2×** its idle p99, and the cause is traced to transport queueing, not to fsync or CPU.
+- Per-stream bulk throughput stays below **70%** of link rate, and the bottleneck is the transport, not `index-pack` CPU or disk.
+- The deployment grows across zones with measurable packet loss (≥ 0.1%), since TCP head-of-line blocking gets worse with loss.
+
+Our expectation is that fsync, `index-pack` CPU and disk bandwidth bind long before the transport does. The point of the interface is to make that a measurement, not a debate.
 
 ---
 
@@ -366,8 +432,11 @@ Replication factor is 3 and Q = 2.
 | `maint_workers_per_disk` | 2 |
 | Max pack input size | 2 GiB (configurable per repo) |
 | Git version on nodes | ≥ 2.45 (reftable, geometric repack, cruft packs, MIDX bitmaps) |
+| Internal transport | gRPC/HTTP2, mTLS; separate control and bulk `ClientConn` per peer |
+| Bulk chunk size | 1 MiB (pooled buffers) |
+| Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 
-Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, and maintenance queue depth.
+Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, and control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §9.2).
 
 ---
 
