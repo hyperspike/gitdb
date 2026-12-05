@@ -251,7 +251,11 @@ sequenceDiagram
 
 1. **Admission.** The router authenticates the user, resolves `path → repo_id`, and loads the healthy replicas with `applied_generation = repos.generation`. If fewer than **Q** are current (Q = 2 of 3 by default), the push is rejected with a retryable error and the reconciler is nudged.
 2. **Advertisement.** The router builds the `receive-pack` ref advertisement from the `refs` table, not from any replica. The router is the receive-pack server. It parses pkt-line commands, capabilities (`report-status`, `side-band-64k`, `atomic`, `push-options`, `quiet`, `object-format`), push options and push certificates.
-3. **Tee.** The router hashes the incoming pack stream and fans it out over gRPC client-streams to every current replica, with bounded buffers. A slow replica is dropped from the transaction once its buffer fills, without stalling the client. It is healed later.
+3. **Tee.** The router hashes the incoming pack stream and fans it out over gRPC client-streams to every current replica. Each chunk is read once and shared by all replicas (ref-counted, pooled). Buffering is bounded at two levels:
+   - **Per replica** (`tee_replica_buffer`, default 8 MiB). A replica whose buffer stays full for `tee_drop_after` (default 5s) is dropped from the transaction without stalling the client, and healed later. If fewer than **Q** replicas remain, the push aborts with a retryable error.
+   - **Router-wide** (`tee_buffer_budget`, default 1 GiB, counted once per chunk regardless of fan-out). Each chunk acquires budget before it is read from the client socket and releases it when the last replica has sent it. When the budget is exhausted the router simply stops reading, and TCP backpressure slows the clients. A new push waits up to `admission_wait` (default 10s) for its first chunk of budget, then is rejected with a retryable error.
+
+   The per-replica limit alone does not bound memory: it scales with concurrent pushes × replicas. In the [tee spike](spike-router-tee.md), 64 concurrent pushes with 64 MiB per-replica buffers took the router to 1.5–1.8 GiB RSS. Larger buffers only let the router read further ahead of the disks. They do not raise sustained throughput.
 4. **Prepare (on each node), inside `incoming/<txid>/`:**
    - `GIT_OBJECT_DIRECTORY=incoming/<txid>`, `GIT_ALTERNATE_OBJECT_DIRECTORIES=<repo>/objects`
    - `git index-pack --strict --fix-thin --stdin` (with a `--max-input-size` limit)
@@ -441,6 +445,12 @@ service Node {
 }
 ```
 
+**Two listeners.** A node serves the control RPCs (`Promote`, `Abort`, `Apply`, `Heal`, `RunHooks`, `CreateRepo`, `RunMaintenance`) and the bulk RPCs (`Prepare`, `UploadPack`, `InternalFetch`) on separate ports, each with its own gRPC server. Splitting connections on the client side (§10.2) is not enough. In the [tee spike](spike-router-tee.md), a no-op `Apply` on its own connection still saw p99 in the hundreds of milliseconds, and once seconds, while the node was busy with fsync-heavy Prepares. The node process itself was starved, not the transport. So on the node:
+
+- Control handlers never wait on a bulk-plane lock, worker pool or queue. The per-repo lock that `Apply` takes (§5.1 step 8) is never held across a bulk operation.
+- Bulk work is admission-controlled: at most `prepare_workers_per_disk` concurrent `index-pack`/connectivity checks per disk. Excess `Prepare` streams wait at the bulk listener, where the router's flow control absorbs them.
+- `git` subprocesses for the bulk plane and maintenance run in a cgroup with a lower `io.weight` and `cpu.weight` than the node process, so the small fsyncs of `update-ref` and the PostgreSQL CAS are not queued behind multi-GiB pack writes on the same device.
+
 All RPCs that change state are idempotent, keyed by `txid` or `(repo, generation)`. They carry a **fencing token**: the repo's `generation` or the txid. A late or duplicate message is a no-op, never a regression.
 
 ### 10.2 Transport
@@ -456,7 +466,7 @@ All RPCs that change state are idempotent, keyed by `txid` or `(repo, generation
 
 **v1: gRPC over HTTP/2 (TLS 1.3, mTLS between services).** It is mature in Go and comes with deadlines, cancellation, retries, health checks, interceptors for auth and metrics, and tooling such as `grpcurl`. Its known weaknesses for this mix, and the mitigations v1 ships with:
 
-1. **TCP head-of-line blocking.** Every stream on a connection shares one TCP byte stream, so a lost packet stalls an `Apply` behind a multi-GiB tee. *Mitigation:* separate gRPC connections for control and bulk traffic to each peer (`ClientConn` per class), so control RPCs never queue behind bulk bytes.
+1. **TCP head-of-line blocking.** Every stream on a connection shares one TCP byte stream, so a lost packet stalls an `Apply` behind a multi-GiB tee. *Mitigation:* separate gRPC connections for control and bulk traffic to each peer (`ClientConn` per class), so control RPCs never queue behind bulk bytes. They connect to separate listeners on the node (§10.1), because a shared server process is the next place control can queue.
 2. **Flow-control windows.** If the default windows aren't tuned, they cap per-stream throughput. grpc-go adjusts the window from measured bandwidth by default. *Mitigation:* set `InitialWindowSize` and `InitialConnWindowSize` explicitly on the bulk connections and benchmark them.
 3. **Copies per message.** Packs carried as protobuf `bytes` chunks cost allocations and copies. *Mitigation:* 1 MiB chunks, pooled buffers, and a pass-through codec on the bulk services, so `UploadPack` and `InternalFetch` carry raw git pkt-line bytes without re-framing.
 
@@ -501,7 +511,7 @@ type PackWriter interface {
 
 **Criteria for revisiting the transport.** Benchmark on production-shaped hardware: a 2 GiB tee to 3 replicas while running 500 concurrent small pushes and 200 concurrent clones. Switch to QUIC only if, after the v1 mitigations, at least one of these holds:
 
-- `Apply` p99 latency during a large tee exceeds **2×** its idle p99, and the cause is traced to transport queueing, not to fsync or CPU.
+- `Apply` p99 latency during a large tee exceeds **2×** its idle p99, and the cause is traced to transport queueing, not to fsync or CPU. This needs routers and nodes on separate hosts. On a single shared VM the tee spike exceeded 2× for both Go and Rust purely from CPU and I/O contention ([spike-router-tee.md](spike-router-tee.md)).
 - Per-stream bulk throughput stays below **70%** of link rate, and the bottleneck is the transport, not `index-pack` CPU or disk.
 - The deployment grows across zones with measurable packet loss (≥ 0.1%), since TCP head-of-line blocking gets worse with loss.
 
@@ -539,6 +549,7 @@ Replication factor is 3 and Q = 2.
 | F22 | Archive corrupt (checksum mismatch on rehydrate) | — | Rehydrate from the backup chain at `archived_generation` instead, which I6 guarantees exists and is verified. | I6 |
 | F23 | Compromised node tries to delete backups | — | Its write-only credentials can't delete, and object lock blocks deletes for the retention period. | — |
 | F24 | Bad force-push or repo deletion replicated to all replicas | Valid but unwanted state | Restore from a backup as a forward push (§9.2). | I4 (generation never rewinds) |
+| F25 | Router tee buffer budget exhausted (many large pushes at once) | Pushes in flight slowed by TCP backpressure; new pushes waiting for admission | New pushes past `admission_wait` get a retryable error. Nothing is buffered beyond `tee_buffer_budget`. | Nothing committed for rejected pushes |
 
 ---
 
@@ -558,6 +569,10 @@ Replication factor is 3 and Q = 2.
 | Git version on nodes | ≥ 2.45 (reftable, geometric repack, cruft packs, MIDX bitmaps) |
 | Internal transport | gRPC/HTTP2, mTLS; separate control and bulk `ClientConn` per peer |
 | Bulk chunk size | 1 MiB (pooled buffers) |
+| `tee_replica_buffer` / `tee_drop_after` | 8 MiB / 5s |
+| `tee_buffer_budget` / `admission_wait` | 1 GiB per router / 10s |
+| Node listeners | separate control and bulk ports |
+| `prepare_workers_per_disk` | 4 |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
 | Backup retention (object lock) | 30d |
@@ -566,7 +581,7 @@ Replication factor is 3 and Q = 2.
 | `rehydrate_wait` (v2) | 60s |
 | `bundle_uri_min_clones` / `bundle_uri_max_lag` (v2) | 100 per day / 500 generations or 1d |
 
-Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, backup age per repo (the RPO alert), restore-test failures, rehydrations per hour and their duration, and control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §10.2).
+Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, backup age per repo (the RPO alert), restore-test failures, router tee buffer bytes in use and admission wait time, node bulk-queue depth, rehydrations per hour and their duration, and control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §10.2).
 
 ---
 

@@ -71,6 +71,6 @@ These apply to the design whichever language is used.
 
 ## Follow-ups
 
-- [ ] Add a router-wide buffered-bytes budget to design.md §5.1 (finding 1).
-- [ ] Add a separate control listener for gitdb-node to design.md §10.1–10.2 (finding 2).
+- [x] Add a router-wide buffered-bytes budget to design.md §5.1 (finding 1): `tee_buffer_budget`, `tee_replica_buffer` down to 8 MiB, failure mode F25.
+- [x] Add a separate control listener for gitdb-node to design.md §10.1–10.2 (finding 2), with bulk admission and cgroup I/O weighting for `git` subprocesses.
 - [ ] Re-run `spike/router-tee` on multi-host Linux hardware as the first pass of the §10.2 transport benchmark.
