@@ -93,3 +93,5 @@ To get most of Rust's safety benefits in Go:
 ## 7. Optional time-boxed spike
 
 If the team wants evidence rather than judgment: spend one week building only the router's tee path (receive a pack over HTTP, copy it to 3 sinks over gRPC with fsync on the far side) in Go and in Rust. Compare throughput, p99 for a concurrent control RPC, RSS, and lines of code and time spent. Decide only if Rust wins by a margin large enough to pay for the velocity criteria above. My expectation is that it won't, because the disk and `git` dominate.
+
+**Result (2026-12-05):** done. Rust did not win by a margin; Go stays. Go had higher router-bound throughput (+35–38%). Rust had a smaller baseline RSS (4 vs 23 MiB) and a 25–30% lower control p99 when the router was the bottleneck. Under fsync the disk dominated and the two were within noise. The spike also surfaced two language-independent design gaps: a router-wide buffer budget, and isolating node control RPCs. See [spike-router-tee.md](spike-router-tee.md).

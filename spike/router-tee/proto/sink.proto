@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package gitdb.spike.v1;
+
+option go_package = "github.com/hyperspike/gitdb/spike/routertee/sinkpb";
+
+// Sink is a stripped-down gitdb-node: just the tee target (Prepare) and one
+// control RPC (Apply) so we can measure control latency under bulk load.
+service Sink {
+  // First message is a header, then raw pack chunks.
+  rpc Prepare(stream PrepareRequest) returns (PrepareResponse);
+  rpc Apply(ApplyRequest) returns (ApplyResponse);
+}
+
+enum Mode {
+  MODE_FSYNC = 0;   // write to incoming/<txid>.pack, fsync file + dir
+  MODE_WRITE = 1;   // write, no fsync
+  MODE_DISCARD = 2; // hash only; isolates router + transport cost
+}
+
+message PrepareHeader {
+  string txid = 1;
+  string repo = 2;
+  Mode mode = 3;
+}
+
+message PrepareRequest {
+  oneof msg {
+    PrepareHeader header = 1;
+    bytes chunk = 2;
+  }
+}
+
+message PrepareResponse {
+  bytes sha256 = 1;
+  uint64 bytes = 2;
+}
+
+message ApplyRequest {
+  string repo = 1;
+  uint64 generation = 2;
+}
+
+message ApplyResponse {
+  uint64 generation = 1;
+}
