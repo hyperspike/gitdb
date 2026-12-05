@@ -1,12 +1,12 @@
 # Implementation language: Go vs Rust vs V
 
-Status: **Proposed** · Last updated: 2026-12-05 · Context: [design.md](design.md)
+Status: **Accepted** · Last updated: 2026-12-05 · Context: [design.md](design.md)
 
 ## Decision
 
-**Go** for all three services (router, node, reconciler). The CPU-heavy pack work stays in the `git` binary.
+**Go only**, for all three services (router, node, reconciler) and any helper tools. The CPU-heavy pack work stays in the `git` binary. The project uses one language and one toolchain; we will not keep a Rust side-tool in reserve.
 
-**Rust** is the named fallback for one narrow case. If profiling ever shows that pack handling which used to run as a `git` subprocess must move inside our own process, a Rust tool built on gitoxide would be called the same way we call `git`, as a separate process. Nothing in v1 needs it.
+The [router tee spike](spike-router-tee.md) backs this up: Rust did not win by a margin that would pay for a second language in CI, release, hiring and code review.
 
 **V** is not a candidate for this system. It's too immature for the libraries we depend on and for a storage service that has to stay correct.
 
@@ -75,7 +75,7 @@ Scores run from 1 (poor) to 5 (excellent). The weights reflect this project's wo
 
 Revisit when any of these happens:
 
-1. **Pack handling moves in-process.** For example, we replace `git index-pack` or the connectivity check with something custom (deduplication, scanning for secrets as data streams through, inspecting packs without spawning a process). That's where gitoxide and Rust's performance matter. Build it as a standalone Rust binary called through `os/exec`, keeping the same process boundary we have with `git`.
+1. **Pack handling moves in-process.** For example, we replace `git index-pack` or the connectivity check with something custom (deduplication, scanning for secrets as data streams through, inspecting packs without spawning a process). Try it in Go first, keeping the `os/exec` process boundary so it can be swapped out. Revisit the language only if a profiled Go implementation can't keep up with `git` itself.
 2. **The §10.2 benchmark shows GC-driven tail latency** in the router that survives buffer pooling and `GOGC`/`GOMEMLIMIT` tuning.
 3. **Router memory becomes a meaningful cost** at our connection counts.
 4. **State-machine bugs escape to production** despite the linters and property tests. That would be evidence that the type system's guarantees are worth the velocity cost.

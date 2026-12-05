@@ -4,7 +4,7 @@ Status: **Done** · Run: 2026-12-05 · Plan: [language-evaluation.md §7](langua
 
 ## Verdict
 
-**Stay with Go.** Rust did not win by a margin that would pay for the velocity criteria. On the router-bound scenarios (sinks discard), Go moved **38% more bytes on a single 2 GiB tee** (1593 vs 1151 MiB/s) and **35% more on 64 concurrent pushes**, at about the same CPU per GiB. Rust used **far less memory when idle or on a single stream** (4 vs 23 MiB idle, 43 vs 124 MiB during a 2 GiB tee) and had **somewhat lower `Apply` p99 when the router itself was the bottleneck** (7.6 vs 10.5 ms, 85 vs 116 ms).
+**Stay with Go, and only Go.** No Rust fallback is kept in reserve (see [language-evaluation.md](language-evaluation.md#decision)). Rust did not win by a margin that would pay for the velocity criteria. On the router-bound scenarios (sinks discard), Go moved **38% more bytes on a single 2 GiB tee** (1593 vs 1151 MiB/s) and **35% more on 64 concurrent pushes**, at about the same CPU per GiB. Rust used **far less memory when idle or on a single stream** (4 vs 23 MiB idle, 43 vs 124 MiB during a 2 GiB tee) and had **somewhat lower `Apply` p99 when the router itself was the bottleneck** (7.6 vs 10.5 ms, 85 vs 116 ms).
 
 On the fsync scenarios, which are closer to production, the disk dominated. Run-to-run spread was larger than the gap between languages. That is what §7 predicted.
 
