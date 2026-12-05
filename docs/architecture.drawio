@@ -1,6 +1,6 @@
 <mxfile>
   <diagram id="wr0MlcgDhs7OwWjfJ3g3" name="Page-1">
-    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" page="1" pageWidth="1240" pageHeight="700" background="#FFFFFF">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" page="1" pageWidth="1240" pageHeight="840" background="#FFFFFF">
   <root>
     <mxCell id="0"/>
     <mxCell id="1" parent="0"/>
@@ -136,9 +136,23 @@
       
     <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="870" y="650"/><mxPoint x="1100" y="650"/></Array></mxGeometry></mxCell>
 
+    <!-- Object storage -->
+    <mxCell id="s3" value="Object storage &lt;span style=&quot;font-weight:normal;font-size:11px&quot;&gt;(S3-compatible · versioned · object lock)&lt;/span&gt;" style="rounded=1;arcSize=6;html=1;whiteSpace=wrap;fillColor=#F1F7E7;strokeColor=#7AA116;verticalAlign=top;fontStyle=1;fontSize=13;spacingTop=6;" vertex="1" parent="1">
+      <mxGeometry x="540" y="700" width="660" height="110" as="geometry"/>
+    </mxCell>
+    <mxCell id="s3_icon" value="" style="sketch=0;outlineConnect=0;gradientColor=none;fillColor=#7AA116;strokeColor=none;dashed=0;html=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.bucket_with_objects;" vertex="1" parent="1">
+      <mxGeometry x="565" y="735" width="58" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="s3_txt" value="repo backup bundles · PG base backups + WAL (WAL-G / pgBackRest) &lt;b&gt;(v1)&lt;/b&gt;&lt;br&gt;cold-repo archives · bundle-URI clone bundles &lt;b&gt;(v2)&lt;/b&gt;&lt;br&gt;&lt;i&gt;never on the git hot path&lt;/i&gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#333333;" vertex="1" parent="1">
+      <mxGeometry x="645" y="735" width="400" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="e_backup" value="bundles · archives (async)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;strokeWidth=2;dashed=1;strokeColor=#7AA116;fontColor=#5B7A10;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.2;exitY=1;exitDx=0;exitDy=0;entryX=0.4;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="nodeB" target="s3">
+      <mxGeometry x="0.3" relative="1" as="geometry"><mxPoint as="offset"/></mxGeometry>
+    </mxCell>
+
     <!-- Legend -->
-    <mxCell id="legend" value="&lt;b&gt;Legend&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#1F6FD1&quot;&gt;━━ write path (push)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#2E9E44&quot;&gt;━━ read path (fetch / clone)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#B07800&quot;&gt;━━ healing / reconciliation&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#336791&quot;&gt;╍╍ metadata update&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Commit point = ④ PG CAS.&lt;br&gt;Objects promoted before refs (I1).&lt;/span&gt;" style="rounded=1;arcSize=6;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=10;fontSize=11;fillColor=#FFFFFF;strokeColor=#BBBBBB;" vertex="1" parent="1">
-      <mxGeometry x="40" y="60" width="210" height="160" as="geometry"/>
+    <mxCell id="legend" value="&lt;b&gt;Legend&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#1F6FD1&quot;&gt;━━ write path (push)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#2E9E44&quot;&gt;━━ read path (fetch / clone)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#B07800&quot;&gt;━━ healing / reconciliation&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#5B7A10&quot;&gt;╍╍ backup / archive (async)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#336791&quot;&gt;╍╍ metadata update&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Commit point = ④ PG CAS.&lt;br&gt;Objects promoted before refs (I1).&lt;/span&gt;" style="rounded=1;arcSize=6;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=10;fontSize=11;fillColor=#FFFFFF;strokeColor=#BBBBBB;" vertex="1" parent="1">
+      <mxGeometry x="40" y="60" width="210" height="175" as="geometry"/>
     </mxCell>
   </root>
 </mxGraphModel>

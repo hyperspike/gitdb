@@ -19,12 +19,15 @@ GitDB is a distributed Git storage service for a single region holding tens of t
 - Every fetch after a push sees that push (read-your-writes).
 - Reads are served by unmodified `git upload-pack` against a local repository, so upstream Git performance work (multi-pack-index, commit-graph, bitmaps, protocol v2) comes for free.
 - Few moving parts to operate: stateless Go services, one HA PostgreSQL cluster, and storage nodes.
+- Point-in-time recovery of any repository, independent of the replicas, from backups in object storage (§9.2).
 
 **Non-goals (v1)**
 
 - Running across regions or availability zones with locality-aware placement.
-- Serving millions of repositories. That scale changes the metadata design (see §12).
-- Git LFS, tiering cold packs to object storage, and a server-side merge or edit API.
+- Serving millions of repositories. That scale changes the metadata design (see §13).
+- Git LFS and a server-side merge or edit API.
+- Cold-repo archival and bundle-URI clone offload. These are designed in §9.3–§9.4 but ship in v2.
+- Moving individual packs of a hot repository to object storage (§9.5).
 - Replacing `git` with a library for pack handling.
 
 ---
@@ -35,8 +38,9 @@ GitDB is a distributed Git storage service for a single region holding tens of t
 |---|---|---|---|
 | **gitdb-router** | Go | stateless | Terminates SSH/HTTPS Git traffic, authenticates and authorizes, acts as the server side of `receive-pack`, tees pack streams to replicas, runs the ref CAS transaction, and routes reads. |
 | **gitdb-node** | Go + `git` binary | local NVMe | gRPC daemon on each storage node. Stages and indexes packs, checks connectivity, moves objects into the repo, applies ref updates locally, serves `upload-pack`, and runs maintenance. |
-| **gitdb-reconciler** | Go | stateless (leader-elected through a PG advisory lock) | Heals lagging replicas, places new replicas, and schedules maintenance and pool syncs. |
+| **gitdb-reconciler** | Go | stateless (leader-elected through a PG advisory lock) | Heals lagging replicas, places new replicas, and schedules maintenance, pool syncs, backups and archival. |
 | **PostgreSQL** | PG 16+, Patroni | primary + synchronous standby | Holds refs, the ref log, the repository generation, replica sets, transactions and node membership. |
+| **Object storage** | S3-compatible (S3, R2, MinIO) | versioned bucket, object lock | Holds repo backup bundles, PG base backups and WAL, cold-repo archives (v2), and bundle-URI bundles (v2). Never on the hot read or write path. |
 
 Storage nodes use XFS on local NVMe. Repositories use the **reftable** ref backend (Git ≥ 2.45), so a multi-ref update is atomic on disk.
 
@@ -51,13 +55,14 @@ Storage nodes use XFS on local NVMe. Repositories use the **reftable** ref backe
 
 ## 3. Invariants
 
-The whole design exists to keep these true. Every failure case in §10 has to preserve them.
+The whole design exists to keep these true. Every failure case in §11 has to preserve them.
 
-- **I1 (objects before refs).** PostgreSQL commits a ref update to commit `C` only after a quorum of replicas has durably moved every object reachable from `C` into the live object store.
+- **I1 (objects before refs).** PostgreSQL commits a ref update to commit `C` only after a quorum of replicas has durably moved every object reachable from `C` into the live object store. For an archived repo (§9.3), the verified archive at `archived_generation` takes the place of the replica quorum.
 - **I2 (no premature advertisement).** A replica reports `applied_generation = N` only once its local refs exactly match PostgreSQL's refs at generation `N` and it holds every object those refs reach.
 - **I3 (fresh reads only).** Reads are routed only to replicas whose `applied_generation` is at least the generation the client has already seen. By default that means `= repos.generation`.
 - **I4 (monotonic, ordered apply).** A replica's `applied_generation` only ever increases, one step at a time (`N-1 → N`) or by an explicit heal jump. Each step is a compare-and-swap in PostgreSQL.
 - **I5 (safe pruning).** An object is pruned only on a replica that is current (`applied_generation = repos.generation`), and only once it has been unreachable for longer than `prune_grace` (default 14 days, and always longer than the maximum transaction lifetime).
+- **I6 (two copies before one).** A repo's local replicas are only dropped for archival after a verified backup *and* a verified archive both exist at the same generation. Every committed generation therefore exists in at least two independent places.
 
 Objects that exist but nothing references are always safe. Refs that point at missing objects are corruption. Every ordering decision in this document follows from that asymmetry.
 
@@ -88,6 +93,11 @@ CREATE TABLE repos (
   generation     bigint NOT NULL DEFAULT 0,         -- bumped on every committed ref change
   head           text NOT NULL DEFAULT 'refs/heads/main',
   read_only      boolean NOT NULL DEFAULT false,
+  tier           text NOT NULL DEFAULT 'hot'
+                 CHECK (tier IN ('hot','archiving','archived','rehydrating')),  -- §9.3
+  archived_generation bigint,                      -- set while tier = 'archived'
+  archive_key    text,                             -- s3 prefix of the committed archive
+  last_access_at timestamptz NOT NULL DEFAULT now(),  -- updated lazily (at most hourly) by routers
   created_at     timestamptz NOT NULL DEFAULT now(),
   deleted_at     timestamptz
 );
@@ -108,6 +118,20 @@ CREATE TABLE ref_log (
   pusher        text   NOT NULL,
   committed_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (repo_id, generation)
+);
+
+-- Backup bundles in object storage (§9.2). A chain is one full bundle plus the incrementals on top of it.
+CREATE TABLE backups (
+  repo_id          bigint NOT NULL REFERENCES repos(id),
+  generation       bigint NOT NULL,                -- refs in the bundle = PG refs at this generation
+  kind             text   NOT NULL CHECK (kind IN ('full','incremental')),
+  base_generation  bigint,                         -- incremental only
+  object_key       text   NOT NULL,
+  sha256           bytea  NOT NULL,
+  bytes            bigint NOT NULL,
+  verified_at      timestamptz,                    -- last successful restore test
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (repo_id, generation, kind)
 );
 
 CREATE TABLE replicas (
@@ -276,6 +300,8 @@ The reconciler is a single active instance, holding `pg_advisory_lock(gitdb_reco
 
 **Maintenance and pool scheduling.** See §8.
 
+**Backups, archival and bundle publishing.** See §9. It schedules backups and restore tests (v1), and drives the archival and rehydration state machine and bundle-URI refreshes (v2).
+
 ---
 
 ## 8. Maintenance and object pools
@@ -306,9 +332,99 @@ Pool replicas are not tracked by generation. Pool contents are a superset that's
 
 ---
 
-## 9. Node API and transport
+## 9. Object storage
 
-### 9.1 Node API (gitdb-node)
+Object storage is never on git's hot path. Git reads packs randomly: it memory-maps `.idx` files and follows delta chains through `.pack` files, so a single clone turns into thousands of small reads that depend on each other. At 20–100 ms per S3 range request that ruins clone latency. A FUSE mount (s3fs, mountpoint-s3) under the repos is worse still: a page fault on a memory-mapped pack stalls `upload-pack` on S3, or kills it with SIGBUS. So object storage gets exactly three jobs, none of them in the request path:
+
+| Use | Purpose | Ships |
+|---|---|---|
+| Backups (§9.2) | Disaster recovery and point-in-time restore of a repo | **v1** |
+| Cold-repo archival (§9.3) | Cut NVMe cost for repos nobody touches | v2 |
+| Bundle URIs (§9.4) | Move clone bandwidth off the storage nodes | v2 |
+
+### 9.1 Bucket layout and access
+
+```
+s3://<bucket>/
+  repos/<repo_id>/backups/<generation>-full.bundle
+  repos/<repo_id>/backups/<generation>-incr-<base_generation>.bundle
+  repos/<repo_id>/archive/<generation>/        # pack-*.pack, .idx, .bitmap, commit-graph, refs.json, manifest.json
+  pools/<pool_id>/archive/<generation>/
+  bundle-uri/<repo_id>/<generation>.bundle     # v2
+  pg/                                           # managed by pgBackRest / WAL-G
+```
+
+- **Immutable keys.** Every key contains the generation and is written once. Nothing is updated in place.
+- **The manifest is the commit marker.** `manifest.json` (refs, object format, generation, sha256 and size of every file) is uploaded last. A prefix without a manifest is garbage, and a lifecycle rule expires it after 7 days.
+- **Least-privilege credentials.** Storage nodes get credentials that can only `PutObject` under `repos/` and `pools/`. Restore and rehydration use separate read credentials, and only the reconciler can delete. Bucket versioning plus object lock (compliance mode, set to the backup retention) means a compromised node, or a bug, cannot destroy backups.
+
+### 9.2 Backups (v1)
+
+Three replicas protect against losing a disk. They do not protect against a bad force-push, a deleted repo, or a bug that every replica faithfully applies. Backups do.
+
+- **Scheduling.** The reconciler schedules an incremental bundle for any repo whose `generation` has moved since its last backup, at most once per `backup_interval` (default 1h). It schedules a full bundle every `backup_full_interval` (7d) or once an incremental chain gets longer than 24.
+- **Consistent snapshots without a long lock.** A *current* replica (`applied_generation = repos.generation = G`) briefly takes the per-repo lock and reads its local refs. By I2 these equal PostgreSQL's refs at G. It releases the lock and then runs `git bundle create` from exactly those tips. Incrementals pass the previous backup's tips as negative refs (`^<oid>`). Objects are immutable, and I5 means nothing reachable can be pruned, so Applies that land while the bundle is being built don't matter.
+- **Upload and record.** Upload with a checksum (S3 `x-amz-checksum-sha256`), then insert the `backups` row. The row is written only after the upload succeeds.
+- **PostgreSQL.** Continuous WAL archiving plus nightly base backups (pgBackRest or WAL-G) to `pg/`, giving PITR for refs, `ref_log` and all metadata.
+- **Restoring a repo** is an ordinary push:
+  1. Pick the chain covering the target generation.
+  2. Fetch the bundles into a fresh quarantine on Q nodes.
+  3. Promote.
+  4. Run a ref CAS transaction that sets refs to the bundle's refs.
+
+  The generation therefore moves forward (`N+1`), never back, which keeps I4 intact, and the `ref_log` records the entry as `pusher = 'restore:<backup generation>'`. Restoring a deleted repo is the same, into a new `repos` row.
+- **Verification.** A daily job restores a random sample (1% of repos, at least 20) into a scratch area, runs `git bundle verify` and `git fsck --connectivity-only`, compares refs with `backups.generation`, and stamps `verified_at`. An unverified backup does not count for I6.
+- **RPO and RTO.** Losing all three replicas loses at most `backup_interval` of pushes for that repo, and the PG WAL still records which refs were lost. RTO for a single repo is bundle download time plus `index-pack`.
+
+### 9.3 Cold-repo archival (v2)
+
+Most repositories are cold. An archived repo keeps all of its metadata and refs in PostgreSQL, but its objects live only in object storage until someone touches it.
+
+```
+          last_access < now − archive_after                manifest + backup verified,
+ hot ───────────────────────────────────────▶ archiving ──────────────────────────────▶ archived
+  ▲                                              │       CAS generation unchanged          │
+  │            push bumped generation / timeout  │                                        │ any fetch,
+  └──────────────────────────────────────────────┘                                        │ push or admin op
+  ▲                                                                                       ▼
+  └──────────────────────────── replicas current, CAS tier ◀────────────────────── rehydrating
+```
+
+**Archiving (`hot → archiving → archived`):**
+
+1. The reconciler picks repos with `last_access_at < now() − archive_after` (default 90d) and runs `UPDATE repos SET tier='archiving' WHERE id=$r AND tier='hot'`, recording `G = generation`. Fork networks are archived as a unit: the pool only after all its members (§8.2).
+2. A current replica runs `git repack -a -d --write-bitmap-index` plus `git commit-graph write --reachable`, then uploads the pack, idx, bitmap, commit-graph and `refs.json` (refs at G) to `repos/<id>/archive/<G>/`, and the manifest last.
+3. The reconciler checks I6: there must be a verified backup at generation G, and the manifest's checksums must match a `HEAD` of every object. If not, it takes a backup first.
+4. Commit with a CAS: `UPDATE repos SET tier='archived', archived_generation=G, archive_key=$k WHERE id=$r AND tier='archiving' AND generation=G`. If a push landed in the meantime, `generation` has moved, the CAS fails, the repo goes back to `hot`, and the archive is orphaned and expired later.
+5. Replicas move to `removing`. Nodes delete the local copies after `archive_grace` (7d), which keeps un-archiving cheap and gives a safety window.
+
+Pushes are not blocked while a repo is `archiving`. They simply cancel the archival.
+
+**Rehydrating (`archived → rehydrating → hot`):**
+
+1. A fetch, push or admin call on an archived repo makes the router run `UPDATE repos SET tier='rehydrating' WHERE id=$r AND tier='archived'`. Exactly one router wins. The others just wait.
+2. The reconciler places RF replicas. One node downloads the archive into `incoming/`, checks every file against the manifest, moves it into place and sets its local refs from `refs.json`. The other nodes `InternalFetch` from it. Each replica then sets `applied_generation = archived_generation`, which equals `repos.generation` because archived repos cannot change.
+3. Once Q replicas are current: `UPDATE repos SET tier='hot' WHERE id=$r AND tier='rehydrating'`. The archive stays in S3. If the repo goes cold again with the generation unchanged, re-archiving is only a state flip, with no upload.
+4. **Client experience.** The router holds the connection for up to `rehydrate_wait` (60s). If the repo still isn't hot, it answers with a git `ERR` pkt-line (`repository is being restored from archive, retry shortly`), which git clients print verbatim.
+5. **Fork networks.** Rehydrating a member rehydrates its pool first. Member archives contain only the member's own objects (`repack -l`).
+
+### 9.4 Bundle URIs for clone offload (v2)
+
+For repos that are cloned often (over `bundle_uri_min_clones` per day), the reconciler publishes a full bundle at the current generation to `bundle-uri/<repo_id>/<G>.bundle`. The router then advertises it through protocol v2's `bundle-uri` command. The client downloads the bundle from object storage or a CDN, and then fetches only the recent changes from us.
+
+- **Private repos** only get per-request presigned URLs with a short TTL (5 min). Bundle URLs are never public unless the repo is public.
+- **Stale bundles are fine.** The client fetches the gap. Bundles are refreshed once the repo is more than `bundle_uri_max_lag` generations (default 500) or 1 day ahead of them.
+- **Client opt-in.** Current git releases need clients to opt in to bundles that the server advertises (`transfer.bundleURI`). Treat this as a speed-up for CI fleets and power users that we configure, not as capacity planning.
+
+### 9.5 Not supported: moving individual packs of a hot repo
+
+Moving the old base pack of a *hot* repo to S3 while keeping its `.idx` local is not supported. Git has no remote-pack support, and FUSE puts S3 on the read path (see the top of this section). The only sound route would be to make object storage a git *promisor remote*, with lazy fetch of missing objects behind a gateway, the way partial clone works. That is a research item (§13), not a v2 feature.
+
+---
+
+## 10. Node API and transport
+
+### 10.1 Node API (gitdb-node)
 
 ```proto
 service Node {
@@ -327,7 +443,7 @@ service Node {
 
 All RPCs that change state are idempotent, keyed by `txid` or `(repo, generation)`. They carry a **fencing token**: the repo's `generation` or the txid. A late or duplicate message is a no-op, never a regression.
 
-### 9.2 Transport
+### 10.2 Transport
 
 **Client-facing transport is fixed by git.** Clients speak SSH, smart HTTP (HTTP/1.1 or HTTP/2 through libcurl) and `git://`. Git's `http.version` setting doesn't offer HTTP/3, so QUIC is not an option toward clients. The router terminates SSH and HTTPS, and everything after that is internal.
 
@@ -393,7 +509,7 @@ Our expectation is that fsync, `index-pack` CPU and disk bandwidth bind long bef
 
 ---
 
-## 10. Failure modes
+## 11. Failure modes
 
 Replication factor is 3 and Q = 2.
 
@@ -415,10 +531,18 @@ Replication factor is 3 and Q = 2.
 | F14 | Disk loss on both promoted nodes before the third heals | **Push lost** | None. This is the RF3/Q2 trade-off. Per-repo `write_quorum=3` closes the window at the cost of write availability. | Documented limit |
 | F15 | Maintenance prune races an in-flight push | Promoted objects are new (mtime < grace) | Cruft expiration keeps them | I5 |
 | F16 | Reconciler leader dies | Advisory lock released | Another instance takes the lock. All loops are idempotent. | — |
+| F17 | Backup or archive upload dies midway | Objects under a prefix with no manifest or `backups` row | Ignored by readers, expired by the lifecycle rule. The repo stays `hot`, or goes back to it after a timeout. | Manifest is the commit marker |
+| F18 | Push while `archiving` | `generation` moves past G | The final archival CAS fails. The repo stays `hot` and the archive is orphaned. | I1, I6 |
+| F19 | Two routers try to rehydrate the same repo | — | The CAS `archived → rehydrating` lets exactly one win. The others wait. | — |
+| F20 | Node dies mid-rehydrate | Partial `incoming/` | The reconciler places another node. The partial download is swept. | I2 (no refs until verified) |
+| F21 | Object storage unavailable | — | Hot repos are unaffected. Archived repos are unavailable until it returns. Backups fall behind, and alerts fire on RPO. | Off the hot path by design |
+| F22 | Archive corrupt (checksum mismatch on rehydrate) | — | Rehydrate from the backup chain at `archived_generation` instead, which I6 guarantees exists and is verified. | I6 |
+| F23 | Compromised node tries to delete backups | — | Its write-only credentials can't delete, and object lock blocks deletes for the retention period. | — |
+| F24 | Bad force-push or repo deletion replicated to all replicas | Valid but unwanted state | Restore from a backup as a forward push (§9.2). | I4 (generation never rewinds) |
 
 ---
 
-## 11. Operational defaults
+## 12. Operational defaults
 
 | Setting | Default |
 |---|---|
@@ -435,18 +559,24 @@ Replication factor is 3 and Q = 2.
 | Internal transport | gRPC/HTTP2, mTLS; separate control and bulk `ClientConn` per peer |
 | Bulk chunk size | 1 MiB (pooled buffers) |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
+| `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
+| Backup retention (object lock) | 30d |
+| Restore-test sample | 1% of repos per day, at least 20 |
+| `archive_after` / `archive_grace` (v2) | 90d without access / 7d |
+| `rehydrate_wait` (v2) | 60s |
+| `bundle_uri_min_clones` / `bundle_uri_max_lag` (v2) | 100 per day / 500 generations or 1d |
 
-Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, and control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §9.2).
+Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, backup age per repo (the RPO alert), restore-test failures, rehydrations per hour and their duration, and control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §10.2).
 
 ---
 
-## 12. Open questions
+## 13. Open questions
 
 1. **Auth and policy:** how user identity is passed to the router (SSH keys and tokens), and whether policy hooks run as plug-in RPCs or as scripts on the primary.
 2. **Advertise refs on reads from PG?** Serving `ls-refs` from PostgreSQL and passing only `fetch` through to git would remove read freshness from the replicas entirely. It costs a custom upload-pack front-end, and `upload-pack` would need to accept wants it can't reach from its own refs.
 3. **Scaling past ~100k repos:** `ref_log` and `refs` partitioning, and moving reads of `replicas` to cache plus LISTEN/NOTIFY. Going beyond that is the point where per-repo Raft with a shared WAL becomes worth its cost.
 4. **SHA-256 repos and interop** with SHA-1 clients.
-5. **Archival tier:** moving cold repos' packs to S3 and keeping `.idx`, the MIDX and the commit-graph local.
+5. **Object storage:** which provider (S3, R2 or MinIO on-prem), whether to replicate the bucket to a second region for DR, and whether a promisor-remote design (§9.5) is ever worth it for very large hot repos.
 6. **Deployment target:** Kubernetes with local PVs plus an operator, or bare metal with systemd.
 
 ---
