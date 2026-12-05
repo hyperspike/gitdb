@@ -29,7 +29,7 @@
   mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
 
   // Docs listed in the nav; ?doc=<file> selects one.
-  const DOCS = ["design.md"];
+  const DOCS = ["design.md", "language-evaluation.md"];
   const file = new URLSearchParams(location.search).get("doc") || DOCS[0];
   document.getElementById("nav").innerHTML =
     DOCS.map(d => `<a href="?doc=${encodeURIComponent(d)}">${d}</a>`).join("") +

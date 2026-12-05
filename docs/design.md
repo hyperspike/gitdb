@@ -42,7 +42,7 @@ GitDB is a distributed Git storage service for a single region holding tens of t
 | **PostgreSQL** | PG 16+, Patroni | primary + synchronous standby | Holds refs, the ref log, the repository generation, replica sets, transactions and node membership. |
 | **Object storage** | S3-compatible (S3, R2, MinIO) | versioned bucket, object lock | Holds repo backup bundles, PG base backups and WAL, cold-repo archives (v2), and bundle-URI bundles (v2). Never on the hot read or write path. |
 
-Storage nodes use XFS on local NVMe. Repositories use the **reftable** ref backend (Git ≥ 2.45), so a multi-ref update is atomic on disk.
+All three services are written in Go. See [language-evaluation.md](language-evaluation.md) for the comparison with Rust and V. Storage nodes use XFS on local NVMe. Repositories use the **reftable** ref backend (Git ≥ 2.45), so a multi-ref update is atomic on disk.
 
 ```
 /var/lib/gitdb/
