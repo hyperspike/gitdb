@@ -38,6 +38,7 @@ GitDB is a distributed Git storage service for a single region holding tens of t
 |---|---|---|---|
 | **gitdb-router** | Go | stateless | Terminates SSH/HTTPS Git traffic, authenticates and authorizes, acts as the server side of `receive-pack`, tees pack streams to replicas, runs the ref CAS transaction, and routes reads. |
 | **gitdb-node** | Go + `git` binary | local NVMe | gRPC daemon on each storage node. Stages and indexes packs, checks connectivity, moves objects into the repo, applies ref updates locally, serves `upload-pack`, and runs maintenance. |
+| **Front door** | L4 LB: cloud NLB, HAProxy + keepalived, or MetalLB (§10.3) | per-deployment config only | Forwards SSH and HTTPS TCP to healthy routers, drains routers without breaking their connections, and preserves the client address. |
 | **gitdb-reconciler** | Go | stateless (leader-elected through a PG advisory lock) | Heals lagging replicas, places new replicas, and schedules maintenance, pool syncs, backups and archival. |
 | **PostgreSQL** | PG 16+, Patroni | primary + synchronous standby | Holds refs, the ref log, the repository generation, replica sets, transactions and node membership. |
 | **Object storage** | S3-compatible (S3, R2, MinIO) | versioned bucket, object lock | Holds repo backup bundles, PG base backups and WAL, cold-repo archives (v2), and bundle-URI bundles (v2). Never on the hot read or write path. |
@@ -78,6 +79,14 @@ CREATE TABLE nodes (
   last_heartbeat  timestamptz NOT NULL,
   capacity_bytes  bigint NOT NULL,
   used_bytes      bigint NOT NULL DEFAULT 0
+);
+
+-- HMAC keys for protocol v2 session tokens (§6, §10.3). Rotated by the reconciler.
+CREATE TABLE router_keys (
+  kid         text PRIMARY KEY,
+  secret      bytea NOT NULL,
+  not_before  timestamptz NOT NULL,
+  not_after   timestamptz NOT NULL
 );
 
 CREATE TABLE pools (
@@ -280,7 +289,7 @@ sequenceDiagram
 1. The router resolves the repo and picks a replica where `state='healthy'` and `applied_generation = repos.generation`. Among those it prefers the least loaded, with a stable hash on `repo_id` for page-cache locality.
 2. If no replica is current, which happens only in the short window after a commit, the router waits up to `read_wait` (default 2s) for one to catch up. If none does, it serves from the replica with the highest generation and logs a freshness violation metric.
 3. The router proxies the bytes to `git upload-pack` on that node (protocol v2). The node's local refs are, by I2, exactly PostgreSQL's refs at that generation.
-4. **Stateless HTTP v2:** a single fetch can span several HTTP requests (`ls-refs`, then one or more `fetch` rounds). The router pins the session to one replica with a short-lived signed token, and falls back to any replica with `applied_generation ≥` the generation it advertised. Objects only ever get added within `prune_grace`, so that fallback is safe.
+4. **Stateless HTTP v2:** a single fetch can span several HTTP requests (`ls-refs`, then one or more `fetch` rounds). The router pins the session to one replica with a short-lived signed token, which verifies on any router (§10.3), and falls back to any replica with `applied_generation ≥` the generation it advertised. Objects only ever get added within `prune_grace`, so that fallback is safe.
 
 Upload-pack configuration: `uploadpack.allowAnySHA1InWant=false` and `uploadpack.allowReachableSHA1InWant=false`, so objects that were promoted but rejected or orphaned can never be fetched. Also `pack.useBitmaps=true` and `repack.writeBitmaps=true`.
 
@@ -517,6 +526,72 @@ type PackWriter interface {
 
 Our expectation is that fsync, `index-pack` CPU and disk bandwidth bind long before the transport does. The point of the interface is to make that a measurement, not a debate.
 
+### 10.3 Front door and router HA
+
+Routers are stateless (§2), so router HA comes down to three things: getting client connections to a healthy router, taking a router out of service without breaking the connections it holds, and making every router look the same to a client.
+
+**Shape.** The front door is **L4 only**. It forwards TCP and never terminates TLS or SSH, because the router has to own authentication, the `receive-pack` state machine and backpressure (§5.1 step 3). It runs no consensus and keeps no data. Routers serve SSH and HTTPS only. `git://` is not offered, because it has no authentication or encryption.
+
+**Requirements, whatever the deployment target:**
+
+1. **Connection-preserving drain.** Taking a router out of rotation stops *new* connections to it, while its existing connections keep flowing to it until they finish. Pushes and clones last seconds to minutes, so a front door that only stops sending new flows to a router once it has died is not enough.
+2. **Health-checked membership.** The front door sends traffic only to routers whose `/readyz` passes.
+3. **Client address preserved**, either because traffic arrives directly or through PROXY protocol v2. Rate limiting and audit logging need it. The PROXY-protocol listener accepts connections only from the front door's source ranges, so a client can't forge the header.
+4. **Long-lived flows balanced by connection count** (`leastconn` or equivalent), not round robin. Pushes and clones vary in length by orders of magnitude.
+5. **Dual-stack** VIPs (IPv4 and IPv6).
+
+**Implementation for each target** (the deployment target itself is open question 6):
+
+| Target | Front door | Notes |
+|---|---|---|
+| Cloud | Provider network LB (e.g. AWS NLB) in TCP mode | Deregistration delay of `drain_timeout` gives requirement 1. PROXY v2 or client-IP preservation gives requirement 3. |
+| Bare metal (v1) | keepalived (VRRP) + HAProxy in TCP mode, active/passive pair | HAProxy's `drain` server state gives requirement 1, `send-proxy-v2` requirement 3, `balance leastconn` requirement 4. One active box has to carry peak clone bandwidth. When a VRRP failover happens, the connections through the old active box drop and clients retry (F27). |
+| Bare metal (scale-out) | ECMP → stateless director tier → routers, in the style of GitHub's [GLB Director](https://github.com/github/glb-director) or Katran | Use this when one HAProxy box can't carry the bandwidth. GLB was built for git traffic: rendezvous hashing over a fixed forwarding table, plus "second chance" forwarding so that a draining router keeps its existing flows. |
+| Kubernetes (on-prem) | MetalLB in BGP mode + kube-proxy in `nftables` mode (or Cilium) | Not IPVS mode, which kube-proxy deprecated in v1.35. **Needs verifying:** that draining a router pod (and the BGP withdrawal it may trigger) doesn't reset its in-flight connections. Until that's verified, run HAProxy in front as for bare metal. |
+
+The front door doesn't need resilient hashing at the router tier, because the front door itself holds the per-flow state (HAProxy, the cloud LB, or GLB's second chance). Plain ECMP rehashing only matters when the front door's *own* nodes change, which is rare and is handled by clients retrying.
+
+Routers don't announce the VIP themselves (for example by embedding a BGP speaker). That would be simpler, but withdrawing a route moves the router's existing flows to other routers along with the new ones, so it breaks requirement 1.
+
+**State that every router or front-door node must share.** There is no runtime replicated state. What is shared is configuration and key material, fixed for each deployment:
+
+| Shared item | Shared by | Source of truth | Rotation |
+|---|---|---|---|
+| SSH host keys (ed25519 + ECDSA) | all routers | secret store (Vault / Kubernetes Secret), mounted read-only | Rarely. Announce the new key first through OpenSSH's `hostkeys-00@openssh.com` (`UpdateHostKeys`) extension for `hostkey_overlap`, then switch. `x/crypto/ssh` doesn't send this global request by itself, so the router sends it. |
+| TLS certificate and key for HTTPS | all routers | secret store / cert-manager / ACME | Automatic. Routers reload on change without restarting. |
+| Session-token signing keys (§6 step 4) | all routers | PostgreSQL `router_keys` table: `(kid, secret, not_before, not_after)` | The reconciler adds a key every `session_key_rotation` and keeps the previous one valid. Routers cache keys and refresh them every minute. Tokens carry `kid`, bind `repo_id`, user and advertised generation, and expire after `session_token_ttl`. A forged token gains nothing, because authorization is checked again on every request. The worst a holder could do is pin their own read to an older replica. |
+| Router backend set, VIP, BGP/VRRP settings | front-door nodes | deployment config (inventory or Kubernetes objects) | On scale events. Health checks decide which routers are live, not this list. |
+
+**Health.** `/livez` passes while the process is serving. `/readyz` passes while the router is not draining *and* has reached PostgreSQL within the last `ready_pg_grace` (default 5s). The grace keeps a short PostgreSQL blip or a Patroni failover (F12) from pulling every router out of rotation at once. Losing PostgreSQL for longer does make all routers unready, which is correct: without it the router can neither resolve repos nor pick a current replica.
+
+**Drain** (on SIGTERM, a rolling deploy, or scale-in):
+
+1. Mark the router draining. `/readyz` fails, so the front door stops sending it new connections. Existing connections continue.
+2. For HTTP, send `Connection: close` (HTTP/1.1) or `GOAWAY` (HTTP/2) after the current request. A protocol v2 fetch that continues on another router keeps working, because the session token verifies on every router.
+3. For SSH, refuse new channels on existing connections and let the running `git-upload-pack` or `git-receive-pack` finish.
+4. After `drain_timeout` (default 5m), close whatever is left. A push cut off before its PG commit leaves nothing committed (F1, F4, F5). A push cut off after it is F6/F7.
+5. Rolling deploys replace one router at a time (`maxUnavailable: 1`), and keep at least `min_routers` ready.
+
+**Sizing and admission.** Run at least `min_routers` = 3, spread across failure domains, so one router can be lost during a deploy. `tee_buffer_budget` and `admission_wait` (§5.1) apply to each router, so cluster-wide push capacity is roughly N × budget. Routers don't coordinate admission. `leastconn` keeps the load even enough. A router that is out of budget makes new pushes wait and then rejects them with a retryable error (F25). It stays in rotation, because pulling it would only push its load onto the others.
+
+### 10.4 Gossip and leader election: what we take from Loki and Mimir
+
+Grafana Loki and Mimir face a similar problem: stateless front ends, sharded stateful workers, and a strong preference not to run extra infrastructure. How they solve it:
+
+- **The hash ring over memberlist.** Both use [dskit](https://pkg.go.dev/github.com/grafana/dskit/ring)'s ring with a memberlist (SWIM gossip) key-value store, and that is now the recommended default. Each instance keeps its own copy of the ring. It updates its own entry (tokens, state, heartbeat timestamp) and gossips only the changes. Incoming state is merged: ring `Desc` implements `memberlist.Mergeable`, including token-conflict resolution. Grafana moved off Consul to memberlist to drop a dependency, accepting that each instance sees a slightly different ring at any moment. An instance is treated as unhealthy only once its heartbeat is about a minute old, which leaves time for gossip to converge.
+- **"Leader election" is ring ownership, not consensus.** Loki's compactor uses the ring to choose the single instance that runs compaction. Mimir's HA tracker, which picks one replica of each HA Prometheus pair as the leader, has run on memberlist since 2.17 and uses it by default since 3.0. Older Mimir docs said gossip was too slow for it, because distributors could briefly disagree about the leader. That's acceptable there because the only effect is deduplication.
+- **The log is Kafka.** Mimir 3.0 made "ingest storage", with Kafka as the replicated, durable write log, the preferred architecture. The classic architecture (a quorum of ingesters) is still supported but is slated for deprecation. Loki's Kafka ingestion is experimental and optional.
+
+**How this maps to GitDB:**
+
+- **We don't need Kafka.** PostgreSQL already provides the replicated, ordered, durable log: `ref_log`, with synchronous replication to a standby (§4.1). Nodes replay `ref_log` (§5.1 step 8, §7) the way Mimir's ingesters consume a Kafka partition. Adding a second log would create a second source of truth.
+- **Gossip is safe only where disagreement is harmless.** It is eventually consistent. Two instances can briefly both believe they own something. In GitDB that's acceptable only for work that a PostgreSQL CAS or a fencing token already arbitrates (§10.1: every state-changing RPC is idempotent and fenced). It must never decide ref order, generations, transaction state, or anything unfenced.
+- **Candidate uses**, none of them in v1:
+  1. *Sharding the reconciler.* Instead of a single leader holding an advisory lock (§2, F16), reconcilers would join a ring and each own a share of `repo_id`s, the way Mimir shards compactors. Two owners during convergence are harmless, because heals, maintenance and backups are idempotent and fenced. Trigger: one leader can't keep up, measured as reconciler loop lag above `heal_after` for a sustained period.
+  2. *Fast node-failure hints for routers.* SWIM detects a dead node in seconds, much faster than `last_heartbeat` plus `dead_after`. A per-router circuit breaker on node RPC errors gives most of the same benefit with no gossip, so v1 uses circuit breakers.
+  3. *Not the front door.* It has no state to gossip (§10.3).
+- **Libraries.** If we adopt a ring, use `hashicorp/memberlist` (MPL-2.0) directly or `grafana/dskit` (Apache-2.0). Don't copy code from Mimir or Loki, which are AGPLv3.
+
 ---
 
 ## 11. Failure modes
@@ -550,6 +625,10 @@ Replication factor is 3 and Q = 2.
 | F23 | Compromised node tries to delete backups | — | Its write-only credentials can't delete, and object lock blocks deletes for the retention period. | — |
 | F24 | Bad force-push or repo deletion replicated to all replicas | Valid but unwanted state | Restore from a backup as a forward push (§9.2). | I4 (generation never rewinds) |
 | F25 | Router tee buffer budget exhausted (many large pushes at once) | Pushes in flight slowed by TCP backpressure; new pushes waiting for admission | New pushes past `admission_wait` get a retryable error. Nothing is buffered beyond `tee_buffer_budget`. | Nothing committed for rejected pushes |
+| F26 | Router crashes | Its in-flight connections reset | The front door's health check removes it. Clients retry against another router. Push state is handled as F1, F4, F5 or F6/F7 depending on the phase. | Nothing beyond F1–F7 |
+| F27 | Active front-door node fails (VRRP failover) | Connections through it reset | keepalived moves the VIP within seconds. Clients retry. | — |
+| F28 | Drain exceeds `drain_timeout` | Long push or clone cut off | Same as F26 for that connection | — |
+| F29 | Session signing key rotated during a multi-request fetch | Token signed with the previous key | The previous key stays valid for its overlap window. An expired token makes the client restart the fetch. | — |
 
 ---
 
@@ -572,6 +651,11 @@ Replication factor is 3 and Q = 2.
 | `tee_replica_buffer` / `tee_drop_after` | 8 MiB / 5s |
 | `tee_buffer_budget` / `admission_wait` | 1 GiB per router / 10s |
 | Node listeners | separate control and bulk ports |
+| `min_routers` / `drain_timeout` | 3 / 5m |
+| `ready_pg_grace` | 5s |
+| `session_token_ttl` / `session_key_rotation` | 10m / 24h (previous key stays valid for one period) |
+| `hostkey_overlap` | 30d |
+| Front-door balancing | L4, `leastconn`, PROXY protocol v2 |
 | `prepare_workers_per_disk` | 4 |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
@@ -589,10 +673,10 @@ Key metrics: push latency by phase (prepare, promote, commit, apply), replicas b
 
 1. **Auth and policy:** how user identity is passed to the router (SSH keys and tokens), and whether policy hooks run as plug-in RPCs or as scripts on the primary.
 2. **Advertise refs on reads from PG?** Serving `ls-refs` from PostgreSQL and passing only `fetch` through to git would remove read freshness from the replicas entirely. It costs a custom upload-pack front-end, and `upload-pack` would need to accept wants it can't reach from its own refs.
-3. **Scaling past ~100k repos:** `ref_log` and `refs` partitioning, and moving reads of `replicas` to cache plus LISTEN/NOTIFY. Going beyond that is the point where per-repo Raft with a shared WAL becomes worth its cost.
+3. **Scaling past ~100k repos:** `ref_log` and `refs` partitioning, and moving reads of `replicas` to cache plus LISTEN/NOTIFY. If a single reconciler leader becomes the bottleneck first, shard it with a gossip ring (§10.4). That's cheaper than consensus. Going beyond that is the point where per-repo Raft with a shared WAL becomes worth its cost.
 4. **SHA-256 repos and interop** with SHA-1 clients.
 5. **Object storage:** which provider (S3, R2 or MinIO on-prem), whether to replicate the bucket to a second region for DR, and whether a promisor-remote design (§9.5) is ever worth it for very large hot repos.
-6. **Deployment target:** Kubernetes with local PVs plus an operator, or bare metal with systemd.
+6. **Deployment target:** Kubernetes with local PVs plus an operator, or bare metal with systemd. The front door is specified for both (§10.3). On Kubernetes, check that draining a router pod under MetalLB BGP mode doesn't reset its in-flight connections before relying on it without HAProxy in front.
 
 ---
 
