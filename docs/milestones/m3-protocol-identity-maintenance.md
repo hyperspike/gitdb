@@ -1,0 +1,145 @@
+# M3 — Full protocol, identity and maintenance
+
+Status: **Not started** · Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
+
+**Goal:** everything a developer or a CI system needs every day, and repos that stay fast as they age. This milestone adds SSH, the rest of the identity model (design §11), ref rules and hooks, maintenance and fork networks.
+
+**Gate:** open question 1 (custom hook packaging) must be settled before M3.H2 starts. The rest of M3 doesn't depend on it.
+
+---
+
+## Work items
+
+### SSH
+
+#### M3.S1 SSH server
+
+**Deps:** M1
+
+- `internal/sshserver` on `golang.org/x/crypto/ssh`. Host keys (ed25519 and ECDSA) come from files mounted from the secret store (design §10.3). It offers only modern algorithms: curve25519 key exchange, ed25519/ECDSA/RSA-SHA2 host and user keys (no `ssh-rsa` with SHA-1), and AEAD ciphers.
+- The username must be `git`. The server accepts only `exec` requests for `git-upload-pack '<path>'` and `git-receive-pack '<path>'`. Shells, PTYs, port forwarding and agent forwarding are rejected.
+- The upload-pack and receive-pack paths reuse the router's HTTP machinery, minus HTTP. SSH is stateful (one connection for the whole exchange), so protocol v2 sessions need no token: the connection is pinned to one replica for its lifetime.
+- Drain behaviour from design §10.3: refuse new channels and let the running command finish.
+
+#### M3.S2 SSH authentication
+
+**Deps:** M3.S1
+
+- **Public keys:** look up the SHA-256 fingerprint in `credentials` (`kind='ssh_key'`). A key's scope applies, which is how a deploy key is limited to one repo.
+- **Certificates:** the signing CA must be in `trusted_issuers` (`kind='ssh_ca'`). Checks: `valid_after`/`valid_before` within `clock_skew`, the valid principals name a GitDB user allowed by `principal_pattern`, the CA's `owner_org_id` limits it to that org's users, `source-address` is honoured if present, the key ID and serial aren't in `ssh_revocations`, and `force-command` is rejected.
+- Both the "key not registered" and the "no access" error say the same thing, so neither existence nor access leaks.
+
+#### M3.S3 Host key rotation
+
+**Deps:** M3.S1
+
+- After authentication, the server sends the `hostkeys-00@openssh.com` global request listing every current and upcoming host key, and answers `hostkeys-prove-00@openssh.com` (design §10.3). A rotation runbook comes in M4.
+
+### OIDC and federation
+
+#### M3.O1 `gitdb login` and the credential helper
+
+**Deps:** M1.I3
+
+- `gitdb login [--issuer]`: the OIDC device authorization grant against the `trusted_issuers` entry with `login=true`. GitDB is a public client. The CLI shows the verification URL and code, polls for the result, then sends the ID token to `POST /api/v1/sessions`, which checks it, maps `(iss, sub)` to a principal through `oidc_identities`, and returns a `gdb_ses_` token valid for `session_ttl`.
+- First login: a user is created only if the issuer has auto-provisioning on (a new `trusted_issuers.auto_provision` column; added to design §11.5 in the same commit). Otherwise an admin links the identity first.
+- **Team sync:** for teams with `idp_group`, `team_members` rows with `source='idp'` are set from the token's `groups` claim on each login.
+- `git-credential-gitdb`: answers `get` with the current session token for GitDB hosts, runs a login when the session has expired (if a terminal is attached), and does nothing on `store` and `erase` for other hosts. Install with `gitdb credential install`, which sets `credential.https://<host>.helper`.
+
+#### M3.O2 Federated JWTs
+
+**Deps:** M1.I1
+
+- Accept a JWT as the Basic password or a Bearer token (recognised by its three dot-separated parts, as opposed to the `gdb_` prefix).
+- Check it per design §11.2: JWKS caching with refresh on an unknown `kid`, `iss` and `aud`, `exp`/`nbf`/`iat` within `clock_skew`, and the `federated_token_max_ttl` limit. Match trust policies (exact and glob claim matchers, all of which must match). If policies for more than one service account match, reject the token.
+- An admin API and CLI: `gitdb issuer add|list|remove`, `gitdb trust-policy add|list|disable`.
+- Documented setups for GitHub Actions (`token.actions.githubusercontent.com`), GitLab CI (`id_tokens`) and Kubernetes projected service-account tokens (the cluster's issuer, with `aud=gitdb`).
+
+### Access control
+
+#### M3.A1 Ref rules
+
+**Deps:** M1.R3
+
+- **At admission** (design §11.3): `ref_rules` patterns matched against each command, checking `min_role`, `block_delete`, and the credential's `ref_patterns`. A command that fails gets `ng <ref> <reason>` before any pack bytes are teed. For `--atomic`, the whole push is rejected.
+- **Force-push check on the hook runner:** for updates to refs with `block_force`, run `git merge-base --is-ancestor <old> <new>` against the quarantine plus the repo's objects. A non-fast-forward update is rejected unless the pusher is `admin` and the rule has `admin_bypass`.
+- The admin API and CLI: `gitdb ref-rule add|list|remove`.
+
+#### M3.A2 Authz cache invalidation, rate limits and audit
+
+**Deps:** M1.I2
+
+- `NOTIFY gitdb_authz` from triggers on `grants`, `team_members`, `credentials`, `principals`, `trust_policies` and `ssh_revocations`, with the affected ids as payload. Routers keep one LISTEN connection. When it reconnects they flush the whole cache (F31).
+- Rate limits for authentication failures per source address and per credential prefix (design §11.4), with token buckets in each router.
+- `audit_log` writes for every identity and access change (M1 started this; M3 covers the new tables).
+
+### Hooks
+
+#### M3.H1 Hook runner plumbing
+
+**Deps:** M1.R4
+
+- `RunHooks(txid, commands, push_options, pusher)` on the node runs the built-in force-push check (M3.A1) and then the custom hooks, against the quarantine. The result is `OK`, or `REJECT{ref, message}`, which is shown to the user over side-band, as in upstream pre-receive.
+- A timeout of `hook_timeout` (new default 30s). A timeout counts as an infrastructure failure (one retry on another prepared node), not a rejection.
+
+#### M3.H2 Custom hooks
+
+**Deps:** M3.H1, open question 1
+
+Two candidate shapes, to be chosen when open question 1 is settled:
+
+- **(a) Plug-in RPC:** a `PolicyHook` gRPC service run by the operator. The node calls it with the commands and a way to read objects from the quarantine (an `ObjectReader` stream backed by `cat-file --batch`). Sandboxing is the operator's concern, and the hook can be written in any language.
+- **(b) Scripts on the node:** `pre-receive`-style executables in a configured directory, run by `gitexec` in a locked-down sandbox (no network, a read-only bind mount of the quarantine and repo, CPU, memory and time limits). Existing git hooks carry over, but every node needs the scripts deployed.
+
+Either way, hooks see the same environment as upstream pre-receive (`GIT_PUSH_OPTION_*`, quarantine object directories), so existing hooks port over easily.
+
+### Maintenance and fork networks
+
+#### M3.M1 Per-node maintenance
+
+**Deps:** M2
+
+- The scheduler on each node implements the triggers in design §8.1. It is limited to `maint_workers_per_disk`, and its `git` processes run in the maintenance cgroup.
+- The reconciler tells nodes which repos need a weekly cruft repack and prune, and staggers the replicas of each repo, so at most one of a repo's replicas is doing a heavy repack at any time.
+- **Prune guard (I5):** under the per-repo lock, confirm `applied_generation = repos.generation` from PG immediately before `git prune`, and abort if not. A failpoint between the check and the prune drives the F15 test.
+
+#### M3.M2 Fork networks and pools
+
+**Deps:** M3.M1
+
+- The fork API (`POST /orgs/{org}/repos/{repo}/forks`): create the pool on the upstream's replica set on the first fork, link members through `objects/info/alternates`, and enforce the placement constraint in M2.C3 (a fork's replicas must be on its pool's nodes).
+- Pool sync, repacks of pool members with `-l`, and leaving a fork network (design §8.2).
+- Healing and connectivity checks look through alternates. Tests cover that a fork's I1 check counts pool objects.
+
+### Compatibility and fault rows
+
+#### M3.T1 Compatibility over SSH
+
+- Run every M1.T1 scenario over SSH with every client in plan §4.7. Add SSH-only cases: certificate login, deploy-key scope, revoked certificate, host key rotation seen by OpenSSH (`UpdateHostKeys yes`).
+
+#### M3.T2 Fault rows
+
+F13 (wipe a node's disk; measure re-replication time against repo count and size), F14 (the documented-limit test), F15, F30 and F31.
+
+#### M3.T3 Maintenance under load
+
+Run the M2 load mix with maintenance forced on every repo. `upload-pack` p99 must rise by no more than 25% (plan §5; revisit with the M2 benchmark numbers).
+
+---
+
+## Exit criteria
+
+- Fault rows F13, F14, F15, F30 and F31 pass.
+- The compatibility suite passes over HTTPS and SSH, for every listed client.
+- Maintenance under load stays within the target.
+- A GitHub Actions or GitLab CI job pushes using only its platform's OIDC token, and a Kubernetes pod clones using only its projected service-account token.
+
+## Out of scope
+
+Backups and restore (M4), a GitDB-run SSH CA (design §11 left it for later), SHA-256 repos, and a web UI.
+
+## Risks for this milestone
+
+- **Hook sandboxing** (option b) is real work and specific to Linux. Settling open question 1 early matters most for this.
+- **Prune safety** is the riskiest code in the project after the commit path. Prunes need a second reviewer and the F15 test before they're enabled anywhere.
+- **IdP differences** in claims such as `groups` and `email_verified`. Add claim mapping per issuer only when a real IdP needs it.

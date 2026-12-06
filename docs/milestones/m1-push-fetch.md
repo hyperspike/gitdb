@@ -1,0 +1,199 @@
+# M1 — Push and fetch over HTTPS
+
+Status: **Not started** · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+
+**Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
+
+---
+
+## Work items
+
+### Node
+
+#### M1.N1 `gitexec`
+
+**Deps:** M0
+
+- `internal/gitexec`: runs `git` with a clean environment (`GIT_CONFIG_NOSYSTEM=1`, `HOME` set to a private dir, no inherited `GIT_*`), a context timeout, captured and size-limited stderr, and an optional cgroup (cgroup v2 `io.weight` and `cpu.weight` for the bulk and maintenance classes, design §10.1).
+- Typed helpers for every command the design uses: `index-pack`, `rev-list`, `update-ref --stdin`, `upload-pack`, `for-each-ref`, `cat-file --batch-check`.
+- At startup: check `git --version` ≥ 2.45 and that reftable is supported.
+
+#### M1.N2 Repo creation and layout
+
+**Deps:** M1.N1
+
+- `CreateRepo(repo_id, object_format)`: `git init --bare --ref-format=reftable` under `repos/<shard>/<repo_id>.git`, where the shard is `repo_id % 256` as two hex digits. Then set the repo config: `uploadpack.allowAnySHA1InWant=false`, `uploadpack.allowReachableSHA1InWant=false`, `pack.useBitmaps=true`, `repack.writeBitmaps=true`, `receive.fsckObjects=true`, `core.fsync=all` and `core.fsyncMethod=fsync` (design §6).
+- Idempotent: if the repo already exists with the same `repo_id` and format, return success.
+- The per-repo lock is an in-process mutex keyed by `repo_id`. The node is the only writer to its repos.
+
+#### M1.N3 Prepare
+
+**Deps:** M1.N2, M0.7
+
+- Create `incoming/<txid>/` on the same filesystem as `repos/`.
+- Stream the request into `git index-pack --strict --fix-thin --stdin --max-input-size=<limit>`, with `GIT_OBJECT_DIRECTORY=incoming/<txid>` and `GIT_ALTERNATE_OBJECT_DIRECTORIES=<repo>/objects` (plus the pool's objects once M3 adds pools). Hash the stream with SHA-256 while it goes through.
+- Connectivity check over the new tips from the commands: `git rev-list --objects --stdin --not --all --alternate-refs --quiet`.
+- fsync the pack, the idx and `incoming/<txid>/`, then return `PREPARED{input_sha256, size}`.
+- Admission: at most `prepare_workers_per_disk` running at once. Extra streams wait before reading, so gRPC flow control pushes back on the router.
+- Idempotent per `txid`: a repeated `Prepare` for a txid that already prepared returns the stored result, as long as the hash matches.
+
+#### M1.N4 Promote and Abort
+
+**Deps:** M1.N3
+
+- `Promote(txid)`: rename the `.pack` into `objects/pack/`, then the `.idx` (and `.rev` if present), fsync `objects/pack/`, and record that this txid is promoted, so a repeat is a no-op.
+- `Abort(txid)`: delete `incoming/<txid>/`. If the txid was promoted, do nothing: promoted objects are left for pruning (design §5.2).
+
+#### M1.N5 Apply
+
+**Deps:** M1.N4
+
+- `Apply(repo, N)`: under the per-repo lock, read `ref_log[N]`, check the local refs against each `old`, run `git update-ref --stdin` with `start`/`prepare`/`commit` in one transaction, then run the PG CAS on `replicas.applied_generation` (N-1 → N).
+- If the local refs already equal the `new` values, skip `update-ref` and only run the CAS. That makes a retry after a crash between the two steps safe.
+- If the local refs match neither `old` nor `new`, return `FailedPrecondition` and leave it to the reconciler (heal, M2).
+
+#### M1.N6 UploadPack
+
+**Deps:** M1.N2
+
+- Bidirectional stream into `git upload-pack --stateless-rpc` (HTTP) for the repo. The `Git-Protocol` value is passed through as `GIT_PROTOCOL`.
+- Counts `active_upload_packs`, reported with each heartbeat (design §7.1).
+
+### Router write path
+
+#### M1.R1 `pktline`
+
+**Deps:** M0
+
+- `internal/pktline`: reader and writer for pkt-lines (including flush `0000`, delim `0001` and response-end `0002`), side-band-64k multiplexing (channel 1 data, 2 progress, 3 error), and capability-list parsing.
+- Fuzz tests for the reader. It handles untrusted input before authentication completes.
+
+#### M1.R2 HTTP front end
+
+**Deps:** M1.R1, M1.I1
+
+- `GET /<org>/<repo>[.git]/info/refs?service=git-receive-pack|git-upload-pack`, `POST …/git-receive-pack` and `POST …/git-upload-pack`. Paths are normalised and validated against `repos.path` (lowercase org and name, no `..`, an optional `.git` suffix).
+- The content types, the `# service=…` preamble, and the `Git-Protocol` header for v2, as `git http-backend` does them.
+- Request bodies with `Content-Encoding: gzip` (git sends them for large negotiations).
+- TLS 1.2+ with the certificate from config. HTTP/2 is allowed.
+
+#### M1.R3 receive-pack state machine
+
+**Deps:** M1.R1, M1.R2
+
+- **Advertisement**, from PG's `refs` for the repo (design §5.1 step 2). It advertises `report-status`, `side-band-64k`, `atomic`, `quiet`, `object-format=sha1`, `push-options`, `delete-refs`, `ofs-delta` and `agent=gitdb/<version>`. An empty repo advertises `capabilities^{}`.
+- **Command parsing.** The `old` OIDs must match the advertisement's view of the ref or be zero. A command whose `old` is stale is answered with `ng <ref> fetch first`, the way upstream does when the ref has moved.
+- **Push options** are read when negotiated and passed to `RunHooks` (a no-op in M1).
+- **Pre-checks before the tee:** in M1, only that the ref name is valid (`git check-ref-format` rules) and that nothing pushes `HEAD`. Ref rules arrive in M3.
+- **Progress** goes back over side-band channel 2, for example `gitdb: replicated 3/3 (12.4 MiB)`.
+
+#### M1.R4 Write orchestration
+
+**Deps:** M1.R3, M0.7, M1.N3–N5
+
+Implements design §5.1 steps 1–9:
+
+1. Admission: authorize `write` (M1.I2), load the current replicas, require Q of them, and insert the `txns` row (`preparing`).
+2. Tee through `tee.Fanout` to every current replica's `Prepare`, and require Q `PREPARED` results with hashes that match the router's.
+3. `RunHooks` on the first replica to reply `PREPARED`, with one retry elsewhere (design §5.1 step 5). It's a no-op in M1, but the call and its error handling are real.
+4. `Promote` to the prepared replicas. Once Q report `PROMOTED`, update `txns` (`promoted`, `promoted_nodes`).
+5. The CAS transaction from design §4.1, including the `gitdb_effective_role` re-check, the savepoint per command for non-atomic pushes, and all-or-nothing for `--atomic`.
+6. `Apply(N)` fan-out, waiting for one success within `apply_timeout`.
+7. `report-status`, matching upstream's wording for `ok` and `ng`.
+
+A failpoint before and after each step (plan §4.3). Errors map to messages the git client shows. Retryable errors say so in the text.
+
+### Router read path
+
+#### M1.R5 Read routing
+
+**Deps:** M1.R2, M1.N6
+
+- Pick a replica per design §6 step 1: current replicas only, a stable `repo_id` hash for locality, the load signals, and `read_locality_slack`.
+- `read_wait`: if no replica is current, wait for one (polling `replicas` every 50ms) up to `read_wait`, then serve the highest generation and count it in the freshness-violation metric.
+- Proxy the request body and response to the chosen node's `UploadPack` stream without buffering whole packs.
+
+#### M1.R6 Protocol v0 and v2 over HTTP
+
+**Deps:** M1.R5
+
+- **v2:** `ls-refs` and `fetch`. The router issues a session token (design §6 step 4, signed with the current `router_keys` entry; M1 seeds one key at bootstrap) in a response header, and routes later requests that carry it to the pinned replica, falling back to any replica at ≥ the advertised generation.
+- **v0:** the advertisement and each negotiation POST are routed to a current replica. That's safe because objects are only added within `prune_grace` (design §6), so no token is needed.
+- **A race git already has:** a ref that moves between the advertisement and the fetch can make `upload-pack` answer `not our ref`. Stock `git http-backend` behaves the same way. A differential test checks that the error matches, and the client simply retries.
+
+### Identity (minimal)
+
+#### M1.I1 Token authentication
+
+**Deps:** M0.4
+
+- The token format: prefix, 256-bit random body, CRC32 suffix (design §11.2). Generation, parsing and checksum check.
+- HTTP Basic (password = token) and `Bearer`. A `401` with `WWW-Authenticate: Basic realm="gitdb"` when there are no credentials, or when the repo isn't `public_read`.
+- Look up `sha256(token)` in `credentials`, check expiry, revocation and whether the principal is disabled, and update `last_used_at` lazily (at most hourly).
+
+#### M1.I2 Authorization
+
+**Deps:** M1.I1
+
+- Call `gitdb_effective_role`, cached for each (principal, credential, repo) for `authz_cache_ttl`. NOTIFY-based invalidation arrives in M3. In M1 the TTL is the only bound, and pushes are re-checked at commit anyway.
+- `read` for `upload-pack`, `write` for `receive-pack`. If the principal can't read the repo, the answer is `404` rather than `403`, so repo names don't leak.
+
+#### M1.I3 Admin API, bootstrap and CLI
+
+**Deps:** M1.I2
+
+- `gitdb-admin bootstrap --name <admin>`: creates a site-admin principal and prints a token once.
+- `/api/v1` (JSON over HTTPS): `POST/GET /orgs`, `POST/GET/DELETE /orgs/{org}/repos` (create allocates the replica set: 3 nodes chosen by free capacity, then `CreateRepo` on each), `POST/DELETE /tokens`, `POST/DELETE /grants`, `POST /service-accounts`. Every change writes `audit_log` in the same transaction.
+- `gitdb` CLI: `gitdb org create`, `gitdb repo create|list|delete`, `gitdb token create|revoke`, `gitdb grant add|remove`. Config is in `~/.config/gitdb/config.yaml` (server URL and token).
+
+### Tests
+
+#### M1.T1 E2E scenarios (`test/e2e`)
+
+Each scenario runs against compose with each client from plan §4.7:
+
+- create a repo, push `main`, clone, fetch an update, `git ls-remote`;
+- push a branch and a tag together, both `--atomic` and not, with one ref rejected for a stale `old`;
+- `--force-with-lease`, push options, `--quiet`, deleting a branch;
+- thin packs (push after a fetch, so the client sends deltas against objects the server has);
+- a large push (1 GiB of random blobs) with progress output, then a clone that checks the checksum;
+- `public_read`: an anonymous clone works, an anonymous push gets `401`.
+
+#### M1.T2 Differential harness
+
+- `test/e2e/diff`: runs each push scenario against `git http-backend` (behind a tiny Go CGI host in the same compose) and against GitDB. It compares the client's exit code, stdout and stderr (normalised: hostnames, timings, the progress lines that are allowed to differ), the resulting refs, and `git fsck` of a fresh clone.
+
+#### M1.T3 Linearizability (no faults)
+
+- `test/linearizability`: the register-with-CAS model and the session check from plan §4.5. A workload generator uses real `git push` against hand-built commits.
+
+#### M1.T4 Fault rows
+
+- **F1:** e2e kills `git push` at 10%, 50% and 99% of the upload. Expect no ref change, the `txns` row aborted, and `incoming/` cleaned when the router's `Abort` runs.
+- **F2, F3:** a testcluster failpoint crashes one or two nodes during Prepare. Expect success with Q=2, or a retryable error.
+- **F10:** two routers in testcluster race pushes to the same ref, checked by linearizability.
+- **F25:** budget exhaustion with 64 concurrent 64 MiB pushes and a small budget. Expect bounded RSS, admission errors after `admission_wait`, and no leaked chunks.
+
+#### M1.T5 Invariant checker, complete for M1
+
+- Add I2 (local refs equal PG refs at `applied_generation`, read with `for-each-ref` on each node) and I1 (objects reachable from PG refs present on ≥ Q replicas, through `cat-file --batch-check`).
+
+---
+
+## Exit criteria
+
+- E2E: create, push, clone and fetch over HTTPS with every client in plan §4.7.
+- Fault rows F1, F2, F3, F10 and F25 pass.
+- Linearizability: 10,000 operations across 16 clients with no violations. The invariant checker is clean after every test.
+- The differential harness passes every M1.T1 push scenario.
+- First numbers recorded, on the compose cluster only: push latency by phase, and clone throughput.
+
+## Out of scope
+
+SSH, OIDC, ref rules, hooks (the call exists, but no logic), the reconciler's loops, healing, maintenance and backups. A replica that falls behind in M1 stays behind until M2. Tests that would need healing belong to M2.
+
+## Risks for this milestone
+
+- **Matching `receive-pack` output.** Git's own tests check exact strings in places. Start with the differential harness (M1.T2) and grow it before adding features.
+- **The `--fix-thin` base lookup through alternates** must see the repo's objects but must never write into them. A test checks that a failed Prepare leaves `objects/` byte-for-byte unchanged.
+- **The cgroup setup** needs privileges in compose. Fall back to `nice` and `ionice` with a startup warning when cgroup delegation isn't available.

@@ -1,0 +1,142 @@
+# M4 — Production readiness
+
+Status: **Not started** · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+
+**Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
+
+**Gates:** open question 5 (object storage provider) must be settled before M4.B1. Open question 6 (deployment target) must be settled before M4.D1 and M4.K1. Until then, the work uses MinIO in compose and builds both front-door variants only as far as compose allows.
+
+---
+
+## Work items
+
+### Backups and restore
+
+#### M4.B1 Repo backups
+
+**Deps:** M3, open question 5
+
+- The reconciler schedules a backup for each repo every `backup_interval` if the repo changed, and a full bundle every `backup_full_interval` (design §9.2). The node does the work: from a current replica, take the lock briefly, read the tips, release the lock, run `git bundle create` (an incremental passes the previous tips as `^<oid>`), upload to `repos/<repo_id>/…` with a manifest written last, and insert the `backups` row.
+- Bucket layout, write-only node credentials, and object lock, as in design §9.1. Uploads are multipart with checksums, and the manifest acts as the commit marker (F17).
+- Metrics: backup age for each repo (the RPO alert), bytes, and failures.
+
+#### M4.B2 Restore and restore tests
+
+**Deps:** M4.B1
+
+- `gitdb-admin restore <repo> [--generation G | --time T]`:
+  - download the chain;
+  - `git bundle unbundle` into a scratch repo on a node;
+  - push the restored refs as a **forward** push through the normal write path, so the generation moves forward and I4 holds (F24);
+  - say when the push would delete refs created after the backup, and require `--prune-newer-refs` to go ahead.
+- Restore tests: every day, sample `restore_test_sample` of repos, restore each into a scratch repo, run `git fsck`, compare the tips with `backups.generation`'s refs (from `ref_log`), and set `verified_at`. Failures alert.
+- Restoring a repo whose three replicas are all gone: recreate the replicas from the bundle chain, then heal. This is the measured RTO in the game day.
+
+#### M4.B3 PostgreSQL backups
+
+**Deps:** M2.P1
+
+- pgBackRest or WAL-G, with continuous WAL archiving and nightly base backups to `pg/` (design §9.2).
+- A tested point-in-time recovery runbook. Includes what to do afterwards: replicas that are now ahead of PG's generation must be detected (the invariant checker reports them) and healed back to PG's state through forward pushes of PG's refs, never by rewinding the generation.
+
+#### M4.B4 Fault rows
+
+F17, F21 (MinIO blackholed: the hot path is unaffected and the RPO alert fires), F23 (node credentials can't delete, and object lock holds) and F24.
+
+### Front door and deployment
+
+#### M4.D1 Front door
+
+**Deps:** open question 6
+
+- The router side, for every target: `/livez`, `/readyz` with `ready_pg_grace`, the full drain sequence with `drain_timeout`, PROXY protocol v2 on a listener restricted to the front door's source ranges, and `min_routers` checks in the deploy tooling.
+- **Bare metal:** a reference keepalived + HAProxy config (TCP mode, `leastconn`, `send-proxy-v2`, health checks on `/readyz`, server `drain` hooked into the router's drain). Compose runs the keepalived pair for F27.
+- **Kubernetes:** a Service of type LoadBalancer through MetalLB in BGP mode, kube-proxy in nftables mode. Verify the open item from design §10.3: drain a router pod during long clones and check that in-flight connections survive. If they don't, ship HAProxy in front as the supported setup.
+- **Cloud:** NLB settings (deregistration delay = `drain_timeout`, PROXY v2, health check path).
+
+#### M4.D2 Fault rows
+
+F27 and F28.
+
+### Packaging
+
+#### M4.K1 Packaging
+
+**Deps:** open question 6
+
+- Signed, multi-arch container images (amd64, arm64) with an SBOM.
+- **Kubernetes:** a Helm chart (router Deployment, reconciler Deployment with 2 replicas, node StatefulSet on local PVs, PodDisruptionBudgets, NetworkPolicies). An operator only if node lifecycle work (drain, replace, rebalance) proves too manual. That decision is made here, not assumed.
+- **Bare metal:** systemd units with hardening (`ProtectSystem`, `NoNewPrivileges`, cgroup delegation for the node), an `/etc/gitdb/` layout, and a package (deb and rpm).
+- **Upgrades:** run `gitdb-admin migrate` before the rollout. Binaries work with the schema one version back (plan §8). The order is reconciler, nodes, then routers, and the runbook says why.
+
+### Operations
+
+#### M4.O1 Metrics, alerts and dashboards
+
+**Deps:** M3
+
+- Every metric in design §13 exists, with consistent names (`gitdb_<service>_<thing>_<unit>`).
+- Alerts: repos below Q, replicas behind longer than X, backup age above the RPO target, restore-test failures, freshness violations, admission errors, heartbeats going stale, PG replication lag, and cert or host-key expiry.
+- Grafana dashboards: overview, write path by phase, read path, nodes, reconciler loops, identity (auth failures, cache hit rate).
+
+#### M4.O2 Runbooks
+
+**Deps:** M4.O1
+
+- One runbook for each alert, and one for each failure mode an operator acts on. That covers node loss and disk replacement, PG failover and PITR, restoring a repo, rotating host keys, rotating the CA and mTLS certificates, draining and adding routers and nodes, a stuck reconciler, and the F14 documented limit (how to find out which pushes were lost).
+
+#### M4.O3 Tracing and logs
+
+**Deps:** M0.3
+
+- End-to-end trace of a push (router → nodes → PG), sampled. Access logs for reads with principal, repo, bytes, duration and replica.
+
+### Security
+
+#### M4.X1 mTLS and secrets
+
+**Deps:** M0.6
+
+- Automated certificate issuance for services (cert-manager on Kubernetes, an internal ACME or Vault PKI on bare metal), rotation without restarts, and SAN checks on both ends (routers accept only node identities from nodes, and the reverse).
+- Secrets: host keys, TLS keys and bucket credentials come only from the secret store. Startup refuses world-readable secret files.
+
+#### M4.X2 Review
+
+- A threat model document covering the router as the internet-facing parser (pkt-line, SSH, HTTP), multi-tenant authorization, node compromise (F23), and supply chain.
+- Fuzzing in CI for `pktline`, the receive-pack command parser, the JWT and token parsers, and the path normaliser.
+- A dependency audit: `govulncheck` clean, licences recorded (no AGPL dependencies, design §10.4).
+
+### Game day
+
+#### M4.G1 Game day
+
+**Deps:** everything above
+
+On production-shaped hardware, under the M2 load mix:
+
+1. Kill a node; watch heal and replace; measure time back to RF=3.
+2. Kill a router; check that clients retry and nothing is lost.
+3. Fail over the PG primary; check that no acknowledged push is lost.
+4. Wipe a node's disk; measure re-replication time.
+5. Restore one repo from backup alone (all replicas removed); measure RPO and RTO against design §9.2.
+6. A rolling upgrade from the previous build.
+
+The write-up goes in `docs/gameday-<date>.md`. Any surprise becomes a test or a runbook change before M4 closes.
+
+---
+
+## Exit criteria
+
+- Fault rows F17, F21, F23, F24, F27 and F28 pass.
+- The game day's measured RPO and RTO match design §9.2.
+- A rolling upgrade from the previous build, under load, with no failed pushes beyond clients retrying.
+- Every alert has a runbook, and every runbook has been followed at least once (in the game day or in compose).
+
+## After M4
+
+v2: cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URIs (§9.4), planned separately with M4's numbers in hand.
+
+## Risks for this milestone
+
+- **Open questions 5 and 6 decided late.** M4.B1 and M4.D1 can start against MinIO and compose, but the exit criteria need the real target.
+- **PITR leaving replicas ahead of PG.** That's a scenario the design handles only through healing forward. Rehearse it in compose well before the game day.

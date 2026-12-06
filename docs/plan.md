@@ -197,7 +197,11 @@ The router implements the `receive-pack` server itself, so protocol fidelity is 
 
 ## 5. Milestones
 
+Each milestone has its own breakdown into numbered work items, with dependencies, interfaces and tests: [M0](milestones/m0-foundations.md) · [M1](milestones/m1-push-fetch.md) · [M2](milestones/m2-failure-handling.md) · [M3](milestones/m3-protocol-identity-maintenance.md) · [M4](milestones/m4-production-readiness.md). This section is the summary. If the two disagree, the milestone file is more detailed and should win, and this section gets fixed.
+
 ### M0 — Foundations
+
+Detail: [milestones/m0-foundations.md](milestones/m0-foundations.md)
 
 **Goal:** the skeleton every later milestone builds on, with the correctness tooling in place before the logic it checks.
 
@@ -216,6 +220,8 @@ The router implements the `receive-pack` server itself, so protocol fidelity is 
 
 ### M1 — Push and fetch over HTTPS
 
+Detail: [milestones/m1-push-fetch.md](milestones/m1-push-fetch.md)
+
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster, with correct concurrency, before failure recovery exists.
 
 - **Node:** `CreateRepo` (reftable, design §2), `Prepare` (quarantine, `index-pack --strict --fix-thin`, connectivity check, fsync, hash check), `Promote` (pack before idx, then fsync the directory), `Abort`, `Apply` (per-repo lock, `update-ref --stdin`, CAS in PG), `UploadPack`. Two listeners, bulk admission (`prepare_workers_per_disk`), `git` subprocesses in a lower-weight cgroup.
@@ -232,6 +238,8 @@ The router implements the `receive-pack` server itself, so protocol fidelity is 
 - First numbers recorded, on the compose cluster only: push latency by phase, and clone throughput.
 
 ### M2 — Failure handling
+
+Detail: [milestones/m2-failure-handling.md](milestones/m2-failure-handling.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults.
 
@@ -250,6 +258,8 @@ The router implements the `receive-pack` server itself, so protocol fidelity is 
 
 ### M3 — Full protocol, identity and maintenance
 
+Detail: [milestones/m3-protocol-identity-maintenance.md](milestones/m3-protocol-identity-maintenance.md)
+
 **Goal:** everything a developer or CI system needs every day, and repos that stay fast over time.
 
 - **SSH:** the `x/crypto/ssh` server, registered keys, deploy keys, SSH certificates from trusted CAs, `principal_pattern`, `ssh_revocations`, shared host keys and the `hostkeys-00` announcement.
@@ -267,6 +277,8 @@ The router implements the `receive-pack` server itself, so protocol fidelity is 
 - A GitHub Actions or GitLab CI job pushes using only its platform OIDC token (no stored secret), and a Kubernetes pod clones using only its projected service-account token.
 
 ### M4 — Production readiness
+
+Detail: [milestones/m4-production-readiness.md](milestones/m4-production-readiness.md)
 
 **Goal:** something an operator can run, back up, restore and upgrade.
 

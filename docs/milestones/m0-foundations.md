@@ -1,0 +1,164 @@
+# M0 — Foundations
+
+Status: **Not started** · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+
+**Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
+
+---
+
+## Work items
+
+Items are numbered for reference. **Deps** lists what has to land first.
+
+### M0.1 Module, layout and build
+
+**Deps:** —
+
+- `go.mod` for `github.com/hyperspike/gitdb` (Go 1.27.x). Development tools are pinned with `tool` directives in `go.mod` (sqlc, buf, goose, protoc-gen-go, protoc-gen-go-grpc), so `go tool <name>` always runs the pinned version. `golangci-lint` is installed by the Makefile at a pinned version, as its maintainers recommend.
+- The directory layout from [plan.md §2](../plan.md#2-repository-layout), with a `doc.go` in each package stating what it owns.
+- Make targets: `generate`, `lint`, `test`, `test-integration`, `test-e2e`, `dev`. `soak` is a stub until M2.
+- `.golangci.yml`: errcheck, govet, staticcheck, gosec, revive, `forbidigo` (bans `fmt.Print*` and `log.*` outside `cmd/`, and direct `os/exec` outside `internal/gitexec`), and `depguard` (bans `google.golang.org/grpc` and `jackc/pgx` imports in `internal/router` and `internal/node`, design §10.2).
+- `scripts/ci.sh` runs `make generate` (and fails if anything changed), then `lint`, `test` and `test-integration`.
+
+**Done when** a fresh clone runs `make lint test` green with only Go and Docker installed.
+
+### M0.2 Config
+
+**Deps:** M0.1
+
+- `internal/config`: one struct for each service, with every default from design §13 in a single place and the design section noted beside each field.
+- Load order: built-in defaults, then a YAML file, then `GITDB_*` env vars, then flags. `--print-config` dumps the effective config with secrets redacted.
+- Validation at startup: durations positive, `Q ≤ RF`, `tee_replica_buffer ≤ tee_buffer_budget`, required secrets present.
+
+**Done when** each service fails fast with a clear message on bad config, and a unit test checks the defaults against design §13. The test parses the markdown table, so a change to the doc that isn't in the code (or the reverse) fails CI.
+
+### M0.3 Telemetry
+
+**Deps:** M0.1
+
+- `internal/telemetry`: `slog` JSON handler with service, instance, `txid` and `repo_id` attributes; Prometheus registry and `/metrics`; OpenTelemetry tracer with OTLP export (off by default).
+- gRPC interceptors for metrics (per RPC: count, latency histogram, class = control or bulk) and trace propagation.
+- A `/debug/pprof` listener on a separate localhost-only port.
+
+### M0.4 Schema and migrations
+
+**Deps:** M0.1
+
+- `internal/store/migrations/0001_init.sql`: every table in design §4 and §11.5 (`nodes`, `router_keys`, `pools`, `orgs`, `repos`, `refs`, `ref_log`, `backups`, `replicas`, `txns`, `principals`, `oidc_identities`, `teams`, `team_members`, `grants`, `credentials`, `trusted_issuers`, `trust_policies`, `ssh_revocations`, `ref_rules`, `audit_log`) and the indexes they need.
+- `gitdb_effective_role(principal, credential, repo)` as a SQL function (design §11.3), so the router's cache and the commit-time re-check in §4.1 use the same logic. Table tests cover it: org vs repo grants, team grants, `public_read`, scope narrowing, disabled principals.
+- A `schema_version` row. Each service refuses to start against a schema newer than it knows, and logs a warning against an older one.
+- `sqlc.yaml` with pgx/v5 output. M0 writes the queries M0 needs (nodes, heartbeats). Later milestones add theirs.
+- `gitdb-admin migrate up|status`.
+
+**Done when** migrations apply to an empty PostgreSQL 16 and 17, and `sqlc generate` passes `vet`.
+
+### M0.5 Node API protobuf
+
+**Deps:** M0.1
+
+- `proto/gitdb/node/v1/control.proto`: `NodeControl` with `Promote`, `Abort`, `Apply`, `Heal`, `RunHooks`, `CreateRepo`, `RunMaintenance`. Every state-changing request carries its fencing token (`txid`, or `repo_id` + `generation`). Responses carry the node's resulting state, so callers can treat a duplicate as success.
+- `proto/gitdb/node/v1/bulk.proto`: `NodeBulk` with `Prepare` (client stream: a header message, then raw chunks; the reply is `PREPARED{input_sha256, size}` or an error), `UploadPack` and `InternalFetch` (bidirectional raw pkt-line streams).
+- `buf.yaml` (lint `STANDARD`, breaking `FILE`) and `buf.gen.yaml`.
+
+**Done when** `buf lint` and `buf generate` pass and the generated code is committed.
+
+### M0.6 Transport
+
+**Deps:** M0.5
+
+- `internal/transport`: the `NodeClient` and `PackWriter` interfaces from design §10.2, plus a `Registry` that maps `NodeID` to a client and is refreshed from the `nodes` table.
+- `internal/transport/grpc`:
+  - two `ClientConn`s per node, control and bulk, dialling the node's two listeners;
+  - explicit `InitialWindowSize` / `InitialConnWindowSize` on bulk connections (16 MiB / 64 MiB, design §13);
+  - a pass-through codec so bulk streams carry `[]byte` chunks without protobuf copies;
+  - mTLS from files (M4 automates issuance), with `scripts/dev-certs.sh` generating a dev CA and certs for compose;
+  - deadlines on every control call (`control_rpc_timeout`, new default 2s; added to design §13 in the same commit).
+- Server-side helpers in `internal/node` for the two listeners. In M0 they serve stub handlers that record calls.
+
+**Done when** a testcluster test round-trips every RPC against the stubs, and a 1 GiB `Prepare` stream reaches 3 stub nodes with matching hashes.
+
+### M0.7 Tee
+
+**Deps:** M0.6
+
+Ported from `spike/router-tee/go` and hardened:
+
+- `Chunk`: a pooled 1 MiB buffer with a reference count. It goes back to the pool when the last replica has sent it.
+- `Budget`: router-wide byte budget (`tee_buffer_budget`). `Acquire(ctx, n)` blocks, and `AcquireFirst(ctx, n, admission_wait)` fails with a typed `ErrAdmission` (retryable).
+- `Fanout`: reads from an `io.Reader`, hashes it with SHA-256, and writes to N `PackWriter`s through per-replica queues bounded by `tee_replica_buffer`. A replica stuck past `tee_drop_after` is dropped. It returns each replica's `Prepared` or error, and the quorum result.
+
+**Tests:** unit tests for budget accounting under concurrency (`-race`, with goroutine-leak checks), for dropping a slow replica, for quorum loss, and that a cancelled context returns every chunk to the pool.
+
+### M0.8 Failpoints
+
+**Deps:** M0.1
+
+- `internal/failpoint`: `failpoint.Inject(ctx, "router/after-commit")`. With `-tags failpoints` it looks the name up in a registry. Without the tag it compiles to an empty inline function.
+- Actions: `off`, `error(msg)`, `delay(d)`, `hang` (until the context ends), `crash` (calls a hook: `os.Exit(137)` in a process, or cancelling the service in testcluster), and `count(n)` (fire on the nth hit).
+- Control: a Go API for testcluster, and `GITDB_FAILPOINTS="name=action;…"` plus an admin-port endpoint for e2e.
+- A lint check that every failpoint name is listed in `internal/failpoint/names.go`, so tests can't refer to points that don't exist.
+
+### M0.9 Faulty transport
+
+**Deps:** M0.6
+
+- `internal/transport/faulty`: a `NodeClient` decorator. For each node and RPC it can drop (return `Unavailable`), delay, duplicate (send twice, return the first result), hold (stall until released) and reorder (queue calls and release them in a chosen order). Rules can be changed while a test runs.
+
+### M0.10 Test cluster harness
+
+**Deps:** M0.6, M0.8, M0.9
+
+- `internal/testcluster`: `New(t, Options{Nodes: 3, Routers: 1, Reconciler: true})` starts PostgreSQL (testcontainers, one container per package, a fresh database per test), applies migrations, and runs the services in-process on loopback, each node with its own temp directory. The harness:
+  - `Kill(node)` and `Restart(node)`, with state on disk kept;
+  - `Partition(a, b)` through the faulty transport;
+  - `Failpoints()` for the failpoint registry;
+  - `Clock()`, a fake clock injected into every service for grace periods and TTLs;
+  - `Check(t)`, which runs the invariant checker and fails the test on any violation. It is registered with `t.Cleanup`, so every test ends with a check.
+- Services take a `clock.Clock` and a `transport.Registry` through their constructors. Nothing reads `time.Now` or dials directly.
+
+### M0.11 Invariant checker skeleton
+
+**Deps:** M0.4, M0.10
+
+- `internal/invariant`: a `Checker` with pluggable checks and a report listing each violation with its repo, replica and evidence.
+- In M0: generations are consistent (no replica above `repos.generation`), I4 over a recorded history of `applied_generation`, and no `txns` row older than `txn_ttl` that isn't finished. The I2 ref comparison and the I1 object walk come in M1, once nodes hold real repos.
+- `gitdb-admin check [--repo …] [--full]` wraps it.
+
+### M0.12 Service binaries
+
+**Deps:** M0.2, M0.3, M0.6
+
+- `gitdb-router`, `gitdb-node`, `gitdb-reconciler`: config loading, telemetry, a PG pool (pgx with a multi-host DSN and `target_session_attrs=read-write`, ready for Patroni in M2), signal handling (SIGTERM starts a graceful stop), and `/livez` and `/readyz` stubs.
+- `gitdb-node` registers itself in `nodes` and heartbeats on its control plane (design §7.1). This is simple to do now, and M2 adds the behaviour built on it.
+- `gitdb-reconciler` takes `pg_advisory_lock(gitdb_reconciler)` and idles. The loops come in M2.
+
+### M0.13 Compose dev cluster
+
+**Deps:** M0.12
+
+- `deploy/compose/docker-compose.yml`:
+  - PostgreSQL 17 with `synchronous_commit=on`. There's one instance, so there's no standby yet; Patroni arrives in M2.
+  - 3 nodes, each with its own named volume and XFS where the host allows it (ext4 otherwise, with a warning).
+  - 1 router and 1 reconciler.
+  - toxiproxy in front of each node's two listeners and in front of PG.
+  - MinIO, idle until M4.
+- One multi-stage `Dockerfile` producing the router, node and reconciler images. The node image installs git ≥ 2.45 and runs as a non-root user.
+- `make dev`: build, start, migrate, wait until healthy, and print the endpoints.
+
+---
+
+## Exit criteria
+
+- `make dev` brings the cluster up from scratch. `make lint test test-integration` passes in CI.
+- A testcluster test sends a no-op control RPC and a 1 GiB bulk stream through `NodeClient` to 3 nodes, with per-replica and router-wide buffering bounded (F25 budget accounting as a unit test).
+- A testcluster test kills a node with a failpoint `crash` and restarts it, and the invariant checker passes afterwards.
+- The config-defaults test matches design §13.
+
+## Out of scope
+
+Any git protocol handling, authentication, reconciler loops, and maintenance.
+
+## Risks for this milestone
+
+- **Over-building the harness.** Keep testcluster to what M1's tests need, and grow it with each milestone.
+- **testcontainers on macOS.** It needs Docker Desktop or Colima. Document the setup in the README.

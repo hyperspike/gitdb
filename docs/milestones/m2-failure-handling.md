@@ -1,0 +1,126 @@
+# M2 — Failure handling
+
+Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+
+**Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
+
+---
+
+## Work items
+
+### Reconciler
+
+#### M2.C1 Leadership and loop framework
+
+**Deps:** M1
+
+- The leader holds `pg_advisory_lock(gitdb_reconciler)` on a dedicated connection. If that connection drops, the leader stops every loop before it tries to take the lock again. Standbys poll with `pg_try_advisory_lock` every `reconciler_lock_poll` (new default 5s; added to design §13 in the same commit).
+- Each loop is a `Loop{Name, Interval, Run(ctx)}` with metrics (lag, runtime, errors) and a per-loop concurrency limit. Loops are idempotent, so a new leader takes over without any handoff.
+
+#### M2.C2 Heal
+
+**Deps:** M2.C1
+
+- Select lagging replicas (design §7) and call `Heal(repo, target=G, sibling_hint)`. Pick the sibling at ≥ G with the least load. Lagging repos below Q go first.
+- **Node side:** the five steps in design §7: lock, fetch from the sibling into `refs/gitdb-sync/*` through `InternalFetch`, read refs and generation from PG in one snapshot, apply exactly, then the CAS. If the CAS fails, re-read and retry, at most 3 times.
+- `InternalFetch` is served by `git upload-pack` on the sibling, so it uses the same code path as client reads.
+
+#### M2.C3 Replace replicas
+
+**Deps:** M2.C2, M2.L1
+
+- For each node marked `dead`: insert a `healing` replica row on a new node, chosen by capacity and anti-affinity (no two replicas of a repo on one host; failure domains come later), then heal it, which clones the repo. Flip the row to `healthy` and mark the old one `removing`.
+- Rate-limited by `replace_concurrency` (new default: 4 per target node) so re-replication doesn't starve client traffic. Repos below Q go first.
+
+#### M2.C4 Sweep
+
+**Deps:** M2.C1
+
+- `txns` rows in `preparing` or `promoted` older than `txn_ttl` are marked `aborted`.
+- Nodes ask for the live txids every `incoming_sweep_interval` (new default 5m) and delete `incoming/<txid>` for any txid not in the list. The node only deletes; it never decides on its own that a txn is dead.
+- Promoted but uncommitted objects stay until pruning (M3). In M2 the F5 test checks that they can't be fetched, not that they're removed.
+
+#### M2.C5 Session key rotation
+
+**Deps:** M2.C1
+
+- Add a `router_keys` entry every `session_key_rotation`, keep the previous one valid for one period, and delete expired keys. Routers refresh their cached keys every minute (design §10.3).
+
+### Liveness
+
+#### M2.L1 Heartbeats and death
+
+**Deps:** M1
+
+- The node heartbeat from M0.12, now with the load fields. Routers exclude nodes whose heartbeat is older than `heartbeat_ttl` from new reads and tees. The reconciler marks a node `dead` once it's past `heartbeat_ttl` + `dead_after` (design §7.1).
+- An operator command, `gitdb-admin node drain|undrain|dead <id>`, for planned work. `draining` nodes get no new replicas, and the reconciler moves their replicas away.
+
+#### M2.L2 Circuit breakers
+
+**Deps:** M1
+
+- One breaker per node in each router: `breaker_failures` consecutive failures open it, a probe after `breaker_cooldown` tests it (half-open), and a successful probe closes it. An open breaker counts as a stale heartbeat for that router only (design §7.1).
+
+#### M2.L3 Node restart recovery
+
+**Deps:** M1.N5
+
+- At startup, before serving, each node takes, for each of its repos, the per-repo lock and compares its local refs with `ref_log` at `applied_generation` and `applied_generation + 1`. It then either finishes the CAS (the refs already match N+1, F8) or leaves the replica for healing. Large nodes do this lazily: a repo is checked on first use and in the background, so startup isn't O(repos).
+- Leftover `incoming/` directories are left for the sweep.
+
+### PostgreSQL HA in compose
+
+#### M2.P1 Patroni
+
+**Deps:** M0.13
+
+- Compose gets etcd (single member, development only), two PostgreSQL instances under Patroni, `synchronous_mode: true` and `synchronous_commit=on`.
+- Services connect with a multi-host DSN and `target_session_attrs=read-write`, so after a failover they reconnect to the new primary without a proxy.
+- A transaction that was mid-commit when the connection broke is resolved by reading `txns` by txid on reconnect: if it's `committed`, the router carries on with Apply; if not, it treats the push as never committed (design F12). This needs a test with a failpoint between `COMMIT` and its acknowledgement.
+
+### Fault testing at scale
+
+#### M2.F1 Fault rows
+
+One test for each, as listed in [plan.md §4.6](../plan.md#46-fault-matrix): F4, F5 (not fetchable; pruning in M3), F6, F7 (the linearizability history records "maybe applied"), F8, F9 (duplicate and delayed `Apply` through the faulty transport), F11 (toxiproxy blackhole between a node and PG and the routers), F12 (kill the Patroni primary during a commit-heavy workload), F16, F26 and F29.
+
+#### M2.F2 Linearizability with faults
+
+- The M1 workload, with a nemesis that injects faults on a schedule: kill and restart a node or router, partition one node, fail over PG, add latency to one link. Histories still have to pass. Ambiguous pushes are recorded as "maybe applied".
+
+#### M2.F3 Soak
+
+- `test/soak`: a long run of the linearizability workload plus random faults and background clones. The fast invariant check runs every 5 minutes and the full check hourly. It writes a report: violations, fault timeline, time to heal after each fault, and push and fetch error rates.
+- Nightly in CI: 1h. Before the M2 exit: 24h on the benchmark hardware.
+
+#### M2.F4 LazyFS (stretch goal)
+
+- Run one node on LazyFS, which drops writes that weren't fsynced when told to. Kill it at failpoints between each fsync in Prepare and Promote, then drop the unsynced writes, restart, and check I1 and I2. This tests the fsync ordering in design §5.1 steps 4 and 6 directly.
+
+### Transport benchmark
+
+#### M2.B1 Multi-host benchmark
+
+**Deps:** M1, hardware ([plan.md §6](../plan.md#6-decisions-and-dependencies-by-milestone))
+
+- Re-run `spike/router-tee` on the hardware first, to close the spike's follow-up and get a baseline.
+- Then the real benchmark from design §10.2: a 2 GiB push to 3 replicas while 500 small pushes and 200 clones run at the same time. Record `Apply` p99 (idle and loaded), per-stream bulk throughput against link rate, router RSS and CPU, node CPU and disk.
+- Write it up in `docs/benchmark-transport.md` with a verdict on each §10.2 criterion.
+
+---
+
+## Exit criteria
+
+- Fault rows F4–F12, F16, F26 and F29 pass.
+- A 24h soak with randomised faults (kills, partitions, PG failover) has no invariant violations, no linearizability violations, and every repo back to RF=3 within `heal_after` + 1 min of the last fault.
+- Transport benchmark results are recorded in `docs/benchmark-transport.md`, with a verdict.
+
+## Out of scope
+
+Pruning (M3), backups (M4), SSH and OIDC (M3), failure domains beyond "not on the same host".
+
+## Risks for this milestone
+
+- **Heal racing Apply.** The `heal_after` delay and the CAS are the guard. The F9 test and the soak must hit this race often, so the nemesis should favour latency on `Apply`.
+- **Lazy restart recovery hides a bug** until a repo is first touched. The invariant checker's full mode runs after every restart in soak.
+- **Benchmark hardware arrives late.** M2's correctness work doesn't depend on it, so the benchmark can finish after the other exit criteria. M2 isn't closed until it does.
