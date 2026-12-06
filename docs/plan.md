@@ -1,0 +1,324 @@
+# GitDB Build Plan
+
+Status: **Draft** · Last updated: 2026-12-06 · Design: [design.md](design.md)
+
+This plan turns [design.md](design.md) into code. It sets the repo layout and tooling, the testing strategy, five milestones (M0–M4) with exit criteria, the order in which the failure modes (design §12) get tests, and which open questions (design §14) must be settled before which milestone.
+
+Milestones are ordered by dependency, not by date. Each one ends with a working, tested system that is a strict superset of the one before.
+
+---
+
+## 1. Principles
+
+1. **Correctness before features.** The design rests on invariants I1–I6 (design §3) and the failure table F1–F31 (design §12). The tools that check them (the invariant checker, failpoints and the linearizability checker) are built in M0 and M1, before the code they check is complete.
+2. **Every state change is fenced, and every fence has a test.** Any change to the commit path (design §5.1 steps 4–9), to healing, or to pruning lands with a test that crashes or partitions the system at that step and then runs the invariant checker.
+3. **Use the real thing.** Tests use real PostgreSQL, real `git` and real network sockets. Mocks are reserved for clocks and for faults that can't be produced any other way.
+4. **One language, one toolchain.** Go only (language-evaluation.md). The CPU-heavy pack work stays in the `git` binary.
+5. **The design doc stays true.** A change that deviates from design.md updates design.md in the same commit.
+
+---
+
+## 2. Repository layout
+
+A single Go module, `github.com/hyperspike/gitdb`, at the repo root. `spike/router-tee` keeps its own module and is never imported.
+
+```
+cmd/
+  gitdb-router/          # front-end service (design §2)
+  gitdb-node/            # storage node daemon (Linux only)
+  gitdb-reconciler/      # healer and scheduler
+  gitdb/                 # user and admin CLI: login, tokens, orgs, repos, grants (§11.4)
+  gitdb-admin/           # break-glass: bootstrap (§11.4), check (invariant checker), migrate
+  git-credential-gitdb/  # git credential helper for `gitdb login` sessions (§11.2)
+proto/gitdb/node/v1/     # NodeControl and NodeBulk services (design §10.1)
+internal/
+  pktline/               # pkt-line framing, side-band, capability parsing
+  receivepack/           # receive-pack server state machine (router side)
+  uploadpack/            # protocol v0/v2 proxying, session pinning
+  router/                # admission, tee, quorum, commit, read routing, drain
+  tee/                   # pooled ref-counted chunks, per-replica buffers, router-wide budget
+  node/                  # quarantine, promote, apply, per-repo locks, two listeners
+  gitexec/               # running git subprocesses: env, timeouts, cgroups, stderr capture
+  maintenance/           # design §8
+  reconciler/            # heal, replace, sweep, scheduling, key rotation
+  store/                 # pgx pool, sqlc-generated queries, embedded migrations
+  transport/             # NodeClient interface (design §10.2)
+  transport/grpc/        # v1 implementation
+  transport/faulty/      # fault-injecting NodeClient decorator, for tests
+  auth/                  # authn (tokens, SSH keys and certs, OIDC, federated JWTs), authz, ref rules
+  sshserver/             # x/crypto/ssh server, host keys, hostkeys-00
+  failpoint/             # named failpoints, compiled in only with -tags failpoints
+  invariant/             # I1–I6 checker, used by tests and by `gitdb-admin check`
+  testcluster/           # in-process cluster harness
+  telemetry/             # slog, Prometheus metrics, OpenTelemetry tracing
+test/
+  e2e/                   # real git client against the compose cluster
+  linearizability/       # porcupine models and workloads
+  soak/                  # nemesis-driven long runs
+deploy/
+  compose/               # dev and e2e cluster
+```
+
+`internal/` keeps everything private until there's a reason to publish an API. Packages under `internal/router` and `internal/node` depend on `transport.NodeClient` and `store`, never on gRPC or pgx types directly (design §10.2).
+
+---
+
+## 3. Tooling decisions
+
+| Concern | Choice | Why |
+|---|---|---|
+| Go | 1.27.x, pinned in `go.mod` and CI | Matches the spike |
+| PostgreSQL driver | `jackc/pgx/v5` (pool, LISTEN/NOTIFY, COPY) | The standard choice. Native NOTIFY is needed for §11.4 |
+| Queries | `sqlc`, generating from `internal/store/queries/*.sql` | The design is SQL-first (§4.1 is literal SQL). Queries stay reviewable as SQL and are type-checked at build time. |
+| Migrations | `pressly/goose`, SQL files embedded in the binaries, forward-only | `gitdb-admin migrate` runs them. Every service checks the schema version at startup and refuses to run against a newer one. |
+| RPC | `grpc-go` + `protoc-gen-go`/`-go-grpc`, managed with `buf` (lint, breaking-change check) | Design §10.2. `buf breaking` against `main` runs in CI. |
+| SSH | `golang.org/x/crypto/ssh` | The router sends `hostkeys-00` itself (design §10.3) |
+| OIDC | `coreos/go-oidc/v3` + `golang.org/x/oauth2` (device flow) | Mature and maintained. Uses go-jose for JWT checks. |
+| Logging, metrics, tracing | `log/slog` (JSON), `prometheus/client_golang`, OpenTelemetry (OTLP) | Standard. Trace context crosses the gRPC hop between router and node. |
+| Lint and vulnerability checks | `golangci-lint` (pinned config), `govulncheck`, `buf lint` | |
+| Linearizability | `anishathalye/porcupine` | A Go linearizability checker for recorded histories |
+| Network faults (e2e) | Shopify `toxiproxy` | Latency, blackholes and resets on router↔node and node↔PG links |
+| Disk faults (M2 stretch goal) | LazyFS | Drops writes that weren't fsynced, to test the fsync ordering in §5.1 steps 4 and 6 |
+| Containers | One multi-stage Dockerfile, three images | The node image pins git ≥ 2.45 (design §13) |
+
+The storage node is **Linux only**, because of cgroup v2, XFS and `sync_file_range`. The router, reconciler and CLIs also build on macOS. Development on a Mac uses the compose cluster, which runs in Docker's Linux VM, as the spike did.
+
+**Make targets** (CI calls only these, so the CI provider can change; there is no git remote yet):
+
+| Target | Does |
+|---|---|
+| `make generate` | `buf generate`, `sqlc generate`; CI fails if the generated files differ from what's committed |
+| `make lint` | golangci-lint, `buf lint`, `buf breaking`, `govulncheck` |
+| `make test` | unit and component tests (`go test -race ./...`) |
+| `make test-integration` | testcluster suites with `-tags failpoints`, against a PostgreSQL container |
+| `make test-e2e` | brings up `deploy/compose`, runs `test/e2e` and `test/linearizability` |
+| `make soak DURATION=…` | `test/soak` against compose (nightly) |
+| `make dev` | compose cluster for manual testing, with a bootstrapped admin and a demo repo |
+
+---
+
+## 4. Testing strategy
+
+### 4.1 Layers
+
+| Layer | Scope | Runs | Real dependencies |
+|---|---|---|---|
+| Unit | pure logic: pkt-line, capability negotiation, tee budget accounting, effective-role computation, ref-rule matching, token format | every commit | none |
+| Component | one service against real dependencies: node with real `git` in temp dirs, `store` and `auth` against real PG | every commit | git, PG (testcontainers) |
+| Integration | `testcluster`: router, N nodes and the reconciler in-process, real PG, real gRPC on loopback, failpoints enabled | every commit | git, PG |
+| E2E | compose cluster driven by the real `git` CLI over HTTPS and SSH, with toxiproxy on internal links | every commit (short), nightly (full) | everything |
+| Linearizability | concurrent push and fetch workloads, histories checked by porcupine | every commit (short), nightly (long), with faults from M2 | everything |
+| Soak | randomised faults for hours, invariant checker every few minutes | nightly from M2 | everything |
+| Performance | the transport benchmark (design §10.2) and regression benchmarks | per milestone, on multi-host Linux | production-shaped hardware |
+
+### 4.2 The invariant checker (`internal/invariant`)
+
+One package, used both by tests and by `gitdb-admin check` in production. For each repo it checks:
+
+- **I1:** every object reachable from PostgreSQL's refs is present on at least Q replicas (`git cat-file --batch-check` over `git rev-list --objects`, through alternates).
+- **I2:** for every replica with `applied_generation = N`, its local refs equal PostgreSQL's refs at N, rebuilt from `refs` and the `ref_log` tail.
+- **I4:** `applied_generation` never goes down. The testcluster records every CAS on `replicas`, and the checker compares histories.
+- **I5:** no object reachable from PostgreSQL's refs has been pruned on any replica (part of I1, run after maintenance).
+- **I6** (from M4): an archived or backed-up generation is restorable. Covered by the restore test.
+- Housekeeping: no `txns` stuck past `txn_ttl`, and no `incoming/` directory without a live txn after the sweep.
+
+The fast mode checks refs and generations only. The full mode also walks objects. Every integration and e2e test ends with a full check. Soak runs the fast mode continuously and the full mode hourly.
+
+### 4.3 Failpoints (`internal/failpoint`)
+
+Named points in the code, such as `router/after-prepared`, `router/after-promote`, `router/after-commit`, `node/apply/after-update-ref` and `node/promote/between-pack-and-idx`. A failpoint can be set to `crash` (exit the process, or cancel the service in testcluster), `error`, `delay(d)` or `hang`. Failpoints compile to nothing without `-tags failpoints`, so release builds contain none. They are controlled through the testcluster API, or an env var in e2e.
+
+Every arrow in the write-path diagram (design §5) gets a failpoint before the step it starts and one after it.
+
+### 4.4 Fault injection on the transport
+
+`transport/faulty` wraps `NodeClient` and can drop, delay, duplicate or reorder calls for a node. Duplicating and reordering control RPCs is how F9 (a stale `Apply`) is tested, and it checks the idempotency and fencing rule in design §10.1. toxiproxy does the same between processes in e2e.
+
+### 4.5 Linearizability (`test/linearizability`)
+
+- **Model:** each ref is a register with compare-and-set (push `old → new`) and read (fetch). An atomic multi-ref push is a CAS over several registers. Non-atomic pushes are modelled per ref.
+- **Read-your-writes (I3):** a client that pushed generation N and then fetches must see refs at generation N or later. This is a session check on top of porcupine.
+- **Workload:** 8–32 clients, 1–4 repos, 2–8 refs, a mix of pushes (mostly small, some multi-MiB) and fetches. Pushes use real `git push` against hand-built commits, so the protocol path is exercised too.
+- **Ambiguous outcomes** (F7: the client sees an error but the push committed) are recorded as "maybe applied". Porcupine supports this.
+
+### 4.6 Fault matrix
+
+Every failure mode in design §12 has a test before the milestone that ships the behaviour. **FP** is a failpoint in testcluster, **TX** a faulty transport, **PX** toxiproxy in e2e, **K** a process kill in compose.
+
+| F | Failure | Milestone | Mechanism |
+|---|---|---|---|
+| F1 | Client disconnects mid-stream | M1 | e2e: kill `git push` partway through |
+| F2 | One node dies during Prepare | M1 | FP crash on one node during Prepare |
+| F3 | Two nodes die during Prepare | M1 | FP crash on two nodes |
+| F4 | Router dies after PREPARED, before Promote | M2 | FP `router/after-prepared` crash, then the sweeper |
+| F5 | Router dies after Promote, before the PG commit | M2 | FP `router/after-promote` crash, then prune after grace (fake clock) |
+| F6 | PG commit succeeds, router dies before Apply | M2 | FP `router/after-commit` crash, then heal |
+| F7 | PG commit succeeds, router dies before replying | M2 | FP crash before `report-status`; linearizability "maybe applied" |
+| F8 | Node crashes during Apply | M2 | FP `node/apply/after-update-ref` crash, then restart recovery |
+| F9 | Stale `Apply(N)` after a heal jump | M2 | TX duplicate and delay `Apply` |
+| F10 | Two routers push the same ref concurrently | M1 | two routers in testcluster, plus linearizability |
+| F11 | Node partitioned from PG and the routers | M2 | PX blackhole |
+| F12 | PG primary fails over mid-commit | M2 | compose with Patroni; K the primary during a commit-heavy workload |
+| F13 | Disk loss on one node | M3 | K the node and wipe its volume; measure re-replication time |
+| F14 | Disk loss on both promoted nodes before the third heals | M3 | Documented limit: a test asserts the push is lost and that `write_quorum=3` prevents the loss |
+| F15 | Maintenance prune races an in-flight push | M3 | FP pause the push after Promote, force prune, check I5 |
+| F16 | Reconciler leader dies | M2 | K the leader; a second instance takes the lock |
+| F17 | Backup upload dies midway | M4 | FP crash during upload; the bundle is ignored and expires |
+| F18–F20, F22 | Archival and rehydration | v2 | — |
+| F21 | Object storage unavailable | M4 | PX blackhole to MinIO; hot path unaffected, RPO alert fires |
+| F23 | Compromised node tries to delete backups | M4 | node credentials and object lock against MinIO |
+| F24 | Bad force-push replicated everywhere | M4 | restore as a forward push; generation never rewinds |
+| F25 | Tee buffer budget exhausted | M1 | unit (budget accounting) plus integration (admission wait, retryable error) |
+| F26 | Router crashes | M2 | K the router under load; clients retry |
+| F27 | Active front-door node fails | M4 | keepalived pair in compose; K the active node |
+| F28 | Drain exceeds `drain_timeout` | M4 | a slow clone during drain |
+| F29 | Session signing key rotated mid-fetch | M2 | rotate between `ls-refs` and `fetch` |
+| F30 | IdP or JWKS unreachable | M3 | PX blackhole to a mock IdP |
+| F31 | `NOTIFY gitdb_authz` missed | M3 | drop the router's LISTEN connection; revocation within `authz_cache_ttl`; push re-check at commit |
+
+### 4.7 Git compatibility
+
+The router implements the `receive-pack` server itself, so protocol fidelity is a top risk (§7). Coverage:
+
+- **Clients:** git 2.30 (oldest supported), the version in the node image, and latest. Also go-git, JGit and libgit2, since automation and IDEs use them.
+- **Protocols:** fetch over v0 and v2, on HTTPS and SSH. Push over v0 (git push doesn't use v2). Stateless HTTP v2 sessions that span several requests and several routers.
+- **Push features:** atomic and non-atomic pushes, `--force-with-lease`, push options, `quiet`, side-band-64k progress, thin packs, large packs up to the 2 GiB limit, and rejected-ref reporting that matches upstream `receive-pack` byte for byte where git checks it.
+- **Differential testing:** for each scenario, run the same push against stock `git http-backend` and against GitDB, then compare `report-status`, the resulting refs and the client's exit code.
+- SHA-256 is out of scope for v1. The router rejects `object-format=sha256` with a clear error (open question 4).
+
+### 4.8 Definition of done (for each feature)
+
+- Unit and component tests, and integration tests if it touches more than one service.
+- Its rows in the fault matrix pass, and the invariant checker is clean afterwards.
+- Metrics from design §13 for the feature exist and are exported.
+- design.md is updated if behaviour or defaults changed.
+
+---
+
+## 5. Milestones
+
+### M0 — Foundations
+
+**Goal:** the skeleton every later milestone builds on, with the correctness tooling in place before the logic it checks.
+
+- Module, layout (§2), Make targets (§3), golangci-lint config, the CI script (`make lint test test-integration`).
+- Migrations for the **whole** schema in design §4 and §11.5. It's already designed, and adding tables later costs more than having unused ones.
+- `proto/gitdb/node/v1`: `NodeControl` and `NodeBulk` services (design §10.1), with fencing fields (`txid`, `generation`) on every state-changing message.
+- `transport.NodeClient` and its gRPC implementation: separate control and bulk connections, tuned bulk windows, a pass-through codec for pkt-line streams. Pooled ref-counted chunks, ported from the spike's `tee` code.
+- Skeletons of `failpoint`, `transport/faulty`, `testcluster` and `invariant` (refs and generation checks only).
+- `deploy/compose`: a single PostgreSQL with `synchronous_commit=on`, 3 nodes on separate volumes, 1 router, 1 reconciler, toxiproxy.
+- `telemetry`: structured logs, a `/metrics` endpoint, and trace propagation across gRPC.
+
+**Exit criteria**
+
+- `make dev` brings the cluster up from scratch. `make lint test test-integration` passes.
+- A testcluster test sends a no-op control RPC and a 1 GiB bulk stream through `NodeClient` to 3 nodes, with per-replica and router-wide buffering bounded (the F25 budget, as a unit test).
+
+### M1 — Push and fetch over HTTPS
+
+**Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster, with correct concurrency, before failure recovery exists.
+
+- **Node:** `CreateRepo` (reftable, design §2), `Prepare` (quarantine, `index-pack --strict --fix-thin`, connectivity check, fsync, hash check), `Promote` (pack before idx, then fsync the directory), `Abort`, `Apply` (per-repo lock, `update-ref --stdin`, CAS in PG), `UploadPack`. Two listeners, bulk admission (`prepare_workers_per_disk`), `git` subprocesses in a lower-weight cgroup.
+- **Router, receive-pack:** advertisement from PG, pkt-line command parsing, capabilities (`report-status`, `side-band-64k`, `atomic`, `quiet`, `object-format`, `push-options`). Tee with quorum and the buffer budget, the CAS transaction (design §4.1) including the access re-check, `Apply` fan-out, `report-status`.
+- **Router, reads:** route only to current replicas (I3), `read_wait`, protocol v0 and v2 `upload-pack` proxying, session pinning with `router_keys`. M1 seeds a single key; rotation comes in M2.
+- **Identity, minimal:** access tokens (`gdb_pat_`, `gdb_svc_`), orgs, grants, `gitdb_effective_role`, `gitdb-admin bootstrap`, and the `/api/v1` endpoints for orgs, repos, tokens and grants. A minimal `gitdb` CLI for those endpoints.
+- Linearizability workload without faults. Differential tests against `git http-backend` for the push scenarios in §4.7.
+
+**Exit criteria**
+
+- E2E: create a repo, push, clone, fetch, with the git versions in §4.7 over HTTPS.
+- Fault matrix rows F1, F2, F3, F10 and F25 pass.
+- Linearizability: 10,000 operations across 16 clients with no violations. The invariant checker is clean after every test.
+- First numbers recorded, on the compose cluster only: push latency by phase, and clone throughput.
+
+### M2 — Failure handling
+
+**Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults.
+
+- **Reconciler:** advisory-lock leadership, healing (sibling fetch, snapshot read, exact ref apply, CAS), replacing replicas, sweeping txns and `incoming/`, rotating `router_keys`.
+- **Liveness:** heartbeats on the node's control plane (design §7.1), `heartbeat_ttl` exclusion in routers, `dead_after` in the reconciler, per-router circuit breakers.
+- Node restart recovery after a crash during Apply (F8).
+- Patroni with a synchronous standby in compose.
+- Faults added to the linearizability workload. The nightly soak starts.
+- **Transport benchmark** (design §10.2), first run on multi-host Linux, which also covers the remaining spike follow-up. It needs hardware (§6).
+
+**Exit criteria**
+
+- Fault matrix rows F4–F12, F16, F26 and F29 pass.
+- A 24h soak with randomised faults (kills, partitions, PG failover) has no invariant violations, no linearizability violations, and every repo back to RF=3 within `heal_after` + 1 min of the last fault.
+- Transport benchmark results are recorded in a `docs/benchmark-transport.md`, with a verdict on the §10.2 criteria.
+
+### M3 — Full protocol, identity and maintenance
+
+**Goal:** everything a developer or CI system needs every day, and repos that stay fast over time.
+
+- **SSH:** the `x/crypto/ssh` server, registered keys, deploy keys, SSH certificates from trusted CAs, `principal_pattern`, `ssh_revocations`, shared host keys and the `hostkeys-00` announcement.
+- **OIDC:** `gitdb login` (device flow), `git-credential-gitdb`, session tokens, team sync from IdP groups, federated JWTs with trust policies, JWKS caching.
+- **Access control:** ref rules at admission and the force-push check on the hook runner (design §11.3), rate limiting, `audit_log`, authz caching with LISTEN/NOTIFY.
+- **Custom hooks:** whichever way open question 1 is settled (§6).
+- **Maintenance** (design §8.1) and **fork networks** (§8.2), including the I5 prune guard.
+- Compatibility suite (§4.7) over SSH.
+
+**Exit criteria**
+
+- Fault matrix rows F13, F14, F15, F30 and F31 pass.
+- The §4.7 compatibility suite passes over HTTPS and SSH, for every listed client.
+- Under the M2 load mix, running maintenance raises `upload-pack` p99 by no more than 25%. This is a starting target, to be revisited once the M2 benchmark gives real numbers.
+- A GitHub Actions or GitLab CI job pushes using only its platform OIDC token (no stored secret), and a Kubernetes pod clones using only its projected service-account token.
+
+### M4 — Production readiness
+
+**Goal:** something an operator can run, back up, restore and upgrade.
+
+- **Backups** (design §9.2): bundle chains to object storage, PG base backups and WAL archiving, sampled restore tests, restore as a forward push (F24), least-privilege bucket credentials with object lock.
+- **Front door** for the chosen deployment target (design §10.3): `/livez` and `/readyz`, drain, PROXY protocol v2, `min_routers`. Verify MetalLB drain behaviour if the target is Kubernetes.
+- **Operations:** all metrics and alerts in design §13, dashboards, runbooks (one per failure mode an operator acts on), and rolling upgrades with schema-version gating.
+- **Packaging:** container images, plus systemd units or a Helm chart/operator, depending on open question 6.
+- **Security:** mTLS between services with automated certificate issuance, secrets handling for host keys and CA material, a threat-model review, and a dependency audit.
+
+**Exit criteria**
+
+- Fault matrix rows F17, F21, F23, F24, F27 and F28 pass.
+- Game day on production-shaped hardware: kill a node, a router and the PG primary under load; wipe a node's disk; restore one repo from backup. Measured RPO and RTO match design §9.2.
+- A rolling upgrade from the previous build, under load, with no failed pushes beyond clients retrying.
+
+### v2 (after M4)
+
+Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URIs (§9.4). Planned separately once M4 numbers exist.
+
+---
+
+## 6. Decisions and dependencies by milestone
+
+| Needed before | Item | Status |
+|---|---|---|
+| M1 | Identity model | **Settled** (design §11) |
+| M2 | Multi-host Linux hardware for the transport benchmark: at least 2 router hosts, 3 node hosts with NVMe, 1 PG host, 10 GbE or faster | To arrange |
+| M3 | Open question 1: how custom hooks are packaged (plug-in RPCs or scripts) and sandboxed | Open |
+| M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (MinIO in compose until then) |
+| M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Open |
+| after v1 | Open questions 2 (ref advertisement from PG), 3 (scaling past 100k repos), 4 (SHA-256) | Deferred |
+
+---
+
+## 7. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| The `receive-pack` server in the router diverges from git's behaviour in edge cases (capabilities, error reporting, push options, push certificates) | Client breakage that unit tests won't catch | Differential testing against `git http-backend` (§4.7) from M1. Multiple client implementations. Implement only the capabilities we advertise. |
+| fsync ordering bugs on the node (pack, idx, directory) | Acknowledged pushes lost after power loss, which breaks I1 | Failpoints between every fsync in M1. LazyFS tests in M2. Review checklist for any change under `internal/node`. |
+| PostgreSQL becomes the bottleneck (every push takes a row lock and writes 3+ rows; every read queries `replicas`) | Push latency and throughput ceiling | Metrics on PG time per push from M1. Router-side caching of `replicas` with NOTIFY if reads dominate (design §14 question 3). Measure in the M2 benchmark. |
+| Node control-plane starvation under bulk load (seen in the spike) | `Apply` and heartbeat stalls, false "stale" nodes | Two listeners, cgroup weights and bulk admission in M1. The M2 benchmark measures control p99 under load. |
+| Go GC tail latency in the router | Control RPC p99 | Pooled buffers. `GOMEMLIMIT` tuning. The §10.2 benchmark watches for it (language-evaluation.md §5). |
+| Differences between multi-request HTTP fetches and session pinning across routers | Failed or slow fetches during router churn | F29 test. E2E test that sends each request of one fetch to a different router. |
+| Scope creep from v2 features | M4 slips | v2 items stay out of M0–M4 except where the schema already reserves them |
+
+---
+
+## 8. Working agreements
+
+- **Commits** go on `main` while there's no remote. Once a remote exists, use short-lived branches and review every change to the commit path, healing or pruning.
+- **Schema changes** are forward-only goose migrations. A migration must not break the previous release's binaries, so rolling upgrades keep working (M4).
+- **Proto changes** must pass `buf breaking`. Fields are only added, never renumbered.
+- **Errors** returned to git clients are mapped deliberately: retryable errors use wording that tells the user to retry, and internal details go only to logs.
+- **Defaults** live in one config package and match design §13. Changing a default changes the doc.

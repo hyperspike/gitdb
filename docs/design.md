@@ -1,6 +1,6 @@
 # GitDB Design
 
-Status: **Draft** · Last updated: 2026-12-06
+Status: **Draft** · Last updated: 2026-12-06 · Build plan: [plan.md](plan.md)
 
 GitDB is a distributed Git storage service for a single region holding tens of thousands of repositories. Repositories are stored as ordinary Git repositories on local NVMe, with three replicas each. Refs and replica state are kept in PostgreSQL, which is the only source of truth for what each repository contains.
 
