@@ -18,6 +18,7 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - The directory layout from [plan.md §2](../plan.md#2-repository-layout), with a `doc.go` in each package stating what it owns.
 - Make targets: `generate`, `lint`, `test`, `test-integration`, `test-e2e`, `dev`. `soak` is a stub until M2.
 - `.golangci.yml`: errcheck, govet, staticcheck, gosec, revive, `forbidigo` (bans `fmt.Print*` and `log.*` outside `cmd/`, and direct `os/exec` outside `internal/gitexec`), and `depguard` (bans `google.golang.org/grpc` and `jackc/pgx` imports in `internal/router` and `internal/node`, design §10.2).
+- Data-protection lint rules (design §11.6–§11.7): no metric label or log attribute named `path` or `ref`, and no session-level `SET` against PostgreSQL (only `SecureTx`'s transaction-local `set_config`).
 - `scripts/ci.sh` runs `make generate` (and fails if anything changed), then `lint`, `test` and `test-integration`.
 
 **Done when** a fresh clone runs `make lint test` green with only Go and Docker installed.
@@ -46,6 +47,9 @@ Items are numbered for reference. **Deps** lists what has to land first.
 
 - `internal/store/migrations/0001_init.sql`: every table in design §4 and §11.5 (`nodes`, `router_keys`, `pools`, `orgs`, `repos`, `refs`, `ref_log`, `backups`, `replicas`, `txns`, `principals`, `oidc_identities`, `teams`, `team_members`, `grants`, `credentials`, `trusted_issuers`, `trust_policies`, `ssh_revocations`, `ref_rules`, `audit_log`) and the indexes they need.
 - `gitdb_effective_role(principal, credential, repo)` as a SQL function (design §11.3), so the router's cache and the commit-time re-check in §4.1 use the same logic. Table tests cover it: org vs repo grants, team grants, `public_read`, scope narrowing, disabled principals.
+- The data-protection schema (design §11.6–§11.9): `org_id` on `refs`, `ref_log`, `txns`, `backups`, `ref_rules`, `audit_log` and `secret_findings`, with composite FKs to `repos(id, org_id)`; `repos.protection_level` and its `public_read` CHECK; `orgs.kek_ref`, `erased_at`; `backups.wrapped_dek`; `router_keys.secret_wrapped`.
+- **Roles and row-level security** in the same migration (design §11.7): `gitdb_owner` (NOLOGIN, owns everything), `gitdb_migrator`, `gitdb_router`, `gitdb_node`, `gitdb_reconciler`, `gitdb_backup`. `ENABLE` and `FORCE ROW LEVEL SECURITY` plus the `org_fence` policy on every tenant table. `gitdb.current_org()` (raises when unset). `SECURITY DEFINER` effective-role and credential-lookup functions with a pinned `search_path`. The per-node `replicas` policy is defined here, and per-node logins arrive in M2.
+- CI checks: `relrowsecurity` and `relforcerowsecurity` on every tenant table, and `pg_policies` compared against a committed snapshot.
 - A `schema_version` row. Each service refuses to start against a schema newer than it knows, and logs a warning against an older one.
 - `sqlc.yaml` with pgx/v5 output. M0 writes the queries M0 needs (nodes, heartbeats). Later milestones add theirs.
 - `gitdb-admin migrate up|status`.
@@ -132,6 +136,15 @@ Ported from `spike/router-tee/go` and hardened:
 - `gitdb-node` registers itself in `nodes` and heartbeats on its control plane (design §7.1). This is simple to do now, and M2 adds the behaviour built on it.
 - `gitdb-reconciler` takes `pg_advisory_lock(gitdb_reconciler)` and idles. The loops come in M2.
 
+### M0.14 Keys
+
+**Deps:** M0.1
+
+- `internal/keys`: a `KEK` interface (`Wrap(ctx, plaintext, aad)` / `Unwrap(ctx, wrapped, aad)`, returning the KEK version), and the envelope header format `version ‖ kek_ref ‖ kek_version ‖ wrapped_dek ‖ nonce` (design §11.8). Go standard-library crypto only, so a `GOFIPS140` build needs no second code path.
+- Backends: a local file KEK for compose and tests in M0. OpenBao/Vault Transit and AWS KMS come in M4.
+- A chunked AES-256-GCM stream writer and reader with associated data, used by backups in M4. Tests cover tampering, truncation, reordered chunks and the wrong associated data.
+- `router_keys` secrets are stored wrapped by the platform KEK from the start.
+
 ### M0.13 Compose dev cluster
 
 **Deps:** M0.12
@@ -153,6 +166,7 @@ Ported from `spike/router-tee/go` and hardened:
 - A testcluster test sends a no-op control RPC and a 1 GiB bulk stream through `NodeClient` to 3 nodes, with per-replica and router-wide buffering bounded (F25 budget accounting as a unit test).
 - A testcluster test kills a node with a failpoint `crash` and restarts it, and the invariant checker passes afterwards.
 - The config-defaults test matches design §13.
+- The RLS CI checks pass, and a test shows that `gitdb_router` without an org context gets an error, not empty results, on every tenant table.
 
 ## Out of scope
 

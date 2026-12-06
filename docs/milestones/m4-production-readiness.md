@@ -16,7 +16,8 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m4--production-readine
 
 **Deps:** M3, open question 5
 
-- The reconciler schedules a backup for each repo every `backup_interval` if the repo changed, and a full bundle every `backup_full_interval` (design §9.2). The node does the work: from a current replica, take the lock briefly, read the tips, release the lock, run `git bundle create` (an incremental passes the previous tips as `^<oid>`), upload to `repos/<repo_id>/…` with a manifest written last, and insert the `backups` row.
+- The reconciler schedules a backup for each repo every `backup_interval` if the repo changed, and a full bundle every `backup_full_interval` (design §9.2). The node does the work: from a current replica, take the lock briefly, read the tips, release the lock, run `git bundle create` (an incremental passes the previous tips as `^<oid>`), encrypt it client-side as a chunked AES-256-GCM stream under a fresh DEK, wrapped by the org's KEK, with `org_id ‖ repo_id ‖ generation ‖ kind` as associated data (design §11.8). Then upload to `repos/<repo_id>/…` with a manifest written last, and insert the `backups` row with the wrapped DEK.
+- `internal/keys` gets its OpenBao/Vault Transit backend (one named key per org, created on the org's first backup) and its AWS KMS backend for tenants that bring their own key. The reconciler rotates KEKs every `kek_rotation` and re-wraps the `backups` rows.
 - Bucket layout, write-only node credentials, and object lock, as in design §9.1. Uploads are multipart with checksums, and the manifest acts as the commit marker (F17).
 - Metrics: backup age for each repo (the RPO alert), bytes, and failures.
 
@@ -25,23 +26,33 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m4--production-readine
 **Deps:** M4.B1
 
 - `gitdb-admin restore <repo> [--generation G | --time T]`:
-  - download the chain;
+  - download the chain and decrypt it (unwrap each DEK through the org's KEK);
   - `git bundle unbundle` into a scratch repo on a node;
   - push the restored refs as a **forward** push through the normal write path, so the generation moves forward and I4 holds (F24);
   - say when the push would delete refs created after the backup, and require `--prune-newer-refs` to go ahead.
 - Restore tests: every day, sample `restore_test_sample` of repos, restore each into a scratch repo, run `git fsck`, compare the tips with `backups.generation`'s refs (from `ref_log`), and set `verified_at`. Failures alert.
+- **Crypto-shred test:** destroy an org's KEK, then check that restore fails and that no bundle can be decrypted, while other orgs' restores still work.
 - Restoring a repo whose three replicas are all gone: recreate the replicas from the bundle chain, then heal. This is the measured RTO in the game day.
 
 #### M4.B3 PostgreSQL backups
 
 **Deps:** M2.P1
 
-- pgBackRest or WAL-G, with continuous WAL archiving and nightly base backups to `pg/` (design §9.2).
+- pgBackRest (`repo-cipher-type=aes-256-cbc`) or WAL-G with libsodium, with continuous WAL archiving and nightly base backups to `pg/` (design §9.2, §11.8), retained for `pg_backup_retention`. A test reads a WAL segment and a base-backup file from the bucket and checks they are ciphertext.
 - A tested point-in-time recovery runbook. Includes what to do afterwards: replicas that are now ahead of PG's generation must be detected (the invariant checker reports them) and healed back to PG's state through forward pushes of PG's refs, never by rewinding the generation.
+
+#### M4.B5 Erasure procedures
+
+**Deps:** M4.B1
+
+- **Tenant erasure** in the reconciler (design §11.10): mark the org erased, delete its repos on every replica and drop their pool memberships, destroy the org KEK, and record the completion time of each step. A report shows the published windows against what actually happened.
+- **Principal erasure:** `gitdb-admin principal erase <id>` sets the name to `erased-<id>`, sets `erased_at`, and deletes the principal's `oidc_identities` and `credentials`. A test checks that `audit_log`, `ref_log` and `secret_findings` keep only the surrogate id.
+- **History-rewrite erasure:** a test that force-pushes a rewrite and checks the old objects are gone from every replica after `prune_grace` (fake clock), and from backups after retention.
+- KEK-store snapshot retention is checked to be shorter than the published erasure window.
 
 #### M4.B4 Fault rows
 
-F17, F21 (MinIO blackholed: the hot path is unaffected and the RPO alert fires), F23 (node credentials can't delete, and object lock holds) and F24.
+F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 (MinIO blackholed: the hot path is unaffected and the RPO alert fires), F23 (node credentials can't delete, and object lock holds) and F24.
 
 ### Front door and deployment
 
@@ -64,7 +75,8 @@ F27 and F28.
 
 **Deps:** open question 6
 
-- Signed, multi-arch container images (amd64, arm64) with an SBOM.
+- Signed, multi-arch container images (amd64, arm64) with an SBOM, plus a FIPS variant built with `GOFIPS140` (design §11.8). Check the validation status of Go's FIPS 140-3 module before advertising it.
+- Disk encryption in host provisioning: LUKS2 with the settings in design §13 for node and PG volumes, unlocked with Clevis (Tang and/or TPM2).
 - **Kubernetes:** a Helm chart (router Deployment, reconciler Deployment with 2 replicas, node StatefulSet on local PVs, PodDisruptionBudgets, NetworkPolicies). An operator only if node lifecycle work (drain, replace, rebalance) proves too manual. That decision is made here, not assumed.
 - **Bare metal:** systemd units with hardening (`ProtectSystem`, `NoNewPrivileges`, cgroup delegation for the node), an `/etc/gitdb/` layout, and a package (deb and rpm).
 - **Upgrades:** run `gitdb-admin migrate` before the rollout. Binaries work with the schema one version back (plan §8). The order is reconciler, nodes, then routers, and the runbook says why.
@@ -83,7 +95,7 @@ F27 and F28.
 
 **Deps:** M4.O1
 
-- One runbook for each alert, and one for each failure mode an operator acts on. That covers node loss and disk replacement, PG failover and PITR, restoring a repo, rotating host keys, rotating the CA and mTLS certificates, draining and adding routers and nodes, a stuck reconciler, and the F14 documented limit (how to find out which pushes were lost).
+- One runbook for each alert, and one for each failure mode an operator acts on. That covers node loss and disk replacement, PG failover and PITR, restoring a repo, rotating host keys, rotating the CA and mTLS certificates, draining and adding routers and nodes, a stuck reconciler, the F14 documented limit (how to find out which pushes were lost), tenant erasure, principal erasure, KEK rotation, and responding to a leaked secret (rotate, revoke, rewrite history, purge).
 
 #### M4.O3 Tracing and logs
 
@@ -102,7 +114,7 @@ F27 and F28.
 
 #### M4.X2 Review
 
-- A threat model document covering the router as the internet-facing parser (pkt-line, SSH, HTTP), multi-tenant authorization, node compromise (F23), and supply chain.
+- A threat model document covering the router as the internet-facing parser (pkt-line, SSH, HTTP), multi-tenant authorization, node compromise (F23, F35), supply chain, the data classes (design §11.6), every role that bypasses RLS, and the erasure paths.
 - Fuzzing in CI for `pktline`, the receive-pack command parser, the JWT and token parsers, and the path normaliser.
 - A dependency audit: `govulncheck` clean, licences recorded (no AGPL dependencies, design §10.4).
 
@@ -127,14 +139,17 @@ The write-up goes in `docs/gameday-<date>.md`. Any surprise becomes a test or a 
 
 ## Exit criteria
 
-- Fault rows F17, F21, F23, F24, F27 and F28 pass.
+- Fault rows F17, F21, F23, F24, F27, F28 and F32 pass.
+- The crypto-shred test and the erasure-procedure tests pass. Retention defaults (open question 7) are confirmed.
 - The game day's measured RPO and RTO match design §9.2.
 - A rolling upgrade from the previous build, under load, with no failed pushes beyond clients retrying.
 - Every alert has a runbook, and every runbook has been followed at least once (in the game day or in compose).
 
 ## After M4
 
-v2: cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URIs (§9.4), planned separately with M4's numbers in hand.
+v2: cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URIs (§9.4), planned separately with M4's numbers in hand. Archives of pools need a key scoped to the fork network (design §11.10).
+
+Also after M4: the `regulated` protection level (design §11.11: placement labels, in-jurisdiction DR, just-in-time operator access, tenant audit streaming), an async third-party validity-check worker, customer-owned KEKs for live data in dedicated deployments, and a tamper-evident audit chain exported to an object-locked prefix.
 
 ## Risks for this milestone
 

@@ -93,11 +93,11 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-ove
 
 Implements design §5.1 steps 1–9:
 
-1. Admission: authorize `write` (M1.I2), load the current replicas, require Q of them, and insert the `txns` row (`preparing`).
+1. Admission: authorize `write` (M1.I2), load the current replicas, require Q of them, and insert the `txns` row (`preparing`). Every PG transaction the router opens goes through `SecureTx`, which sets `gitdb.org_id` to the target repo's org (design §11.7).
 2. Tee through `tee.Fanout` to every current replica's `Prepare`, and require Q `PREPARED` results with hashes that match the router's.
 3. `RunHooks` on the first replica to reply `PREPARED`, with one retry elsewhere (design §5.1 step 5). It's a no-op in M1, but the call and its error handling are real.
 4. `Promote` to the prepared replicas. Once Q report `PROMOTED`, update `txns` (`promoted`, `promoted_nodes`).
-5. The CAS transaction from design §4.1, including the `gitdb_effective_role` re-check, the savepoint per command for non-atomic pushes, and all-or-nothing for `--atomic`.
+5. The CAS transaction from design §4.1, including the `gitdb_effective_role` re-check, the savepoint per command for non-atomic pushes, and all-or-nothing for `--atomic`. Zero rows from the `repos … FOR UPDATE` lock is an internal error, never "stale info" (F33).
 6. `Apply(N)` fan-out, waiting for one success within `apply_timeout`.
 7. `report-status`, matching upstream's wording for `ok` and `ng`.
 
@@ -143,7 +143,7 @@ A failpoint before and after each step (plan §4.3). Errors map to messages the 
 **Deps:** M1.I2
 
 - `gitdb-admin bootstrap --name <admin>`: creates a site-admin principal and prints a token once.
-- `/api/v1` (JSON over HTTPS): `POST/GET /orgs`, `POST/GET/DELETE /orgs/{org}/repos` (create allocates the replica set: 3 nodes chosen by free capacity, then `CreateRepo` on each), `POST/DELETE /tokens`, `POST/DELETE /grants`, `POST /service-accounts`. Every change writes `audit_log` in the same transaction.
+- `/api/v1` (JSON over HTTPS): `POST/GET /orgs`, `POST/GET/DELETE /orgs/{org}/repos` (create takes the org's `default_protection_level`; changing a repo's level is audited, and lowering it needs a second admin, design §11.6. Create also allocates the replica set: 3 nodes chosen by free capacity, then `CreateRepo` on each), `POST/DELETE /tokens`, `POST/DELETE /grants`, `POST /service-accounts`. Every change writes `audit_log` in the same transaction.
 - `gitdb` CLI: `gitdb org create`, `gitdb repo create|list|delete`, `gitdb token create|revoke`, `gitdb grant add|remove`. Config is in `~/.config/gitdb/config.yaml` (server URL and token).
 
 ### Tests
@@ -174,6 +174,11 @@ Each scenario runs against compose with each client from plan §4.7:
 - **F10:** two routers in testcluster race pushes to the same ref, checked by linearizability.
 - **F25:** budget exhaustion with 64 concurrent 64 MiB pushes and a small budget. Expect bounded RSS, admission errors after `admission_wait`, and no leaked chunks.
 
+#### M1.T6 Tenant isolation tests
+
+- Negative tests run as each database role (design §11.7): a cross-org read returns 0 rows, a cross-org write errors, and a missing org context fails closed. They also cover `SELECT … FOR UPDATE` and `INSERT … ON CONFLICT DO UPDATE` under the policies, both of which the §4.1 CAS uses.
+- **F33:** a failpoint drops the org context before the CAS. The push fails as an internal error, and no ref changes.
+
 #### M1.T5 Invariant checker, complete for M1
 
 - Add I2 (local refs equal PG refs at `applied_generation`, read with `for-each-ref` on each node) and I1 (objects reachable from PG refs present on ≥ Q replicas, through `cat-file --batch-check`).
@@ -183,7 +188,8 @@ Each scenario runs against compose with each client from plan §4.7:
 ## Exit criteria
 
 - E2E: create, push, clone and fetch over HTTPS with every client in plan §4.7.
-- Fault rows F1, F2, F3, F10 and F25 pass.
+- Fault rows F1, F2, F3, F10, F25 and F33 pass.
+- Tenant isolation tests (M1.T6) pass for every role.
 - Linearizability: 10,000 operations across 16 clients with no violations. The invariant checker is clean after every test.
 - The differential harness passes every M1.T1 push scenario.
 - First numbers recorded, on the compose cluster only: push latency by phase, and clone throughput.

@@ -4,7 +4,7 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m3--full-protocol-iden
 
 **Goal:** everything a developer or a CI system needs every day, and repos that stay fast as they age. This milestone adds SSH, the rest of the identity model (design §11), ref rules and hooks, maintenance and fork networks.
 
-**Gate:** open question 1 (custom hook packaging) must be settled before M3.H2 starts. The rest of M3 doesn't depend on it.
+**Gate:** open question 1 (custom hook packaging) must be settled before M3.H2 starts. The rest of M3, including secret scanning, doesn't depend on it.
 
 ---
 
@@ -73,13 +73,34 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m3--full-protocol-iden
 - Rate limits for authentication failures per source address and per credential prefix (design §11.4), with token buckets in each router.
 - `audit_log` writes for every identity and access change (M1 started this; M3 covers the new tables).
 
+#### M3.A3 Secret scanning
+
+**Deps:** M3.H1
+
+Design §11.9:
+
+- New-blob enumeration over the quarantine (`rev-list --objects <new> --not <PG tips>`, `cat-file --batch-check` size filter, `cat-file --batch` stream). Each unique blob is scanned once, and commit and path are attributed only for hits.
+- `internal/scan`: an interface over the Betterleaks or Gitleaks rule engine (MIT). Pick the engine by benchmarking both on M2 hardware against the 2 GiB worst case within `secret_scan_budget`. Rules are tagged by category (credential, PII, export marker) so each protection level can set block or alert per category.
+- The GitDB token detector, with a live-credential check against `credentials` and no outside calls.
+- The caps and budget. Fail open (`standard`) or closed (`restricted`) per design §11.6.
+- Findings go back to the router and into `secret_findings` inside the CAS transaction. Bypass push options are parsed, and each bypass is audited and notified.
+- The reconciler's rescan loop: rescan audited skips after commit, and run a baseline scan when scanning is enabled or rules change. Findings land as `open`. A live GitDB token found in a `public_read` repo is revoked automatically.
+- **F34:** pushes over each cap, on `standard` and on `restricted` repos.
+
+#### M3.A4 Protection levels
+
+**Deps:** M3.A1, M3.A3
+
+- Enforce the control bundle per level (design §11.6): `public_read` forbidden on `restricted`, cross-org forks forbidden and forks inheriting the level, bypass approvals on `restricted`, two-admin downgrade.
+- An admin API and CLI: `gitdb repo protection set`, `gitdb org protection-default set`, `gitdb secret-finding list|resolve`.
+
 ### Hooks
 
 #### M3.H1 Hook runner plumbing
 
 **Deps:** M1.R4
 
-- `RunHooks(txid, commands, push_options, pusher)` on the node runs the built-in force-push check (M3.A1) and then the custom hooks, against the quarantine. The result is `OK`, or `REJECT{ref, message}`, which is shown to the user over side-band, as in upstream pre-receive.
+- `RunHooks(txid, commands, push_options, pusher)` on the node runs the built-in force-push check (M3.A1), the built-in secret scan (M3.A3) and then the custom hooks, against the quarantine. It returns secret findings alongside the verdict. The result is `OK`, or `REJECT{ref, message}`, which is shown to the user over side-band, as in upstream pre-receive.
 - A timeout of `hook_timeout` (new default 30s). A timeout counts as an infrastructure failure (one retry on another prepared node), not a rejection.
 
 #### M3.H2 Custom hooks
@@ -107,7 +128,7 @@ Either way, hooks see the same environment as upstream pre-receive (`GIT_PUSH_OP
 
 **Deps:** M3.M1
 
-- The fork API (`POST /orgs/{org}/repos/{repo}/forks`): create the pool on the upstream's replica set on the first fork, link members through `objects/info/alternates`, and enforce the placement constraint in M2.C3 (a fork's replicas must be on its pool's nodes).
+- The fork API (`POST /orgs/{org}/repos/{repo}/forks`): create the pool on the upstream's replica set on the first fork, link members through `objects/info/alternates`, and enforce the placement constraint in M2.C3 (a fork's replicas must be on its pool's nodes). Forks of `restricted` repos stay in the same org and inherit the level (M3.A4).
 - Pool sync, repacks of pool members with `-l`, and leaving a fork network (design §8.2).
 - Healing and connectivity checks look through alternates. Tests cover that a fork's I1 check counts pool objects.
 
@@ -129,7 +150,8 @@ Run the M2 load mix with maintenance forced on every repo. `upload-pack` p99 mus
 
 ## Exit criteria
 
-- Fault rows F13, F14, F15, F30 and F31 pass.
+- Fault rows F13, F14, F15, F30, F31 and F34 pass.
+- A push with a planted secret is blocked on `restricted` and on `standard`. The same secret pushed past the caps is accepted on `standard`, found by the rescan, and recorded as `open`.
 - The compatibility suite passes over HTTPS and SSH, for every listed client.
 - Maintenance under load stays within the target.
 - A GitHub Actions or GitLab CI job pushes using only its platform's OIDC token, and a Kubernetes pod clones using only its projected service-account token.

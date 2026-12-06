@@ -10,7 +10,7 @@ Milestones are ordered by dependency, not by date. Each one ends with a working,
 
 ## 1. Principles
 
-1. **Correctness before features.** The design rests on invariants I1–I6 (design §3) and the failure table F1–F31 (design §12). The tools that check them (the invariant checker, failpoints and the linearizability checker) are built in M0 and M1, before the code they check is complete.
+1. **Correctness before features.** The design rests on invariants I1–I6 (design §3) and the failure table F1–F35 (design §12). The tools that check them (the invariant checker, failpoints and the linearizability checker) are built in M0 and M1, before the code they check is complete.
 2. **Every state change is fenced, and every fence has a test.** Any change to the commit path (design §5.1 steps 4–9), to healing, or to pruning lands with a test that crashes or partitions the system at that step and then runs the invariant checker.
 3. **Use the real thing.** Tests use real PostgreSQL, real `git` and real network sockets. Mocks are reserved for clocks and for faults that can't be produced any other way.
 4. **One language, one toolchain.** Go only (language-evaluation.md). The CPU-heavy pack work stays in the `git` binary.
@@ -46,6 +46,8 @@ internal/
   transport/grpc/        # v1 implementation
   transport/faulty/      # fault-injecting NodeClient decorator, for tests
   auth/                  # authn (tokens, SSH keys and certs, OIDC, federated JWTs), authz, ref rules
+  keys/                  # KEK interface and envelope encryption (design §11.8)
+  scan/                  # built-in secret scanner on the hook runner (design §11.9)
   sshserver/             # x/crypto/ssh server, host keys, hostkeys-00
   failpoint/             # named failpoints, compiled in only with -tags failpoints
   invariant/             # I1–I6 checker, used by tests and by `gitdb-admin check`
@@ -80,6 +82,9 @@ deploy/
 | Network faults (e2e) | Shopify `toxiproxy` | Latency, blackholes and resets on router↔node and node↔PG links |
 | Disk faults (M2 stretch goal) | LazyFS | Drops writes that weren't fsynced, to test the fsync ordering in §5.1 steps 4 and 6 |
 | Containers | One multi-stage Dockerfile, three images | The node image pins git ≥ 2.45 (design §13) |
+| Crypto | Go standard library only (`crypto/aes`, `cipher`, `hmac`, `sha256`, `hkdf`) | A `GOFIPS140` build needs no second code path (design §11.8) |
+| Key store | OpenBao/Vault Transit, AWS KMS for customer keys, a local file in compose | Per-org KEKs for backups, a platform KEK for `router_keys` |
+| Secret scanning | Betterleaks or Gitleaks rule engine (MIT), behind `internal/scan` | Chosen by benchmark in M3. TruffleHog is AGPL. |
 
 The storage node is **Linux only**, because of cgroup v2, XFS and `sync_file_range`. The router, reconciler and CLIs also build on macOS. Development on a Mac uses the compose cluster, which runs in Docker's Linux VM, as the spike did.
 
@@ -175,6 +180,10 @@ Every failure mode in design §12 has a test before the milestone that ships the
 | F29 | Session signing key rotated mid-fetch | M2 | rotate between `ls-refs` and `fetch` |
 | F30 | IdP or JWKS unreachable | M3 | PX blackhole to a mock IdP |
 | F31 | `NOTIFY gitdb_authz` missed | M3 | drop the router's LISTEN connection; revocation within `authz_cache_ttl`; push re-check at commit |
+| F32 | KEK store unavailable | M4 | PX blackhole to OpenBao; backups wait, hot path unaffected |
+| F33 | Missing or wrong org context | M1 | FP drops the context before the CAS; internal error, no ref change |
+| F34 | Secret scan exceeds caps or budget | M3 | oversized pushes on `standard` and `restricted` repos |
+| F35 | Node tries to advance another node's generation | M2 | as `node_a`, CAS `node_b`'s `replicas` row |
 
 ### 4.7 Git compatibility
 
@@ -233,7 +242,7 @@ Detail: [milestones/m1-push-fetch.md](milestones/m1-push-fetch.md)
 **Exit criteria**
 
 - E2E: create a repo, push, clone, fetch, with the git versions in §4.7 over HTTPS.
-- Fault matrix rows F1, F2, F3, F10 and F25 pass.
+- Fault matrix rows F1, F2, F3, F10, F25 and F33 pass, and the tenant-isolation tests pass for every database role.
 - Linearizability: 10,000 operations across 16 clients with no violations. The invariant checker is clean after every test.
 - First numbers recorded, on the compose cluster only: push latency by phase, and clone throughput.
 
@@ -252,7 +261,7 @@ Detail: [milestones/m2-failure-handling.md](milestones/m2-failure-handling.md)
 
 **Exit criteria**
 
-- Fault matrix rows F4–F12, F16, F26 and F29 pass.
+- Fault matrix rows F4–F12, F16, F26, F29 and F35 pass.
 - A 24h soak with randomised faults (kills, partitions, PG failover) has no invariant violations, no linearizability violations, and every repo back to RF=3 within `heal_after` + 1 min of the last fault.
 - Transport benchmark results are recorded in a `docs/benchmark-transport.md`, with a verdict on the §10.2 criteria.
 
@@ -271,7 +280,7 @@ Detail: [milestones/m3-protocol-identity-maintenance.md](milestones/m3-protocol-
 
 **Exit criteria**
 
-- Fault matrix rows F13, F14, F15, F30 and F31 pass.
+- Fault matrix rows F13, F14, F15, F30, F31 and F34 pass.
 - The §4.7 compatibility suite passes over HTTPS and SSH, for every listed client.
 - Under the M2 load mix, running maintenance raises `upload-pack` p99 by no more than 25%. This is a starting target, to be revisited once the M2 benchmark gives real numbers.
 - A GitHub Actions or GitLab CI job pushes using only its platform OIDC token (no stored secret), and a Kubernetes pod clones using only its projected service-account token.
@@ -290,7 +299,7 @@ Detail: [milestones/m4-production-readiness.md](milestones/m4-production-readine
 
 **Exit criteria**
 
-- Fault matrix rows F17, F21, F23, F24, F27 and F28 pass.
+- Fault matrix rows F17, F21, F23, F24, F27, F28 and F32 pass, and the crypto-shred and erasure tests pass.
 - Game day on production-shaped hardware: kill a node, a router and the PG primary under load; wipe a node's disk; restore one repo from backup. Measured RPO and RTO match design §9.2.
 - A rolling upgrade from the previous build, under load, with no failed pushes beyond clients retrying.
 
@@ -308,6 +317,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M2 | Multi-host Linux hardware for the transport benchmark: at least 2 router hosts, 3 node hosts with NVMe, 1 PG host, 10 GbE or faster | To arrange |
 | M3 | Open question 1: how custom hooks are packaged (plug-in RPCs or scripts) and sandboxed | Open |
 | M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (MinIO in compose until then) |
+| M4 | Open question 7: retention defaults (audit 1y, access logs 90d, PG backups 30d) | Open |
 | M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Open |
 | after v1 | Open questions 2 (ref advertisement from PG), 3 (scaling past 100k repos), 4 (SHA-256) | Deferred |
 
@@ -323,6 +333,9 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | Node control-plane starvation under bulk load (seen in the spike) | `Apply` and heartbeat stalls, false "stale" nodes | Two listeners, cgroup weights and bulk admission in M1. The M2 benchmark measures control p99 under load. |
 | Go GC tail latency in the router | Control RPC p99 | Pooled buffers. `GOMEMLIMIT` tuning. The §10.2 benchmark watches for it (language-evaluation.md §5). |
 | Differences between multi-request HTTP fetches and session pinning across routers | Failed or slow fetches during router churn | F29 test. E2E test that sends each request of one fetch to a different router. |
+| Row-level security slows the push CAS or large ls-refs | Push latency, or index loss on `ref-prefix` | Simple org equality on a denormalised column only; no functions in policies. Measured in M2 (RLS on vs off). |
+| The secret scanner can't keep up with a 2 GiB push | Scans skipped on `standard`, retryable rejections on `restricted` | Scan new blobs only, size caps, benchmark both engines in M3, rescan asynchronously |
+| Crypto-shredding fails silently because plaintext survives elsewhere | Erasure promise broken | No paths or ref names in telemetry (lint plus test), short KEK-store snapshot retention, crypto-shred test in M4 |
 | Scope creep from v2 features | M4 slips | v2 items stay out of M0–M4 except where the schema already reserves them |
 
 ---

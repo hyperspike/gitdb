@@ -44,7 +44,7 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) 
 
 **Deps:** M2.C1
 
-- Add a `router_keys` entry every `session_key_rotation`, keep the previous one valid for one period, and delete expired keys. Routers refresh their cached keys every minute (design §10.3).
+- Add a `router_keys` entry (wrapped by the platform KEK, design §11.8) every `session_key_rotation`, keep the previous one valid for one period, and delete expired keys. Routers refresh their cached keys every minute (design §10.3).
 
 ### Liveness
 
@@ -60,6 +60,13 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) 
 **Deps:** M1
 
 - One breaker per node in each router: `breaker_failures` consecutive failures open it, a probe after `breaker_cooldown` tests it (half-open), and a successful probe closes it. An open breaker counts as a stale heartbeat for that router only (design §7.1).
+
+#### M2.L4 Per-node database identity
+
+**Deps:** M0.4
+
+- Each node logs into PostgreSQL as its own role `node_<id>` (in `gitdb_node`) with an mTLS client certificate. The per-node `replicas` policy from M0.4 then applies: a node can only update its own rows' `applied_generation` (design §11.7).
+- **F35:** a test where a node tries to CAS another node's `replicas` row. 0 rows change, and the attempt alerts.
 
 #### M2.L3 Node restart recovery
 
@@ -105,13 +112,15 @@ One test for each, as listed in [plan.md §4.6](../plan.md#46-fault-matrix): F4,
 
 - Re-run `spike/router-tee` on the hardware first, to close the spike's follow-up and get a baseline.
 - Then the real benchmark from design §10.2: a 2 GiB push to 3 replicas while 500 small pushes and 200 clones run at the same time. Record `Apply` p99 (idle and loaded), per-stream bulk throughput against link rate, router RSS and CPU, node CPU and disk.
-- Write it up in `docs/benchmark-transport.md` with a verdict on each §10.2 criterion.
+- **Row-level security cost** (design §11.7): the push CAS transaction with RLS off and on, and ls-refs at 10, 10K and 1M refs including `ref-prefix` filters (a non-leakproof `LIKE` can lose index use under RLS).
+- **Disk encryption cost** (design §11.8): cold clone, a 1 GiB `index-pack` and `repack -adb` on plain NVMe, on default LUKS2, and on tuned LUKS2.
+- Write it up in `docs/benchmark-transport.md` with a verdict on each §10.2 criterion, and on whether RLS or LUKS2 costs anything measurable.
 
 ---
 
 ## Exit criteria
 
-- Fault rows F4–F12, F16, F26 and F29 pass.
+- Fault rows F4–F12, F16, F26, F29 and F35 pass.
 - A 24h soak with randomised faults (kills, partitions, PG failover) has no invariant violations, no linearizability violations, and every repo back to RF=3 within `heal_after` + 1 min of the last fault.
 - Transport benchmark results are recorded in `docs/benchmark-transport.md`, with a verdict.
 

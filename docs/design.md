@@ -87,7 +87,7 @@ CREATE TABLE nodes (
 -- HMAC keys for protocol v2 session tokens (§6, §10.3). Rotated by the reconciler.
 CREATE TABLE router_keys (
   kid         text PRIMARY KEY,
-  secret      bytea NOT NULL,
+  secret_wrapped bytea NOT NULL,                  -- wrapped by the platform KEK (§11.8)
   not_before  timestamptz NOT NULL,
   not_after   timestamptz NOT NULL
 );
@@ -99,6 +99,7 @@ CREATE TABLE pools (
 
 CREATE TABLE repos (
   id             bigserial PRIMARY KEY,
+  org_id         bigint NOT NULL REFERENCES orgs(id),
   path           text NOT NULL UNIQUE,              -- e.g. "org/project"
   object_format  text NOT NULL DEFAULT 'sha1' CHECK (object_format IN ('sha1','sha256')),
   pool_id        bigint REFERENCES pools(id),
@@ -111,19 +112,27 @@ CREATE TABLE repos (
   archive_key    text,                             -- s3 prefix of the committed archive
   last_access_at timestamptz NOT NULL DEFAULT now(),  -- updated lazily (at most hourly) by routers
   created_at     timestamptz NOT NULL DEFAULT now(),
-  deleted_at     timestamptz
+  public_read    boolean NOT NULL DEFAULT false,
+  protection_level text NOT NULL DEFAULT 'standard'
+                 CHECK (protection_level IN ('standard','restricted','regulated')),  -- §11.6
+  deleted_at     timestamptz,
+  UNIQUE (id, org_id),                             -- target of the org-fence composite FKs
+  CHECK (protection_level = 'standard' OR NOT public_read)
 );
 
 CREATE TABLE refs (
-  repo_id  bigint NOT NULL REFERENCES repos(id),
+  repo_id  bigint NOT NULL,
+  org_id   bigint NOT NULL,                         -- org fence (§11.7)
   name     text   NOT NULL,                         -- "refs/heads/main"
   target   bytea  NOT NULL,                         -- raw object id (20 or 32 bytes)
-  PRIMARY KEY (repo_id, name)
+  PRIMARY KEY (repo_id, name),
+  FOREIGN KEY (repo_id, org_id) REFERENCES repos(id, org_id)
 );
 
 -- One row per committed generation. Replicas replay this to apply refs locally.
 CREATE TABLE ref_log (
-  repo_id       bigint NOT NULL REFERENCES repos(id),
+  repo_id       bigint NOT NULL,
+  org_id        bigint NOT NULL,                    -- org fence (§11.7); FK (repo_id, org_id) → repos
   generation    bigint NOT NULL,
   txid          uuid   NOT NULL,
   updates       jsonb  NOT NULL,                    -- [{"name":..,"old":"hex","new":"hex"}]
@@ -136,13 +145,17 @@ CREATE TABLE ref_log (
 
 -- Backup bundles in object storage (§9.2). A chain is one full bundle plus the incrementals on top of it.
 CREATE TABLE backups (
-  repo_id          bigint NOT NULL REFERENCES repos(id),
+  repo_id          bigint NOT NULL,
+  org_id           bigint NOT NULL,                -- org fence (§11.7); FK (repo_id, org_id) → repos
   generation       bigint NOT NULL,                -- refs in the bundle = PG refs at this generation
   kind             text   NOT NULL CHECK (kind IN ('full','incremental')),
   base_generation  bigint,                         -- incremental only
   object_key       text   NOT NULL,
   sha256           bytea  NOT NULL,
   bytes            bigint NOT NULL,
+  wrapped_dek      bytea  NOT NULL,                -- bundle DEK wrapped by the org KEK (§11.8)
+  kek_version      int    NOT NULL,
+  cipher           text   NOT NULL DEFAULT 'aes-256-gcm-stream-v1',
   verified_at      timestamptz,                    -- last successful restore test
   created_at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (repo_id, generation, kind)
@@ -160,7 +173,8 @@ CREATE INDEX replicas_lagging ON replicas (node_id) WHERE state <> 'removing';
 
 CREATE TABLE txns (
   id            uuid PRIMARY KEY,
-  repo_id       bigint NOT NULL REFERENCES repos(id),
+  repo_id       bigint NOT NULL,
+  org_id        bigint NOT NULL,                    -- org fence (§11.7); FK (repo_id, org_id) → repos
   router_id     text   NOT NULL,
   state         text   NOT NULL CHECK (state IN ('preparing','promoted','committed','rejected','aborted')),
   base_generation   bigint NOT NULL,
@@ -179,7 +193,9 @@ This runs under `READ COMMITTED`. The `FOR UPDATE` lock on the repo row serializ
 
 ```sql
 BEGIN;
+SELECT set_config('gitdb.org_id', $org, true);              -- through SecureTx only (§11.7)
 SELECT generation, read_only FROM repos WHERE id = $repo FOR UPDATE;
+-- 0 rows here is an internal error (missing or wrong org context), never "not found" or "stale" (§11.7)
 -- abort if read_only
 SELECT gitdb_effective_role($principal, $credential, $repo);  -- re-check access (§11.4); abort unless >= 'write'
 
@@ -190,8 +206,9 @@ SELECT gitdb_effective_role($principal, $credential, $repo);  -- re-check access
 -- A row count of 0 marks that command "ng stale info".
 
 UPDATE repos SET generation = generation + 1 WHERE id = $repo RETURNING generation;   -- = N
-INSERT INTO ref_log (repo_id, generation, txid, updates, principal_id, credential_id, auth_method)
-  VALUES ($repo, N, $txid, $accepted, $principal, $credential, $method);
+INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method)
+  VALUES ($repo, $org, N, $txid, $accepted, $principal, $credential, $method);
+-- plus one secret_findings row per finding returned by RunHooks (§11.9)
 UPDATE txns SET state='committed', commit_generation=N, finished_at=now() WHERE id=$txid;
 COMMIT;
 ```
@@ -277,7 +294,7 @@ sequenceDiagram
    - `git index-pack --strict --fix-thin --stdin` (with a `--max-input-size` limit)
    - connectivity check: `git rev-list --objects --stdin --not --all --alternate-refs --quiet` over the new tips. This catches packs that are missing a tree or blob. `index-pack` alone does not.
    - fsync the pack, the idx and the directory, verify the input hash matches the router's, then reply `PREPARED`.
-5. **Policy hooks.** The router asks one prepared node, the **hook runner**, to run policy checks against the quarantine: the force-push check from the ref rules (§11.3), and custom hooks such as file size limits and secret scanning. A rejection here means abort, and the quarantine is deleted. Hooks run **once**, never on every replica.
+5. **Policy hooks.** The router asks one prepared node, the **hook runner**, to run policy checks against the quarantine: the force-push check from the ref rules (§11.3), the built-in secret scan (§11.9), and custom hooks such as file size limits. A rejection here means abort, and the quarantine is deleted. Hooks run **once**, never on every replica.
 
    The hook runner is not a leader and needs no election. Hooks only read the quarantine, and nothing they see takes effect until the PostgreSQL commit, so any prepared node gives the same answer. The router picks the first node to reply `PREPARED`. If the `RunHooks` call fails or times out, it retries once on another prepared node, then aborts with a retryable error. A hook *rejection* is final and is not retried elsewhere.
 6. **Promote.** The router sends `Promote` to the prepared nodes. Each node renames `.pack` first and then `.idx` into `objects/pack/`, because readers discover packs through the `.idx`. It then fsyncs `objects/pack/` and replies `PROMOTED`. After this the objects are live but unreferenced, which is harmless.
@@ -325,6 +342,8 @@ The reconciler is a single active instance, holding `pg_advisory_lock(gitdb_reco
 **Sweep transactions.** `txns` rows stuck in `preparing` or `promoted` longer than `txn_ttl` (default 1h) are marked `aborted`. Nodes delete `incoming/<txid>` for any txid that isn't live. Promoted but uncommitted objects are left for maintenance to prune once the grace period is up.
 
 **Maintenance and pool scheduling.** See §8.
+
+**Secret rescans and tenant erasure.** It rescans audited scan skips and runs baseline scans (§11.9), and drives the tenant-erasure procedure (§11.10).
 
 **Backups, archival and bundle publishing.** See §9. It schedules backups and restore tests (v1), and drives the archival and rehydration state machine and bundle-URI refreshes (v2).
 
@@ -407,15 +426,15 @@ Three replicas protect against losing a disk. They do not protect against a bad 
 
 - **Scheduling.** The reconciler schedules an incremental bundle for any repo whose `generation` has moved since its last backup, at most once per `backup_interval` (default 1h). It schedules a full bundle every `backup_full_interval` (7d) or once an incremental chain gets longer than 24.
 - **Consistent snapshots without a long lock.** A *current* replica (`applied_generation = repos.generation = G`) briefly takes the per-repo lock and reads its local refs. By I2 these equal PostgreSQL's refs at G. It releases the lock and then runs `git bundle create` from exactly those tips. Incrementals pass the previous backup's tips as negative refs (`^<oid>`). Objects are immutable, and I5 means nothing reachable can be pruned, so Applies that land while the bundle is being built don't matter.
-- **Upload and record.** Upload with a checksum (S3 `x-amz-checksum-sha256`), then insert the `backups` row. The row is written only after the upload succeeds.
-- **PostgreSQL.** Continuous WAL archiving plus nightly base backups (pgBackRest or WAL-G) to `pg/`, giving PITR for refs, `ref_log` and all metadata.
+- **Encrypt, upload and record.** Encrypt the bundle client-side under a fresh DEK wrapped by the org's KEK, bound to the repo (§11.8). Upload with a checksum (S3 `x-amz-checksum-sha256`) over the ciphertext, then insert the `backups` row with the wrapped DEK. The row is written only after the upload succeeds. Restore unwraps the DEK and decrypts before `index-pack`.
+- **PostgreSQL.** Continuous WAL archiving plus nightly base backups (pgBackRest or WAL-G, encrypted, §11.8) to `pg/`, giving PITR for refs, `ref_log` and all metadata. Retained for `pg_backup_retention`.
 - **Restoring a repo** is an ordinary push:
   1. Pick the chain covering the target generation.
   2. Fetch the bundles into a fresh quarantine on Q nodes.
   3. Promote.
   4. Run a ref CAS transaction that sets refs to the bundle's refs.
 
-  The generation therefore moves forward (`N+1`), never back, which keeps I4 intact, and the `ref_log` records the entry as `pusher = 'restore:<backup generation>'`. Restoring a deleted repo is the same, into a new `repos` row.
+  The generation therefore moves forward (`N+1`), never back, which keeps I4 intact, and the `ref_log` records it under the `system:restore` service principal with `auth_method = 'restore'`. Restoring a deleted repo is the same, into a new `repos` row.
 - **Verification.** A daily job restores a random sample (1% of repos, at least 20) into a scratch area, runs `git bundle verify` and `git fsck --connectivity-only`, compares refs with `backups.generation`, and stamps `verified_at`. An unverified backup does not count for I6.
 - **RPO and RTO.** Losing all three replicas loses at most `backup_interval` of pushes for that repo, and the PG WAL still records which refs were lost. RTO for a single repo is bundle download time plus `index-pack`.
 
@@ -589,7 +608,7 @@ Routers don't announce the VIP themselves (for example by embedding a BGP speake
 |---|---|---|---|
 | SSH host keys (ed25519 + ECDSA) | all routers | secret store (Vault / Kubernetes Secret), mounted read-only | Rarely. Announce the new key first through OpenSSH's `hostkeys-00@openssh.com` (`UpdateHostKeys`) extension for `hostkey_overlap`, then switch. `x/crypto/ssh` doesn't send this global request by itself, so the router sends it. |
 | TLS certificate and key for HTTPS | all routers | secret store / cert-manager / ACME | Automatic. Routers reload on change without restarting. |
-| Session-token signing keys (§6 step 4) | all routers | PostgreSQL `router_keys` table: `(kid, secret, not_before, not_after)` | The reconciler adds a key every `session_key_rotation` and keeps the previous one valid. Routers cache keys and refresh them every minute. Tokens carry `kid`, bind `repo_id`, user and advertised generation, and expire after `session_token_ttl`. A forged token gains nothing, because authorization is checked again on every request. The worst a holder could do is pin their own read to an older replica. |
+| Session-token signing keys (§6 step 4) | all routers | PostgreSQL `router_keys` table: `(kid, secret_wrapped, not_before, not_after)`, wrapped by the platform KEK (§11.8) | The reconciler adds a key every `session_key_rotation` and keeps the previous one valid. Routers cache keys and refresh them every minute. Tokens carry `kid`, bind `repo_id`, user and advertised generation, and expire after `session_token_ttl`. A forged token gains nothing, because authorization is checked again on every request. The worst a holder could do is pin their own read to an older replica. |
 | Router backend set, VIP, BGP/VRRP settings | front-door nodes | deployment config (inventory or Kubernetes objects) | On scale events. Health checks decide which routers are live, not this list. |
 
 **Health.** `/livez` passes while the process is serving. `/readyz` passes while the router is not draining *and* has reached PostgreSQL within the last `ready_pg_grace` (default 5s). The grace keeps a short PostgreSQL blip or a Patroni failover (F12) from pulling every router out of rotation at once. Losing PostgreSQL for longer does make all routers unready, which is correct: without it the router can neither resolve repos nor pick a current replica.
@@ -622,7 +641,7 @@ Grafana Loki and Mimir face a similar problem: stateless front ends, sharded sta
   3. *Not the front door.* It has no state to gossip (§10.3).
 - **Libraries.** If we adopt a ring, use `hashicorp/memberlist` (MPL-2.0) directly or `grafana/dskit` (Apache-2.0). Don't copy code from Mimir or Loki, which are AGPLv3.
 
-## 11. Identity and access
+## 11. Identity, access and data protection
 
 GitDB stands alone, but it uses the identity providers an organisation already has. **Who someone is** comes from outside: an OIDC provider, an SSH certificate authority, or a key or token registered with GitDB. **What they may do** lives in GitDB's PostgreSQL: orgs, teams, grants and ref rules. The router authenticates and authorizes every request itself (§2). There is no separate auth service on the hot path.
 
@@ -689,9 +708,12 @@ Custom policy (file-size limits, secret scanning, and so on) stays a hook, and h
 CREATE TABLE orgs (
   id          bigserial PRIMARY KEY,
   name        text NOT NULL UNIQUE,
+  default_protection_level text NOT NULL DEFAULT 'standard',  -- §11.6
+  kek_ref     text,                                 -- Transit key name or KMS key ARN (§11.8); NULL until first backup
+  erased_at   timestamptz,                          -- §11.10
   created_at  timestamptz NOT NULL DEFAULT now()
 );
--- repos gains: org_id bigint NOT NULL REFERENCES orgs(id), public_read boolean NOT NULL DEFAULT false
+-- repos.org_id, public_read and protection_level are defined in §4.
 
 CREATE TABLE principals (
   id           bigserial PRIMARY KEY,
@@ -700,6 +722,7 @@ CREATE TABLE principals (
   owner_org_id bigint REFERENCES orgs(id),        -- service accounts belong to an org
   is_site_admin boolean NOT NULL DEFAULT false,
   disabled_at  timestamptz,
+  erased_at    timestamptz,                         -- §11.10: name becomes 'erased-<id>'
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 
@@ -785,20 +808,175 @@ CREATE TABLE ref_rules (
   block_delete  boolean NOT NULL DEFAULT true,
   min_role      text   NOT NULL DEFAULT 'write' CHECK (min_role IN ('write','admin')),
   admin_bypass  boolean NOT NULL DEFAULT false,
-  CHECK (num_nonnulls(org_id, repo_id) = 1)
+  -- org_id is always set (org fence, §11.7); repo_id NULL means the rule covers the whole org.
+  CHECK (org_id IS NOT NULL)
 );
 
 CREATE TABLE audit_log (
   id            bigserial PRIMARY KEY,
+  org_id        bigint REFERENCES orgs(id),         -- NULL = site-level; org fence (§11.7)
   at            timestamptz NOT NULL DEFAULT now(),
   actor_id      bigint REFERENCES principals(id),
   credential_id bigint REFERENCES credentials(id),
   action        text  NOT NULL,                    -- "grant.create", "credential.revoke", ...
-  target        jsonb NOT NULL
+  target        jsonb NOT NULL                     -- ids only, never names or emails (§11.8)
+);
+
+CREATE TABLE secret_findings (                    -- §11.9
+  id            bigserial PRIMARY KEY,
+  org_id        bigint NOT NULL,
+  repo_id       bigint NOT NULL,
+  txid          uuid,
+  generation    bigint,                           -- set when committed with a bypass, or by the rescan
+  rule_id       text   NOT NULL,
+  fingerprint   bytea  NOT NULL,                  -- HMAC-SHA256(finding key, secret); never the secret
+  blob_oid      bytea  NOT NULL,
+  commit_oid    bytea,
+  path          text,
+  state         text   NOT NULL CHECK (state IN ('blocked','bypassed','open','resolved','false_positive','used_in_tests','revoked')),
+  bypass_reason text,
+  principal_id  bigint NOT NULL REFERENCES principals(id),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (repo_id, org_id) REFERENCES repos(id, org_id)
 );
 ```
 
 An org admin can trust an issuer or CA only for their own org (`owner_org_id`). The policies it maps to can only name that org's service accounts, and a CA scoped to an org can only certify that org's users. Site-wide issuers, such as the IdP used for `gitdb login`, are managed by site admins.
+
+### 11.6 Data classification
+
+The research behind §11.6–§11.11 is in [research/data-protection](research/data-protection/report.md).
+
+**Repo paths and ref names are customer content, not metadata.** A branch called `customer-acme-migration` or `cve-2026-xxxx-fix` leaks as much as the code does. GitDB uses five classes, modelled on GitLab's published standard, and two rules from it:
+
+- **A system, log or bucket takes the highest class of anything it holds.** That makes backup bundles and PostgreSQL WAL Restricted.
+- **A credential takes the class of what it protects.** That makes `router_keys` secrets Restricted. SHA-256 hashes of 256-bit tokens grant nothing, so they're only Confidential.
+
+| Class | GitDB data |
+|---|---|
+| **Restricted-Regulated** | Restricted data of repos at protection level `regulated` (reserved, see below), with their backups |
+| **Restricted** | Git objects (code; author and committer names and emails; signatures), `repos.path`, `refs`, `ref_log.updates`, `ref_rules.pattern`, quarantine contents, backup bundles, PG WAL and base backups, `router_keys` secrets, KEKs, the secret-finding HMAC key, TLS and SSH host private keys |
+| **Confidential** | `principals.name`, `oidc_identities`, `teams.idp_group`, `credentials` (hashes, public keys, scopes), `trust_policies.claims`, `audit_log`, router access logs, `secret_findings` |
+| **Internal** | Metrics and logs labelled only by `repo_id`, `org_id`, `node_id`; topology; capacity |
+| **Public** | Docs, API schemas, contents of `public_read` repos, tenant hostnames (which become public through Certificate Transparency logs anyway) |
+
+**Consequence for telemetry.** Paths and ref names never appear in metric labels or log attributes, only ids. A lint rule and a test enforce it (no label or attribute named `path` or `ref`). Otherwise every log pipeline would become Restricted.
+
+For FIPS 199 purposes, GitDB rates **confidentiality Moderate** (High for `regulated`), **integrity High** and **availability Moderate**. Integrity is the high-water mark: a tampered `refs` row ships malware downstream. That is why the most valuable database policy below protects `replicas`, not tenant data.
+
+**Protection levels.** Each repo has a `protection_level`, set by an admin and inherited from the org's default when the repo is created. It never lowers a data class. It only adds controls.
+
+| Control | `standard` (default) | `restricted` | `regulated` (reserved) |
+|---|---|---|---|
+| Secret scan times out or exceeds its caps (§11.9) | Accept, audit `secret_scan.skipped`, rescan asynchronously | Reject (retryable) | Reject |
+| Bypassing a finding | Push option with a reason | Reason plus an approval id from a repo admin | Approval id; `fix_later` not allowed |
+| Live GitDB token found | Block; no bypass | Block; no bypass | Block; no bypass |
+| PII and export-marker rules | Alert | Block | Block |
+| `public_read` | Allowed | Forbidden (CHECK constraint) | Forbidden |
+| Forks | Any org | Same org only; the fork inherits the level | Same org only |
+| Third-party validity checks | Optional async worker with an egress allowlist | Off by default | Off |
+| Changing the level | Repo admin may raise it | Lowering needs a second admin; audited | Site admin only |
+
+`regulated` is reserved in the schema and enabled only for deployments that can meet its placement and operator rules (§11.11).
+
+### 11.7 Tenant isolation in PostgreSQL
+
+Authorization stays in `gitdb_effective_role` (§11.3). Row-level security is added underneath as a **coarse org fence**: defense in depth against the bug class it catches cheaply, a query that forgets its org filter or uses a `repo_id` from the wrong org. It is not an authorization engine. Policies that call row-dependent functions are catastrophically slow (Supabase measured 178 s falling to 12 ms once fixed), so `gitdb_effective_role` never appears in a policy.
+
+- **`org_id` on every tenant table.** `refs`, `ref_log`, `txns`, `backups`, `ref_rules` and `secret_findings` carry `org_id`, with a composite foreign key `(repo_id, org_id) → repos(id, org_id)`, so a wrong `org_id` can't be written. The policy is then an indexed equality, not a subquery per row. The cost: every ref write checks one more FK, and moving a repo to another org becomes an explicit multi-table migration. GitDB has no repo-transfer feature.
+- **The policy.** Every tenant table has `ENABLE` and `FORCE ROW LEVEL SECURITY` and `CREATE POLICY org_fence ON <t> FOR ALL TO gitdb_router USING (org_id = (SELECT gitdb.current_org())) WITH CHECK (org_id = (SELECT gitdb.current_org()))`. `gitdb.current_org()` is `STABLE` and **raises** when `gitdb.org_id` is unset, so a missing context fails loudly instead of returning nothing.
+- **Setting the context.** Only through a `SecureTx` helper: `set_config('gitdb.org_id', $1, true)` as the first statement of the transaction. It's transaction-local, so a pooled connection can never carry one org's context into another request. Session-level `SET` is banned by a lint rule. The router sets the target repo's org, then authorizes with `gitdb_effective_role`, which is `SECURITY DEFINER` with a pinned `search_path`. Cross-org principals and `public_read` reads therefore work without widening any policy.
+- **The CAS hazard.** Without a context, `UPDATE refs … WHERE target=$old` would match 0 rows, which the CAS reads as "ng stale info". The CAS's first statement, `SELECT … FROM repos WHERE id=$repo FOR UPDATE`, therefore treats 0 rows as an internal error, never as a missing repo or a stale ref (§4.1).
+- **What it doesn't do.** A custom setting is not authentication: SQL running as the router role can set it. RLS stops logic bugs, not SQL injection. Unique and foreign-key checks bypass RLS, and globally unique `repos.path` and `orgs.name` reveal existence regardless, so GitDB keeps its 404-not-403 behaviour (§11.3) rather than pretending RLS hides names.
+
+**Roles.**
+
+| Role | Login | RLS |
+|---|---|---|
+| `gitdb_owner` | no | Owns every table; FORCE makes RLS apply even to it |
+| `gitdb_migrator` | yes | `BYPASSRLS`, used only for migrations and backfills |
+| `gitdb_router` | yes | The org fence on tenant tables. Identity tables (`principals`, `credentials`, …) aren't readable directly, only through `SECURITY DEFINER` functions (effective role, credential lookup). `audit_log` is insert-only. |
+| `gitdb_node` (one login `node_<id>` per node, mTLS client certificate) | yes | `UPDATE (applied_generation, updated_at)` on `replicas` only, with policy `node_id = gitdb.session_node()`, derived from `session_user`. Read access to `ref_log` and `repos` for Apply and healing. No org fence: nodes already hold every org's repos on disk, so hiding metadata from them gains nothing. |
+| `gitdb_reconciler` | yes | Explicit `USING (true)` policies on the tables it needs, not global `BYPASSRLS`, so its reach is bounded table by table |
+| `gitdb_backup` | yes | `BYPASSRLS`, read-only (logical dumps). Physical backups and Patroni replication are unaffected by RLS. |
+
+**The per-node `replicas` policy is the most valuable one.** It is real authentication (a certificate per node), not a setting. It means a compromised node can't advance another node's `applied_generation`, which I2 and I4 depend on.
+
+CI asserts `relrowsecurity` and `relforcerowsecurity` on every tenant table and compares `pg_policies` against a committed snapshot. Negative tests run as each role.
+
+### 11.8 Encryption at rest and keys
+
+**Field-level encryption, blind indexes and tokenization of metadata are deliberately not used.** `repos.path` and `refs.name` are plaintext in git's own reftable and packfiles on the nodes, and in every git protocol exchange. Ref rules need glob matching, which blind indexes can't do without indexing every prefix, and each extra index leaks more. None of the vendors surveyed encrypts these fields. Deterministic encryption (e.g. AES-SIV) leaks equality and length and has documented inference attacks. Format-preserving encryption has no use here, and NIST's draft SP 800-38G Rev. 1 drops FF3/FF3-1. These columns are protected by disk encryption, the org fence, encrypted PG backups and the telemetry ban instead. **Tokenization in the sense of surrogate keys is already the main PII control:** `ref_log` and `audit_log` refer to `principal_id`, and `audit_log.target` holds ids only, never names or emails, so erasing a principal never touches history. If an OIDC subject ever needs encrypting, its blind index must use a global or per-issuer key, because the lookup happens before the org is known.
+
+| Data | At rest |
+|---|---|
+| Live git data (nodes) | **LUKS2** on the NVMe devices: `aes-xts-plain64`, 512-bit key, `--sector-size 4096`, `--perf-no_read_workqueue --perf-no_write_workqueue` stored in the header, kernel ≥ 6.10. Unlocked unattended with Clevis (Tang and/or TPM2). Self-encrypting drives are never the only layer. fscrypt is ruled out: it doesn't support XFS, and it refuses the `incoming/<txid>` promote rename across encryption policies (`EXDEV`). |
+| PostgreSQL volumes | LUKS2, same settings. Community PostgreSQL has no native TDE. |
+| PG backups and WAL | pgBackRest `repo-cipher-type=aes-256-cbc` (or WAL-G with libsodium), with the passphrase from the secret store. A test checks that a WAL segment read from the bucket is ciphertext (WAL-G once uploaded cleartext silently, CVE-2021-38599). |
+| Repo backup bundles (§9.2) | **Client-side envelope encryption under a per-org KEK** (below) |
+| `router_keys` secrets | Wrapped by the platform KEK, unwrapped into router memory |
+| `credentials.lookup` | Unchanged: SHA-256 of a 256-bit random token can't be brute-forced, and lookup stays one indexed read |
+
+LUKS2 covers stolen, returned and decommissioned drives and powered-off nodes. It does not protect a compromised running node, and it can't erase one tenant. With the workqueue bypass, dm-crypt overhead in Cloudflare's production fleet was indistinguishable from none, but there is no published benchmark for git workloads, so M2 measures it.
+
+**Backup bundle encryption.**
+- Each bundle gets a fresh random 256-bit DEK and is encrypted as a chunked AES-256-GCM stream. The associated data is `org_id ‖ repo_id ‖ generation ‖ kind`, so a bundle restored into the wrong repo fails to decrypt. This binds ciphertext to the repo, the same idea as CodeCommit's KMS encryption context.
+- The DEK is wrapped by the org's **KEK**: a named key in OpenBao/Vault Transit, or an AWS KMS key for a tenant that brings its own. The wrapped DEK is stored in the bundle header (so disaster recovery doesn't depend on PG) and in the `backups` row.
+- The KEK is per org, not global, because PG base backups contain the wrapped DEKs. With a global KEK, restoring an old PG backup would reopen every "shredded" bundle.
+- Rotation: `kek_rotation` (default 90d) is longer than backup retention, so at most two KEK versions are ever live. Rotation re-wraps the `backups` rows. Bundle headers keep the old version, which stays decryptable until those bundles expire.
+- Backups are off the hot path: one wrap per bundle and one unwrap per restore, with no DEK caching.
+
+**Crypto library.** Go standard library only: `crypto/aes` and `crypto/cipher` (GCM), `crypto/hmac`, `crypto/sha256`, `crypto/hkdf`. Go's built-in FIPS 140-3 module (`GOFIPS140`) can then produce a FIPS build with no second code path. No XChaCha20 or BLAKE2 anywhere that must run in FIPS mode. The envelope header is GitDB's own (`version ‖ kek_ref ‖ kek_version ‖ wrapped_dek ‖ nonce`). `internal/keys` defines a `KEK` interface (`Wrap`/`Unwrap` with associated data) with three backends: OpenBao/Vault Transit, AWS KMS, and a local file for compose.
+
+### 11.9 Secret scanning
+
+Secret scanning is a **built-in check on the hook runner** (§5.1 step 5), next to the force-push check. It does not wait on open question 1. It follows the industry pattern: block on a narrow set of high-confidence rules, accept the push when a scan is too large or too slow, and rescan asynchronously.
+
+- **What is scanned: new blobs only.** `git rev-list --objects <new tips> --not <PG ref tips>`, with the quarantine as the object directory and the repo as an alternate. Filter by size with `cat-file --batch-check`, then stream through `cat-file --batch` into the scanner, in-process. Each unique blob is scanned once. Commit and path are recovered only for hits.
+- **Engine.** The Betterleaks or Gitleaks rule format and engine (both MIT, Go), behind GitDB's own interface so the engine can be swapped. TruffleHog is out because it is AGPL-3.0.
+- **Caps** (GitLab's): `secret_scan_max_blob` 1 MiB, `secret_scan_max_paths` 3,150, `secret_scan_max_lines` 350,000, and `secret_scan_budget` 20s within `hook_timeout`. What happens when a push exceeds them depends on the protection level (§11.6).
+- **GitDB's own tokens** (`gdb_pat_`, `gdb_svc_`, `gdb_ses_`, with a CRC32 suffix) are detected with almost no false positives. The router checks `sha256(token)` against `credentials` to tell a live token from a dead one, with no outside calls. A live GitDB token always blocks. One found later by the rescan in a `public_read` repo is revoked automatically.
+- **Findings commit with the refs.** `RunHooks` returns findings to the router: rule id, blob OID, path, commit, and an HMAC fingerprint of the secret under a Restricted platform key, never the secret itself. The router inserts them into `secret_findings` inside the §4.1 CAS transaction, so a bypassed push and its bypass record are atomic.
+- **Bypass** is a push option: `-o gitdb.secret-bypass=<tests|false_positive|fix_later>`, plus `-o gitdb.secret-bypass-approval=<id>` on `restricted` repos. Every bypass is audited and owners are notified.
+- **Third-party validity checks never run from storage nodes**, because that sends customer secrets to external endpoints from inside the push path. If offered at all, they run in a separate worker with an egress allowlist, after the finding exists.
+- **The reconciler's rescan loop** scans each audited skip after commit, and runs a one-time baseline scan when scanning is enabled on a repo or the rules change. Findings land as `open`, and owners are notified asynchronously.
+
+On `standard` repos, a determined pusher can get a secret past the scan by sending a huge push. The rescan finds it within minutes, but by then others may have fetched it. `restricted` exists for repos where that isn't acceptable.
+
+### 11.10 Retention and erasure
+
+A commit's object ID covers its author and committer lines, so **changing an author email changes that commit's hash and every descendant's**. Pseudonymising in place is impossible. `.mailmap` and `git replace` only change what's displayed. For object content the tenant org is the controller and GitDB the processor. Erasure therefore has three bounded paths:
+
+| What | How | Published bound |
+|---|---|---|
+| Platform PII outside git objects (a principal) | Set `principals.name` to `erased-<id>`, set `erased_at`, delete its `oidc_identities` and `credentials`. History keeps only the surrogate `principal_id`. | Immediate in PG; gone from PG backups within `pg_backup_retention` |
+| PII inside git history | The tenant rewrites history and force-pushes. GitDB prunes the unreachable objects on all replicas after `prune_grace`, and they age out of backups within backup retention. | About 44 days after the force-push (14d + 30d). Forks in other orgs keep their own copies, as on any git host. |
+| A whole tenant (offboarding) | The reconciler's erasure procedure: mark the org erased, delete its repos on all replicas and drop their pool memberships (§8.2), **destroy the org KEK**, and record completion times | Live systems within 7 days. Object-storage backups unreadable once the KEK is destroyed, plus any KMS pending-deletion window (7–30 days on AWS). PG backups and WAL gone within `pg_backup_retention`. |
+
+Destroying the KEK is the only way to make backups unreadable early: compliance-mode object lock (§9.1) prevents deleting object versions, but not deleting the key. Shredding only works if no plaintext survives elsewhere. That is the other reason for the telemetry ban, and the KEK store's own snapshots must be kept for less time than the published window. Rotation is not destruction: an old Transit key version can be re-enabled until the key itself is deleted.
+
+Cross-org forks don't break this in v1. Each org's bundles are built from its own tips and contain the objects reached through alternates, so they're self-contained. A fork in org B legitimately keeps a copy of org A's objects, and that is disclosed rather than engineered around. The v2 pool archives (§9.3) will need a key scoped to the fork network.
+
+Retention defaults: `audit_log` and the `ref_log` audit tail 1 year, router access logs 90 days, PG backups 30 days (matching bundle retention). These are proposed defaults to confirm (open question 7).
+
+### 11.11 Export control and regulated data
+
+The ITAR and EAR rules (22 CFR 120.54(a)(5), 15 CFR 734.18(a)(5)) treat cloud storage of controlled technical data as "not an export" only if:
+- it is end-to-end encrypted with FIPS-validated modules;
+- no third party holds the means of decryption;
+- it isn't stored in a proscribed country.
+
+A server that runs `index-pack` and `upload-pack` on plaintext fails this by construction. So:
+
+- **A multi-tenant hosted GitDB excludes export-controlled data in its terms**, as GitHub does for github.com.
+- **An operator-run deployment can hold it.** There the operator is the endpoint, and export control is about who operates it and where the data sits. GitDB's part is the `regulated` protection level, after M4:
+  - placement pinned to labelled nodes;
+  - in-jurisdiction backup and DR buckets;
+  - a FIPS build;
+  - a per-org KEK the tenant can own;
+  - just-in-time, recorded operator access by approved (e.g. US-person) staff;
+  - every read and push streamed to the tenant's audit sink;
+  - no outbound validity checks.
 
 ---
 
@@ -839,6 +1017,10 @@ Replication factor is 3 and Q = 2.
 | F29 | Session signing key rotated during a multi-request fetch | Token signed with the previous key | The previous key stays valid for its overlap window. An expired token makes the client restart the fetch. | — |
 | F30 | IdP or an issuer's JWKS endpoint unreachable | — | Routers keep using cached JWKS. Tokens, sessions, SSH keys and certificates already issued keep working. Only `gitdb login` and JWTs signed by a key the router hasn't seen yet fail, until the IdP is back. | — |
 | F31 | `NOTIFY gitdb_authz` missed (router reconnecting to PG) | Stale authz cache | Entries expire within `authz_cache_ttl`. Pushes re-check access in the CAS transaction regardless (§11.4). | Writes never use stale access |
+| F32 | KEK store (OpenBao/Vault or KMS) unavailable | Backups and restores wait; `router_keys` rotation waits | Routers keep their cached unwrapped session keys. Backup age alerts fire on RPO. Hot path unaffected. | Off the hot path by design |
+| F33 | Router transaction without (or with the wrong) org context | — | `gitdb.current_org()` raises, or the CAS lock query returns 0 rows: the request fails as an internal error and alerts. It never reads or writes another org's rows, and never reports a false "stale info". | Org fence (§11.7) |
+| F34 | Secret scan exceeds its caps or `secret_scan_budget` | — | `standard`: push accepted, skip audited, reconciler rescans. `restricted`: retryable rejection. | §11.9 |
+| F35 | Compromised node tries to advance another node's `applied_generation` | — | The per-node `replicas` policy matches 0 rows. Alert on any such attempt. | I2, I4 |
 
 ---
 
@@ -872,6 +1054,11 @@ Replication factor is 3 and Q = 2.
 | `authz_cache_ttl` | 30s (NOTIFY usually invalidates sooner) |
 | `session_ttl` / `token_max_ttl` | 12h / 1y (default token expiry 90d) |
 | `federated_token_max_ttl` / `clock_skew` / `jwks_refresh` | 1h / 60s / 15m |
+| `secret_scan_budget` / `secret_scan_max_blob` | 20s (within `hook_timeout`) / 1 MiB |
+| `secret_scan_max_paths` / `secret_scan_max_lines` | 3,150 / 350,000 |
+| `kek_rotation` | 90d (must exceed backup retention) |
+| `audit_retention` / `access_log_retention` / `pg_backup_retention` | 1y / 90d / 30d (to confirm, open question 7) |
+| Disk encryption | LUKS2, `aes-xts-plain64`, 4K sectors, workqueue bypass, kernel ≥ 6.10 |
 | `prepare_workers_per_disk` | 4 |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
@@ -881,18 +1068,19 @@ Replication factor is 3 and Q = 2.
 | `rehydrate_wait` (v2) | 60s |
 | `bundle_uri_min_clones` / `bundle_uri_max_lag` (v2) | 100 per day / 500 generations or 1d |
 
-Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, backup age per repo (the RPO alert), restore-test failures, router tee buffer bytes in use and admission wait time, node bulk-queue depth, rehydrations per hour and their duration, and control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §10.2).
+Key metrics: push latency by phase (prepare, promote, commit, apply), replicas behind (count and age), reads served stale, number of repos below Q, quarantine bytes on disk, maintenance queue depth, backup age per repo (the RPO alert), restore-test failures, router tee buffer bytes in use and admission wait time, node bulk-queue depth, rehydrations per hour and their duration, control-RPC p99 latency split by whether bulk traffic is in flight (the main input to the transport criteria in §10.2), secret-scan duration, skips and findings by state, and KEK wrap/unwrap errors. Metric labels and log attributes carry ids, never repo paths or ref names (§11.6).
 
 ---
 
 ## 14. Open questions
 
-1. **Custom policy hooks:** identity, access and ref rules are settled (§11). What remains is how custom hooks are packaged: plug-in RPCs or scripts on the hook runner, and how they're sandboxed.
+1. **Custom policy hooks:** identity, access, ref rules and secret scanning are settled (§11). What remains is how custom hooks are packaged: plug-in RPCs or scripts on the hook runner, and how they're sandboxed.
 2. **Advertise refs on reads from PG?** Serving `ls-refs` from PostgreSQL and passing only `fetch` through to git would remove read freshness from the replicas entirely. It costs a custom upload-pack front-end, and `upload-pack` would need to accept wants it can't reach from its own refs.
 3. **Scaling past ~100k repos:** `ref_log` and `refs` partitioning, and moving reads of `replicas` to cache plus LISTEN/NOTIFY. If a single reconciler leader becomes the bottleneck first, shard it with a gossip ring (§10.4). That's cheaper than consensus. Going beyond that is the point where per-repo Raft with a shared WAL becomes worth its cost.
 4. **SHA-256 repos and interop** with SHA-1 clients.
-5. **Object storage:** which provider (S3, R2 or MinIO on-prem), whether to replicate the bucket to a second region for DR, and whether a promisor-remote design (§9.5) is ever worth it for very large hot repos.
+5. **Object storage:** which provider (S3, R2 or MinIO on-prem), whether to replicate the bucket to a second region for DR, and whether a promisor-remote design (§9.5) is ever worth it for very large hot repos. Decide on whether the provider and the KEK store together give a verifiable, bounded key-destruction window: the erasure promise (§11.10) rests on that, not on server-side encryption options.
 6. **Deployment target:** Kubernetes with local PVs plus an operator, or bare metal with systemd. The front door is specified for both (§10.3). On Kubernetes, check that draining a router pod under MetalLB BGP mode doesn't reset its in-flight connections before relying on it without HAProxy in front.
+7. **Retention defaults:** confirm `audit_retention` (1y), `access_log_retention` (90d) and `pg_backup_retention` (30d) against customer contracts. They were proposed in the data-protection research, not sourced (§11.10).
 
 ---
 
