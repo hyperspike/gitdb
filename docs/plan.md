@@ -233,7 +233,7 @@ Detail: [milestones/m1-push-fetch.md](milestones/m1-push-fetch.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster, with correct concurrency, before failure recovery exists.
 
-- **Node:** `CreateRepo` (reftable, design §2), `Prepare` (quarantine, `index-pack --strict --fix-thin`, connectivity check, fsync, hash check), `Promote` (pack before idx, then fsync the directory), `Abort`, `Apply` (per-repo lock, `update-ref --stdin`, CAS in PG), `UploadPack`. Two listeners, bulk admission (`prepare_workers_per_disk`), `git` subprocesses in a lower-weight cgroup.
+- **Node:** `CreateRepo` (reftable, design §2), `Prepare` (quarantine, `index-pack --strict --fix-thin`, connectivity check, fsync, hash check), `Promote` (pack before idx, then fsync the directory), `Abort`, `Apply` (per-repo lock, `update-ref --stdin`, CAS in PG), `UploadPack`. Two listeners, bulk admission (`prepare_workers_per_disk`), `git` subprocesses in a lower-weight cgroup, with `core.fsync=all` and `core.fsyncMethod=fsync` pinned on every invocation.
 - **Router, receive-pack:** advertisement from PG, pkt-line command parsing, capabilities (`report-status`, `side-band-64k`, `atomic`, `quiet`, `object-format`, `push-options`). Tee with quorum and the buffer budget, the CAS transaction (design §4.1) including the access re-check, `Apply` fan-out, `report-status`.
 - **Router, reads:** route only to current replicas (I3), `read_wait`, protocol v0 and v2 `upload-pack` proxying, session pinning with `router_keys`. M1 seeds a single key; rotation comes in M2.
 - **Identity, minimal:** access tokens (`gdb_pat_`, `gdb_svc_`), orgs, grants, `gitdb_effective_role`, `gitdb-admin bootstrap`, and the `/api/v1` endpoints for orgs, repos, tokens and grants. A minimal `gitdb` CLI for those endpoints.
@@ -328,7 +328,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | Risk | Impact | Mitigation |
 |---|---|---|
 | The `receive-pack` server in the router diverges from git's behaviour in edge cases (capabilities, error reporting, push options, push certificates) | Client breakage that unit tests won't catch | Differential testing against `git http-backend` (§4.7) from M1. Multiple client implementations. Implement only the capabilities we advertise. |
-| fsync ordering bugs on the node (pack, idx, directory) | Acknowledged pushes lost after power loss, which breaks I1 | Failpoints between every fsync in M1. LazyFS tests in M2. Review checklist for any change under `internal/node`. |
+| fsync ordering bugs on the node (pack, idx, directory) | Acknowledged pushes lost after power loss, which breaks I1 | Failpoints between every fsync in M1. `gitexec` pins git's fsync config on every invocation (M1.N1). LazyFS tests in M2. Review checklist for any change under `internal/node`. |
 | PostgreSQL becomes the bottleneck (every push takes a row lock and writes 3+ rows; every read queries `replicas`) | Push latency and throughput ceiling | Metrics on PG time per push from M1. Router-side caching of `replicas` with NOTIFY if reads dominate (design §14 question 3). Measure in the M2 benchmark. |
 | Node control-plane starvation under bulk load (seen in the spike) | `Apply` and heartbeat stalls, false "stale" nodes | Two listeners, cgroup weights and bulk admission in M1. The M2 benchmark measures control p99 under load. |
 | Go GC tail latency in the router | Control RPC p99 | Pooled buffers. `GOMEMLIMIT` tuning. The §10.2 benchmark watches for it (language-evaluation.md §5). |

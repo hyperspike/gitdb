@@ -79,6 +79,7 @@ Revisit when any of these happens:
 2. **The §10.2 benchmark shows GC-driven tail latency** in the router that survives buffer pooling and `GOGC`/`GOMEMLIMIT` tuning.
 3. **Router memory becomes a meaningful cost** at our connection counts.
 4. **State-machine bugs escape to production** despite the linters and property tests. That would be evidence that the type system's guarantees are worth the velocity cost.
+5. **Node storage goes below the filesystem** (raw block devices, or io_uring and `O_DIRECT` in an in-process pack path). Both require replacing the `git` binary on the node, and a second language is acceptable if that replacement needs one. Parked, with findings and reopen triggers, in [research/storage-io](research/storage-io/report.md).
 
 ## 6. Guardrails for Go
 

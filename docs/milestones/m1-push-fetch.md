@@ -15,8 +15,10 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-ove
 **Deps:** M0
 
 - `internal/gitexec`: runs `git` with a clean environment (`GIT_CONFIG_NOSYSTEM=1`, `HOME` set to a private dir, no inherited `GIT_*`), a context timeout, captured and size-limited stderr, and an optional cgroup (cgroup v2 `io.weight` and `cpu.weight` for the bulk and maintenance classes, design §10.1).
+- Durability is pinned on every invocation, not only in repo config: `gitexec` sets `core.fsync=all` and `core.fsyncMethod=fsync` through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>`, which has command scope and so wins over every config file (repo, global, a changed node image) and over git's platform defaults (macOS defaults to `writeout-only`). Only an explicit `git -c` beats it, so `gitexec` rejects `-c` for any `core.fsync*` key. The repo-config copy in M1.N2 stays for anyone running `git` by hand on the node.
 - Typed helpers for every command the design uses: `index-pack`, `rev-list`, `update-ref --stdin`, `upload-pack`, `for-each-ref`, `cat-file --batch-check`.
 - At startup: check `git --version` ≥ 2.45 and that reftable is supported.
+- Test: in a repo whose config sets `core.fsyncMethod=writeout-only` and `core.fsync=none`, `git config --show-origin core.fsync` and `core.fsyncMethod`, run through `gitexec`, report `all` and `fsync` from `command line:`.
 
 #### M1.N2 Repo creation and layout
 
