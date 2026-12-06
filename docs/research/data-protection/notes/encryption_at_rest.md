@@ -1,6 +1,6 @@
 # Encryption at rest for GitDB git data, PostgreSQL and object-storage backups (per-tenant keys, crypto-shredding)
 
-Scope: storage nodes with bare git repos on local NVMe/XFS (3 replicas), unmodified git binary, pools/alternates for fork networks, incoming/<txid> quarantine; backups, PG WAL and base backups in S3/R2/MinIO with versioning and 30-day compliance-mode Object Lock. Research date: 2026-12-06.
+Scope: storage nodes with bare git repos on local NVMe/XFS (3 replicas), unmodified git binary, pools/alternates for fork networks, `incoming/<txid>` quarantine; backups, PG WAL and base backups in S3/R2/MinIO with versioning and 30-day compliance-mode Object Lock. Research date: 2026-12-06.
 
 ## 1. Full-disk / block encryption (LUKS2/dm-crypt, SEDs, unlock, threat coverage)
 

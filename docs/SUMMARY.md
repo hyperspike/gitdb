@@ -1,0 +1,22 @@
+# Summary
+
+[GitDB Design](design.md)
+
+- [Build Plan](plan.md)
+  - [M0 — Foundations](milestones/m0-foundations.md)
+  - [M1 — Push and fetch over HTTPS](milestones/m1-push-fetch.md)
+  - [M2 — Failure handling](milestones/m2-failure-handling.md)
+  - [M3 — Protocol, identity and maintenance](milestones/m3-protocol-identity-maintenance.md)
+  - [M4 — Production readiness](milestones/m4-production-readiness.md)
+- [Implementation language](language-evaluation.md)
+- [Spike: router tee, Go vs Rust](spike-router-tee.md)
+
+# Research
+
+- [Data protection](research/data-protection/report.md)
+  - [Data classification](research/data-protection/notes/classification.md)
+  - [Encryption at rest](research/data-protection/notes/encryption_at_rest.md)
+  - [Field encryption and keys](research/data-protection/notes/field_encryption_keys.md)
+  - [PostgreSQL RLS](research/data-protection/notes/postgres_rls.md)
+  - [Secret scanning](research/data-protection/notes/secret_scanning.md)
+- [Storage I/O](research/storage-io/report.md)

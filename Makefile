@@ -1,11 +1,14 @@
 DOCS_PORT ?= 8000
 
-.PHONY: docs diagrams diagrams-mermaid diagrams-render
+.PHONY: docs docs-build diagrams diagrams-mermaid diagrams-render
 
-## docs: serve a live preview of docs/ at http://localhost:$(DOCS_PORT)/preview.html
+## docs: live-reloading preview of the docs site at http://localhost:$(DOCS_PORT) (needs mdbook)
 docs:
-	@echo "Preview: http://localhost:$(DOCS_PORT)/preview.html"
-	@python3 -m http.server $(DOCS_PORT) --bind 127.0.0.1 --directory docs
+	@mdbook serve --hostname 127.0.0.1 --port $(DOCS_PORT)
+
+## docs-build: build the docs site into book/
+docs-build:
+	@mdbook build
 
 ## diagrams: regenerate draw.io files from Mermaid blocks, then render all .drawio to PNG
 diagrams: diagrams-mermaid diagrams-render

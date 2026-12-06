@@ -158,7 +158,7 @@ Commit IDs are hashes over bytes that include the author and committer name/emai
 - bounded expiry in backups and WAL.
 
 ### Cited Findings
-- Commit hashes cover author and committer fields: object ID = SHA-1("commit <size>\0" + content), where content includes the `author` and `committer` lines. [fetched] — [Pro Git: Git Objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects)
+- Commit hashes cover author and committer fields: object ID = `SHA-1("commit <size>\0" + content)`, where content includes the `author` and `committer` lines. [fetched] — [Pro Git: Git Objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects)
 - GitHub's history-rewriting guidance:
   - Rewriting "will change the hashes of the commits that introduced the sensitive data and all commits that came after".
   - Forks keep the data, and owners must be coordinated with.
