@@ -33,7 +33,7 @@ Most of the CPU goes to `git` itself, which is C, the same in every option. Our 
 | SSH *server* | `golang.org/x/crypto/ssh`, gliderlabs/ssh (used by Gitea, Soft Serve and GitLab Shell) | russh (usable; fewer git-hosting deployments) | none production-grade that I know of |
 | PostgreSQL | pgx (excellent) | tokio-postgres, sqlx (excellent) | built-in `db.pg` (basic) |
 | S3 | aws-sdk-go-v2, minio-go | aws-sdk-rust (GA) | none official |
-| Raft (§13 future) | etcd/raft, hashicorp/raft | openraft, raft-rs (TiKV) | none |
+| Raft (§14 future) | etcd/raft, hashicorp/raft | openraft, raft-rs (TiKV) | none |
 | Git in-process (optional) | go-git (pure Go; incomplete and slower than `git` for pack work) | **gitoxide / gix** (fast, actively developed; server-side protocol still incomplete) | libgit2 through C interop |
 | Observability | Prometheus, OpenTelemetry, pprof (first-class) | Prometheus, OpenTelemetry, tracing (good); profiling is through perf/pprof-rs | minimal |
 

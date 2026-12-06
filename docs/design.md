@@ -24,7 +24,7 @@ GitDB is a distributed Git storage service for a single region holding tens of t
 **Non-goals (v1)**
 
 - Running across regions or availability zones with locality-aware placement.
-- Serving millions of repositories. That scale changes the metadata design (see §13).
+- Serving millions of repositories. That scale changes the metadata design (see §14).
 - Git LFS and a server-side merge or edit API.
 - Cold-repo archival and bundle-URI clone offload. These are designed in §9.3–§9.4 but ship in v2.
 - Moving individual packs of a hot repository to object storage (§9.5).
@@ -56,7 +56,7 @@ All three services are written in Go. See [language-evaluation.md](language-eval
 
 ## 3. Invariants
 
-The whole design exists to keep these true. Every failure case in §11 has to preserve them.
+The whole design exists to keep these true. Every failure case in §12 has to preserve them.
 
 - **I1 (objects before refs).** PostgreSQL commits a ref update to commit `C` only after a quorum of replicas has durably moved every object reachable from `C` into the live object store. For an archived repo (§9.3), the verified archive at `archived_generation` takes the place of the replica quorum.
 - **I2 (no premature advertisement).** A replica reports `applied_generation = N` only once its local refs exactly match PostgreSQL's refs at generation `N` and it holds every object those refs reach.
@@ -127,7 +127,9 @@ CREATE TABLE ref_log (
   generation    bigint NOT NULL,
   txid          uuid   NOT NULL,
   updates       jsonb  NOT NULL,                    -- [{"name":..,"old":"hex","new":"hex"}]
-  pusher        text   NOT NULL,
+  principal_id  bigint NOT NULL REFERENCES principals(id),  -- who pushed (§11)
+  credential_id bigint REFERENCES credentials(id),           -- NULL for SSH certificates and federated JWTs
+  auth_method   text   NOT NULL,                            -- 'token','ssh_key','ssh_cert','oidc_session','federated'
   committed_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (repo_id, generation)
 );
@@ -179,6 +181,7 @@ This runs under `READ COMMITTED`. The `FOR UPDATE` lock on the repo row serializ
 BEGIN;
 SELECT generation, read_only FROM repos WHERE id = $repo FOR UPDATE;
 -- abort if read_only
+SELECT gitdb_effective_role($principal, $credential, $repo);  -- re-check access (§11.4); abort unless >= 'write'
 
 -- For each command (old, new, name). Zero OID means "absent".
 -- update:  UPDATE refs SET target=$new WHERE repo_id=$repo AND name=$name AND target=$old;  -- expect 1 row
@@ -187,7 +190,8 @@ SELECT generation, read_only FROM repos WHERE id = $repo FOR UPDATE;
 -- A row count of 0 marks that command "ng stale info".
 
 UPDATE repos SET generation = generation + 1 WHERE id = $repo RETURNING generation;   -- = N
-INSERT INTO ref_log (repo_id, generation, txid, updates, pusher) VALUES ($repo, N, $txid, $accepted, $pusher);
+INSERT INTO ref_log (repo_id, generation, txid, updates, principal_id, credential_id, auth_method)
+  VALUES ($repo, N, $txid, $accepted, $principal, $credential, $method);
 UPDATE txns SET state='committed', commit_generation=N, finished_at=now() WHERE id=$txid;
 COMMIT;
 ```
@@ -261,8 +265,8 @@ sequenceDiagram
 
 ### 5.1 Steps in detail
 
-1. **Admission.** The router authenticates the user, resolves `path → repo_id`, and loads the healthy replicas with `applied_generation = repos.generation`. If fewer than **Q** are current (Q = 2 of 3 by default), the push is rejected with a retryable error and the reconciler is nudged.
-2. **Advertisement.** The router builds the `receive-pack` ref advertisement from the `refs` table, not from any replica. The router is the receive-pack server. It parses pkt-line commands, capabilities (`report-status`, `side-band-64k`, `atomic`, `push-options`, `quiet`, `object-format`), push options and push certificates.
+1. **Admission.** The router authenticates the client and authorizes `write` on the repo (§11), resolves `path → repo_id`, and loads the healthy replicas with `applied_generation = repos.generation`. If fewer than **Q** are current (Q = 2 of 3 by default), the push is rejected with a retryable error and the reconciler is nudged.
+2. **Advertisement.** The router builds the `receive-pack` ref advertisement from the `refs` table, not from any replica. The router is the receive-pack server. It parses pkt-line commands, capabilities (`report-status`, `side-band-64k`, `atomic`, `push-options`, `quiet`, `object-format`), push options and push certificates. It then applies the ref rules and the credential's ref patterns that need only the commands (§11.3). Commands that fail get `ng` before any pack bytes are teed. For an atomic push, the whole push is rejected.
 3. **Tee.** The router hashes the incoming pack stream and fans it out over gRPC client-streams to every current replica. Each chunk is read once and shared by all replicas (ref-counted, pooled). Buffering is bounded at two levels:
    - **Per replica** (`tee_replica_buffer`, default 8 MiB). A replica whose buffer stays full for `tee_drop_after` (default 5s) is dropped from the transaction without stalling the client, and healed later. If fewer than **Q** replicas remain, the push aborts with a retryable error.
    - **Router-wide** (`tee_buffer_budget`, default 1 GiB, counted once per chunk regardless of fan-out). Each chunk acquires budget before it is read from the client socket and releases it when the last replica has sent it. When the budget is exhausted the router simply stops reading, and TCP backpressure slows the clients. A new push waits up to `admission_wait` (default 10s) for its first chunk of budget, then is rejected with a retryable error.
@@ -273,7 +277,7 @@ sequenceDiagram
    - `git index-pack --strict --fix-thin --stdin` (with a `--max-input-size` limit)
    - connectivity check: `git rev-list --objects --stdin --not --all --alternate-refs --quiet` over the new tips. This catches packs that are missing a tree or blob. `index-pack` alone does not.
    - fsync the pack, the idx and the directory, verify the input hash matches the router's, then reply `PREPARED`.
-5. **Policy hooks.** The router asks one prepared node, the **hook runner**, to run policy checks against the quarantine, such as protected branches, file size limits and secret scanning. A rejection here means abort, and the quarantine is deleted. Hooks run **once**, never on every replica.
+5. **Policy hooks.** The router asks one prepared node, the **hook runner**, to run policy checks against the quarantine: the force-push check from the ref rules (§11.3), and custom hooks such as file size limits and secret scanning. A rejection here means abort, and the quarantine is deleted. Hooks run **once**, never on every replica.
 
    The hook runner is not a leader and needs no election. Hooks only read the quarantine, and nothing they see takes effect until the PostgreSQL commit, so any prepared node gives the same answer. The router picks the first node to reply `PREPARED`. If the `RunHooks` call fails or times out, it retries once on another prepared node, then aborts with a retryable error. A hook *rejection* is final and is not retried elsewhere.
 6. **Promote.** The router sends `Promote` to the prepared nodes. Each node renames `.pack` first and then `.idx` into `objects/pack/`, because readers discover packs through the `.idx`. It then fsyncs `objects/pack/` and replies `PROMOTED`. After this the objects are live but unreferenced, which is harmless.
@@ -457,7 +461,7 @@ For repos that are cloned often (over `bundle_uri_min_clones` per day), the reco
 
 ### 9.5 Not supported: moving individual packs of a hot repo
 
-Moving the old base pack of a *hot* repo to S3 while keeping its `.idx` local is not supported. Git has no remote-pack support, and FUSE puts S3 on the read path (see the top of this section). The only sound route would be to make object storage a git *promisor remote*, with lazy fetch of missing objects behind a gateway, the way partial clone works. That is a research item (§13), not a v2 feature.
+Moving the old base pack of a *hot* repo to S3 while keeping its `.idx` local is not supported. Git has no remote-pack support, and FUSE puts S3 on the read path (see the top of this section). The only sound route would be to make object storage a git *promisor remote*, with lazy fetch of missing objects behind a gateway, the way partial clone works. That is a research item (§14), not a v2 feature.
 
 ---
 
@@ -618,9 +622,187 @@ Grafana Loki and Mimir face a similar problem: stateless front ends, sharded sta
   3. *Not the front door.* It has no state to gossip (§10.3).
 - **Libraries.** If we adopt a ring, use `hashicorp/memberlist` (MPL-2.0) directly or `grafana/dskit` (Apache-2.0). Don't copy code from Mimir or Loki, which are AGPLv3.
 
+## 11. Identity and access
+
+GitDB stands alone, but it uses the identity providers an organisation already has. **Who someone is** comes from outside: an OIDC provider, an SSH certificate authority, or a key or token registered with GitDB. **What they may do** lives in GitDB's PostgreSQL: orgs, teams, grants and ref rules. The router authenticates and authorizes every request itself (§2). There is no separate auth service on the hot path.
+
+### 11.1 Principals
+
+| Principal | Who | How it authenticates |
+|---|---|---|
+| **User** | A human using the git CLI | OIDC login through `gitdb login` (a session token), registered SSH keys, SSH certificates from a trusted CA, or personal access tokens |
+| **Service account** | Long-lived automation, internal services such as a forge or code search, and deploy keys | Tokens and SSH keys registered to it, or federated workload tokens (below) |
+| *Federated workload* | One CI job, or one Kubernetes pod | Presents a short-lived OIDC JWT from its own platform (GitHub Actions, GitLab CI, or a Kubernetes projected service-account token). A trust policy maps it to a service account. No row is stored per job. |
+
+A **deploy key** is an SSH key on a service account, scoped to one repo. Federation gives CI jobs and in-cluster services one mechanism and no stored secrets: the platform issues the credential, and GitDB only stores the policy saying which claims it accepts.
+
+### 11.2 Credentials
+
+| Credential | Transport | Stored as | Lifetime | Revocation |
+|---|---|---|---|---|
+| Access token (`gdb_pat_…` personal, `gdb_svc_…` service, `gdb_ses_…` login session) | HTTPS | SHA-256 of the token. Tokens are 256-bit random, so a slow hash adds nothing, and lookup has to be one indexed read. | session `session_ttl` (12h). Others have a required expiry, at most `token_max_ttl`. | `revoked_at`, effective within `authz_cache_ttl` |
+| SSH public key | SSH | SHA-256 fingerprint plus the key | until removed | delete the row |
+| SSH certificate | SSH | nothing per certificate. The CA's public key is in `trusted_issuers`. | the certificate's `valid_before` | `ssh_revocations` (key ID or serial) |
+| Federated OIDC JWT | HTTPS | nothing per token. The issuer and trust policies are in PG. | the token's `exp`, and at most `federated_token_max_ttl` | disable the trust policy |
+
+Tokens carry a fixed prefix and a CRC32 suffix, so secret scanners can recognise a leaked GitDB token and the router can reject a mistyped one without a database lookup.
+
+**On the wire.** Git over HTTPS sends HTTP Basic auth. The username is ignored and the password is the token or the JWT. `Authorization: Bearer` (through `http.extraHeader`) is also accepted. A request without credentials gets `401` with `WWW-Authenticate: Basic`, which makes git ask its credential helper. Over SSH the username is always `git`. The key or certificate identifies the principal. A certificate's valid principals must name a GitDB user, and the CA's `principal_pattern` must allow that name. An org's own CA can therefore be limited to that org's users.
+
+**`gitdb login`** runs the OIDC device authorization grant against the configured IdP. GitDB is a public client, so there is no client secret to share between routers. On success the router issues a `gdb_ses_` token and `git-credential-gitdb` stores it in the user's credential helper. Teams marked `idp_group` take their membership from the token's `groups` claim at login. Group changes in the IdP therefore reach GitDB within `session_ttl`, and a removed user loses access when their session ends, or sooner if an admin disables the principal.
+
+**Federated JWTs** are checked against the issuer's JWKS (cached, refreshed every `jwks_refresh`, and on an unknown `kid` at most once a minute). The checks: `iss` is a trusted issuer, `aud` equals that issuer's configured audience, `exp` and `nbf` within `clock_skew`, and a lifetime (`exp − iat`) no longer than `federated_token_max_ttl`. All of a trust policy's claim matchers must match (exact or glob, e.g. `repository = acme/api`, `ref = refs/heads/main`). If policies for more than one service account match, the request is rejected as ambiguous.
+
+### 11.3 Authorization
+
+Repos belong to an **org**, the first segment of `repos.path`. **Roles** on a repo are `read` (fetch, clone), `write` (push, subject to ref rules) and `admin` (manage grants and ref rules, delete the repo, bypass ref rules marked `admin_bypass`). A **grant** gives a role to a principal or a team, on an org (every repo in it) or on one repo.
+
+```
+effective(principal, credential, repo) =
+    min( max(role of every grant to the principal or its teams, on the repo or its org,
+             'read' if repo.public_read),
+         credential scope.max_role )
+    denied if the scope lists repos and doesn't include this one, or the principal is disabled
+```
+
+A credential's **scope** can only narrow what its principal may do: a repo list, a maximum role, and for writes a list of ref patterns. A CI token that may only push `refs/tags/v*` is a scope, not a separate role.
+
+**Ref rules** are built in because they are policy every deployment needs. They are checked in two places:
+
+- At admission (§5.1 step 2), from the commands alone, before any pack bytes are teed: which refs may be created, updated or deleted, the credential's ref patterns, and whether deletion is blocked.
+- On the hook runner (§5.1 step 5), for the checks that need the object graph: blocking non-fast-forward updates (force pushes) on matching refs. That's `git merge-base --is-ancestor old new` against the quarantine.
+
+Custom policy (file-size limits, secret scanning, and so on) stays a hook, and how hooks are packaged is still open question 1.
+
+### 11.4 On the hot path
+
+- **Caching.** Each router caches credential → principal and (principal, repo) → effective role, for `authz_cache_ttl`. Changes to grants, team membership, credentials and principals `NOTIFY gitdb_authz` with the affected ids, so routers usually drop entries within milliseconds. The TTL is the upper bound if a notification is missed, for example across a reconnect.
+- **Checked when it matters.** Over HTTPS, every request is authorized. Over SSH, the check runs when the `git-upload-pack` or `git-receive-pack` command starts. A long clone finishes even if access is revoked partway through it. A push can't: the CAS transaction (§4.1) re-checks write access inside the same PostgreSQL transaction that moves the refs. A push started before a revocation commits only if it reaches PG before the revocation does.
+- **Brute force.** Authentication failures are rate-limited per source address (from PROXY protocol, §10.3) and per presented key or token prefix, in each router.
+- **Audit.** `ref_log` records the principal, the credential and the auth method of every committed push. Every change to an identity or access table is written to `audit_log` in the same transaction. Reads are logged to the router's access log, not to PG, because of their volume.
+
+**Administration.** Admins use an HTTPS API on the routers (`/api/v1`), with the same authentication, and the `gitdb` CLI, which wraps it. The first admin is created by `gitdb-admin bootstrap`, which writes directly to PG, so a fresh cluster never has a default password.
+
+### 11.5 Schema
+
+```sql
+CREATE TABLE orgs (
+  id          bigserial PRIMARY KEY,
+  name        text NOT NULL UNIQUE,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+-- repos gains: org_id bigint NOT NULL REFERENCES orgs(id), public_read boolean NOT NULL DEFAULT false
+
+CREATE TABLE principals (
+  id           bigserial PRIMARY KEY,
+  kind         text NOT NULL CHECK (kind IN ('user','service')),
+  name         text NOT NULL UNIQUE,              -- user login, or "org/name" for a service account
+  owner_org_id bigint REFERENCES orgs(id),        -- service accounts belong to an org
+  is_site_admin boolean NOT NULL DEFAULT false,
+  disabled_at  timestamptz,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE oidc_identities (                   -- links an IdP account to a user
+  issuer        text   NOT NULL,
+  subject       text   NOT NULL,
+  principal_id  bigint NOT NULL REFERENCES principals(id),
+  PRIMARY KEY (issuer, subject)
+);
+
+CREATE TABLE teams (
+  id         bigserial PRIMARY KEY,
+  org_id     bigint NOT NULL REFERENCES orgs(id),
+  name       text   NOT NULL,
+  idp_group  text,                                 -- membership synced from the OIDC groups claim
+  UNIQUE (org_id, name)
+);
+CREATE TABLE team_members (
+  team_id       bigint NOT NULL REFERENCES teams(id),
+  principal_id  bigint NOT NULL REFERENCES principals(id),
+  source        text   NOT NULL CHECK (source IN ('manual','idp')),
+  PRIMARY KEY (team_id, principal_id)
+);
+
+CREATE TABLE grants (
+  id            bigserial PRIMARY KEY,
+  principal_id  bigint REFERENCES principals(id),
+  team_id       bigint REFERENCES teams(id),
+  org_id        bigint REFERENCES orgs(id),
+  repo_id       bigint REFERENCES repos(id),
+  role          text NOT NULL CHECK (role IN ('read','write','admin')),
+  CHECK (num_nonnulls(principal_id, team_id) = 1),
+  CHECK (num_nonnulls(org_id, repo_id) = 1)
+);
+
+CREATE TABLE credentials (
+  id            bigserial PRIMARY KEY,
+  principal_id  bigint NOT NULL REFERENCES principals(id),
+  kind          text   NOT NULL CHECK (kind IN ('token','ssh_key')),
+  lookup        bytea  NOT NULL UNIQUE,            -- sha256(token) or SSH key fingerprint
+  public_key    bytea,                             -- ssh_key only
+  scope         jsonb  NOT NULL DEFAULT '{}',      -- {"repos":[...], "max_role":"read", "ref_patterns":[...]}
+  description   text,
+  expires_at    timestamptz,                       -- required for tokens
+  last_used_at  timestamptz,                       -- updated lazily, at most hourly
+  revoked_at    timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE trusted_issuers (
+  id                 bigserial PRIMARY KEY,
+  kind               text NOT NULL CHECK (kind IN ('oidc','ssh_ca')),
+  issuer             text NOT NULL UNIQUE,         -- OIDC issuer URL, or the CA key fingerprint
+  audience           text,                         -- oidc: required aud
+  ca_public_key      bytea,                        -- ssh_ca only
+  principal_pattern  text,                         -- ssh_ca: which user names it may certify
+  owner_org_id       bigint REFERENCES orgs(id),   -- NULL = site-wide (site admins only)
+  login              boolean NOT NULL DEFAULT false -- oidc: used by `gitdb login`
+);
+
+CREATE TABLE trust_policies (                      -- federated workload → service account
+  id            bigserial PRIMARY KEY,
+  issuer_id     bigint NOT NULL REFERENCES trusted_issuers(id),
+  claims        jsonb  NOT NULL,                   -- {"repository":"acme/api","ref":"refs/heads/*"}
+  principal_id  bigint NOT NULL REFERENCES principals(id),
+  scope         jsonb  NOT NULL DEFAULT '{}',
+  disabled_at   timestamptz
+);
+
+CREATE TABLE ssh_revocations (
+  issuer_id  bigint NOT NULL REFERENCES trusted_issuers(id),
+  key_id     text,
+  serial     bigint,
+  CHECK (num_nonnulls(key_id, serial) >= 1)
+);
+
+CREATE TABLE ref_rules (
+  id            bigserial PRIMARY KEY,
+  org_id        bigint REFERENCES orgs(id),
+  repo_id       bigint REFERENCES repos(id),
+  pattern       text   NOT NULL,                   -- "refs/heads/main", "refs/tags/*"
+  block_force   boolean NOT NULL DEFAULT true,
+  block_delete  boolean NOT NULL DEFAULT true,
+  min_role      text   NOT NULL DEFAULT 'write' CHECK (min_role IN ('write','admin')),
+  admin_bypass  boolean NOT NULL DEFAULT false,
+  CHECK (num_nonnulls(org_id, repo_id) = 1)
+);
+
+CREATE TABLE audit_log (
+  id            bigserial PRIMARY KEY,
+  at            timestamptz NOT NULL DEFAULT now(),
+  actor_id      bigint REFERENCES principals(id),
+  credential_id bigint REFERENCES credentials(id),
+  action        text  NOT NULL,                    -- "grant.create", "credential.revoke", ...
+  target        jsonb NOT NULL
+);
+```
+
+An org admin can trust an issuer or CA only for their own org (`owner_org_id`). The policies it maps to can only name that org's service accounts, and a CA scoped to an org can only certify that org's users. Site-wide issuers, such as the IdP used for `gitdb login`, are managed by site admins.
+
 ---
 
-## 11. Failure modes
+## 12. Failure modes
 
 Replication factor is 3 and Q = 2.
 
@@ -655,10 +837,12 @@ Replication factor is 3 and Q = 2.
 | F27 | Active front-door node fails (VRRP failover) | Connections through it reset | keepalived moves the VIP within seconds. Clients retry. | — |
 | F28 | Drain exceeds `drain_timeout` | Long push or clone cut off | Same as F26 for that connection | — |
 | F29 | Session signing key rotated during a multi-request fetch | Token signed with the previous key | The previous key stays valid for its overlap window. An expired token makes the client restart the fetch. | — |
+| F30 | IdP or an issuer's JWKS endpoint unreachable | — | Routers keep using cached JWKS. Tokens, sessions, SSH keys and certificates already issued keep working. Only `gitdb login` and JWTs signed by a key the router hasn't seen yet fail, until the IdP is back. | — |
+| F31 | `NOTIFY gitdb_authz` missed (router reconnecting to PG) | Stale authz cache | Entries expire within `authz_cache_ttl`. Pushes re-check access in the CAS transaction regardless (§11.4). | Writes never use stale access |
 
 ---
 
-## 12. Operational defaults
+## 13. Operational defaults
 
 | Setting | Default |
 |---|---|
@@ -685,6 +869,9 @@ Replication factor is 3 and Q = 2.
 | `session_token_ttl` / `session_key_rotation` | 10m / 24h (previous key stays valid for one period) |
 | `hostkey_overlap` | 30d |
 | Front-door balancing | L4, `leastconn`, PROXY protocol v2 |
+| `authz_cache_ttl` | 30s (NOTIFY usually invalidates sooner) |
+| `session_ttl` / `token_max_ttl` | 12h / 1y (default token expiry 90d) |
+| `federated_token_max_ttl` / `clock_skew` / `jwks_refresh` | 1h / 60s / 15m |
 | `prepare_workers_per_disk` | 4 |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
@@ -698,9 +885,9 @@ Key metrics: push latency by phase (prepare, promote, commit, apply), replicas b
 
 ---
 
-## 13. Open questions
+## 14. Open questions
 
-1. **Auth and policy:** how user identity is passed to the router (SSH keys and tokens), and whether policy hooks run as plug-in RPCs or as scripts on the primary.
+1. **Custom policy hooks:** identity, access and ref rules are settled (§11). What remains is how custom hooks are packaged: plug-in RPCs or scripts on the hook runner, and how they're sandboxed.
 2. **Advertise refs on reads from PG?** Serving `ls-refs` from PostgreSQL and passing only `fetch` through to git would remove read freshness from the replicas entirely. It costs a custom upload-pack front-end, and `upload-pack` would need to accept wants it can't reach from its own refs.
 3. **Scaling past ~100k repos:** `ref_log` and `refs` partitioning, and moving reads of `replicas` to cache plus LISTEN/NOTIFY. If a single reconciler leader becomes the bottleneck first, shard it with a gossip ring (§10.4). That's cheaper than consensus. Going beyond that is the point where per-repo Raft with a shared WAL becomes worth its cost.
 4. **SHA-256 repos and interop** with SHA-1 clients.
