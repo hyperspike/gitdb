@@ -1,6 +1,6 @@
 # GitDB Design
 
-Status: **Draft** · Last updated: 2026-12-05
+Status: **Draft** · Last updated: 2026-12-06
 
 GitDB is a distributed Git storage service for a single region holding tens of thousands of repositories. Repositories are stored as ordinary Git repositories on local NVMe, with three replicas each. Refs and replica state are kept in PostgreSQL, which is the only source of truth for what each repository contains.
 
@@ -78,7 +78,10 @@ CREATE TABLE nodes (
   state           text NOT NULL CHECK (state IN ('active','draining','dead')),
   last_heartbeat  timestamptz NOT NULL,
   capacity_bytes  bigint NOT NULL,
-  used_bytes      bigint NOT NULL DEFAULT 0
+  used_bytes      bigint NOT NULL DEFAULT 0,
+  -- Advisory load, written with each heartbeat (§7.1). Used only to rank read replicas.
+  active_upload_packs  int NOT NULL DEFAULT 0,
+  bulk_queue_depth     int NOT NULL DEFAULT 0
 );
 
 -- HMAC keys for protocol v2 session tokens (§6, §10.3). Rotated by the reconciler.
@@ -217,7 +220,7 @@ sequenceDiagram
     participant C as git client
     participant R as gitdb-router
     participant P as PostgreSQL
-    participant A as node A (primary)
+    participant A as node A (hook runner)
     participant B as node B
     participant X as node C
 
@@ -270,7 +273,9 @@ sequenceDiagram
    - `git index-pack --strict --fix-thin --stdin` (with a `--max-input-size` limit)
    - connectivity check: `git rev-list --objects --stdin --not --all --alternate-refs --quiet` over the new tips. This catches packs that are missing a tree or blob. `index-pack` alone does not.
    - fsync the pack, the idx and the directory, verify the input hash matches the router's, then reply `PREPARED`.
-5. **Policy hooks.** The router asks one prepared node (the primary) to run policy checks against the quarantine, such as protected branches, file size limits and secret scanning. A rejection here means abort, and the quarantine is deleted. Hooks run **once**, never on every replica.
+5. **Policy hooks.** The router asks one prepared node, the **hook runner**, to run policy checks against the quarantine, such as protected branches, file size limits and secret scanning. A rejection here means abort, and the quarantine is deleted. Hooks run **once**, never on every replica.
+
+   The hook runner is not a leader and needs no election. Hooks only read the quarantine, and nothing they see takes effect until the PostgreSQL commit, so any prepared node gives the same answer. The router picks the first node to reply `PREPARED`. If the `RunHooks` call fails or times out, it retries once on another prepared node, then aborts with a retryable error. A hook *rejection* is final and is not retried elsewhere.
 6. **Promote.** The router sends `Promote` to the prepared nodes. Each node renames `.pack` first and then `.idx` into `objects/pack/`, because readers discover packs through the `.idx`. It then fsyncs `objects/pack/` and replies `PROMOTED`. After this the objects are live but unreferenced, which is harmless.
 7. **Commit.** Once **Q** nodes report `PROMOTED`, the router runs the CAS transaction (§4.1) and records the `promoted_nodes`. **This is the single commit point.**
 8. **Apply.** The router sends `Apply(N)` to the promoted nodes. Under a per-repo local lock, each node reads `ref_log[N]`, checks that its local refs equal the `old` values, and runs `git update-ref --stdin` in one transaction (reftable makes this atomic). It then does a CAS in PostgreSQL: `UPDATE replicas SET applied_generation=N WHERE repo_id=$r AND node_id=$me AND applied_generation=N-1`.
@@ -286,7 +291,11 @@ sequenceDiagram
 
 ## 6. Read path (`git fetch` / `clone`)
 
-1. The router resolves the repo and picks a replica where `state='healthy'` and `applied_generation = repos.generation`. Among those it prefers the least loaded, with a stable hash on `repo_id` for page-cache locality.
+1. The router resolves the repo and picks a replica where `state='healthy'` and `applied_generation = repos.generation`. Among those it prefers the least loaded, with a stable hash on `repo_id` for page-cache locality. "Load" combines two advisory signals:
+   - the router's own count of in-flight `UploadPack` streams to each node, which is exact and immediate but covers only this router;
+   - `nodes.active_upload_packs` and `nodes.bulk_queue_depth` from the last heartbeat (§7.1), which cover the whole cluster but are up to `heartbeat_interval` old.
+
+   The router ranks current replicas by the larger of the two upload-pack counts plus the bulk queue depth. It takes the `repo_id`-hash replica unless that replica's load exceeds the least loaded one's by more than `read_locality_slack`. It skips nodes with a stale heartbeat or an open circuit breaker (§7.1). Load never affects correctness. Only generation decides whether a replica may serve (I3).
 2. If no replica is current, which happens only in the short window after a commit, the router waits up to `read_wait` (default 2s) for one to catch up. If none does, it serves from the replica with the highest generation and logs a freshness violation metric.
 3. The router proxies the bytes to `git upload-pack` on that node (protocol v2). The node's local refs are, by I2, exactly PostgreSQL's refs at that generation.
 4. **Stateless HTTP v2:** a single fetch can span several HTTP requests (`ls-refs`, then one or more `fetch` rounds). The router pins the session to one replica with a short-lived signed token, which verifies on any router (§10.3), and falls back to any replica with `applied_generation ≥` the generation it advertised. Objects only ever get added within `prune_grace`, so that fallback is safe.
@@ -307,13 +316,30 @@ The reconciler is a single active instance, holding `pg_advisory_lock(gitdb_reco
 4. Applies `refs@G'` exactly. That means updating, creating and deleting refs to match, and dropping `refs/gitdb-sync/*`, all in one `update-ref --stdin` transaction.
 5. Runs the CAS `applied_generation = g → G'`, where `g` is the value it read at the start. If the CAS fails, another Apply won the race, so it re-reads and retries.
 
-**Replace replicas.** For a node marked `dead`, or past its heartbeat TTL plus `dead_after` (default 15m): for each affected repo, it inserts a new `replicas` row (`state='healing'`, `applied_generation=0`) on a node chosen by capacity and anti-affinity. It then heals that row, which seeds the repo by cloning from a sibling. When the new row is current it flips to `healthy`, and the dead row moves to `removing`. Repos with fewer than Q current replicas go first.
+**Replace replicas.** For a node marked `dead`, or past `heartbeat_ttl` plus `dead_after` (default 15m): for each affected repo, it inserts a new `replicas` row (`state='healing'`, `applied_generation=0`) on a node chosen by capacity and anti-affinity. It then heals that row, which seeds the repo by cloning from a sibling. When the new row is current it flips to `healthy`, and the dead row moves to `removing`. Repos with fewer than Q current replicas go first.
 
 **Sweep transactions.** `txns` rows stuck in `preparing` or `promoted` longer than `txn_ttl` (default 1h) are marked `aborted`. Nodes delete `incoming/<txid>` for any txid that isn't live. Promoted but uncommitted objects are left for maintenance to prune once the grace period is up.
 
 **Maintenance and pool scheduling.** See §8.
 
 **Backups, archival and bundle publishing.** See §9. It schedules backups and restore tests (v1), and drives the archival and rehydration state machine and bundle-URI refreshes (v2).
+
+### 7.1 Node liveness and coordination
+
+**The storage layer has no leader and no gossip.** The router coordinates every push (§5), the three replicas are equal peers, and PostgreSQL arbitrates every state change through a CAS. So there is no per-repo primary to elect, no failover gap when a node dies (F2), and no split brain when a node is partitioned (F11). The consensus the system depends on is Patroni's, which keeps PostgreSQL itself available. This follows GitHub's Spokes, not Gitaly Cluster/Praefect, which elects a primary for each repo. Per-repo Raft is reconsidered only at the scale in open question 3.
+
+**Heartbeats.** Each node updates its `nodes` row every `heartbeat_interval`: `last_heartbeat`, `used_bytes`, `active_upload_packs` and `bulk_queue_depth`. The heartbeat runs on the node's control plane, in the node process's own cgroup and off any bulk-plane lock or queue (§10.1). Otherwise a node busy with fsync-heavy Prepares would miss beats and look dead exactly when it is most loaded, as the [tee spike](spike-router-tee.md) showed for control RPCs.
+
+The heartbeat drives two decisions with deliberately different speeds:
+
+| Condition | Effect | Who acts | Reversible |
+|---|---|---|---|
+| `last_heartbeat` older than `heartbeat_ttl` | Not chosen for new reads or tees. Pushes continue with the other current replicas if at least Q remain. | each router, at admission | Yes, on the next heartbeat |
+| `last_heartbeat` older than `heartbeat_ttl` + `dead_after` | Marked `dead`. Its replicas are re-placed (§7 "Replace replicas"). | the reconciler | No. Re-replication is expensive, so this stays slow. |
+
+**Circuit breakers in the routers.** Each router keeps a breaker for each node. It opens after `breaker_failures` consecutive RPC failures or timeouts to that node, then lets one probe through after `breaker_cooldown` (half-open) and closes when the probe succeeds. While it is open, that router treats the node as if its heartbeat were stale. Breakers are local and advisory. They never write to PostgreSQL and never mark a node `dead`, so one router with a bad network path can't start re-replication.
+
+**Why not gossip for liveness.** A SWIM failure detector (memberlist, §10.4) would notice a dead node in seconds. It would also flag nodes that are merely busy, which makes them flap under load. Fast avoidance is already covered by breakers and `heartbeat_ttl`. The slow, irreversible decision belongs in PostgreSQL, where a single reconciler makes it. Heartbeat writes are negligible load: hundreds of nodes × one row every 5s.
 
 ---
 
@@ -588,7 +614,7 @@ Grafana Loki and Mimir face a similar problem: stateless front ends, sharded sta
 - **Gossip is safe only where disagreement is harmless.** It is eventually consistent. Two instances can briefly both believe they own something. In GitDB that's acceptable only for work that a PostgreSQL CAS or a fencing token already arbitrates (§10.1: every state-changing RPC is idempotent and fenced). It must never decide ref order, generations, transaction state, or anything unfenced.
 - **Candidate uses**, none of them in v1:
   1. *Sharding the reconciler.* Instead of a single leader holding an advisory lock (§2, F16), reconcilers would join a ring and each own a share of `repo_id`s, the way Mimir shards compactors. Two owners during convergence are harmless, because heals, maintenance and backups are idempotent and fenced. Trigger: one leader can't keep up, measured as reconciler loop lag above `heal_after` for a sustained period.
-  2. *Fast node-failure hints for routers.* SWIM detects a dead node in seconds, much faster than `last_heartbeat` plus `dead_after`. A per-router circuit breaker on node RPC errors gives most of the same benefit with no gossip, so v1 uses circuit breakers.
+  2. *Fast node-failure hints for routers.* SWIM detects a dead node in seconds, much faster than `last_heartbeat` plus `dead_after`. A per-router circuit breaker on node RPC errors gives most of the same benefit with no gossip, so v1 uses circuit breakers (§7.1).
   3. *Not the front door.* It has no state to gossip (§10.3).
 - **Libraries.** If we adopt a ring, use `hashicorp/memberlist` (MPL-2.0) directly or `grafana/dskit` (Apache-2.0). Don't copy code from Mimir or Loki, which are AGPLv3.
 
@@ -641,7 +667,10 @@ Replication factor is 3 and Q = 2.
 | `read_wait` | 2s |
 | `heal_after` | 10s |
 | `txn_ttl` | 1h |
-| `dead_after` | 15m |
+| `heartbeat_interval` / `heartbeat_ttl` | 5s / 30s |
+| `dead_after` | 15m (after `heartbeat_ttl`) |
+| `breaker_failures` / `breaker_cooldown` | 5 / 10s |
+| `read_locality_slack` | 4 in-flight streams |
 | `prune_grace` | 14d |
 | `maint_workers_per_disk` | 2 |
 | Max pack input size | 2 GiB (configurable per repo) |
