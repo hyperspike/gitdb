@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1, M0.2, M0.4, M0.5 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.5 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -43,6 +43,8 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - `internal/telemetry`: `slog` JSON handler with service, instance, `txid` and `repo_id` attributes; Prometheus registry and `/metrics`; OpenTelemetry tracer with OTLP export (off by default).
 - gRPC interceptors for metrics (per RPC: count, latency histogram, class = control or bulk) and trace propagation.
 - A `/debug/pprof` listener on a separate localhost-only port.
+
+*As built:* besides the lint rule, the slog handler replaces the value of any `path`/`ref`-like attribute at run time, including inside groups and under dynamic keys. A test checks that, and another gathers the registry and fails on any such metric label (design §11.6 asks for both a lint rule and a test). `PprofServer` refuses any address that isn't loopback. gRPC metrics are `gitdb_grpc_{server,client}_calls_total{method,class,code}` and `…_duration_seconds{method,class}`. A stream is timed until it ends. Trace context travels through otelgrpc stats handlers, with the W3C propagator installed even while export is off.
 
 ### M0.4 Schema and migrations
 
