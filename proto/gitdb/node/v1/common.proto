@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package gitdb.node.v1;
+
+// A ref update as the client sent it. A zero-length old or new is git's zero OID: the ref is
+// being created or deleted.
+message RefCommand {
+  string name = 1;
+  bytes old_oid = 2;
+  bytes new_oid = 3;
+}
+
+// The state of a push transaction on one node.
+enum TxnState {
+  TXN_STATE_UNSPECIFIED = 0;
+  // No quarantine for this txid: never prepared, already aborted, or swept.
+  TXN_STATE_UNKNOWN = 1;
+  TXN_STATE_PREPARED = 2;
+  TXN_STATE_PROMOTED = 3;
+  TXN_STATE_ABORTED = 4;
+}
+
+// Repository object format (design §4, repos.object_format).
+enum ObjectFormat {
+  OBJECT_FORMAT_UNSPECIFIED = 0;
+  OBJECT_FORMAT_SHA1 = 1;
+  OBJECT_FORMAT_SHA256 = 2;
+}

@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1, M0.4 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1, M0.4, M0.5 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -68,6 +68,8 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - `buf.yaml` (lint `STANDARD`, breaking `FILE`) and `buf.gen.yaml`.
 
 **Done when** `buf lint` and `buf generate` pass and the generated code is committed.
+
+*As built:* buf's `STANDARD` lint names the services `gitdb.node.v1.ControlService` and `BulkService`, and the bulk request types `PrepareRequest`, `UploadPackRequest` and `InternalFetchRequest`. Each is a `oneof { header, bytes }` frame, so the wire format stays plain protobuf, while M0.6's codec writes a data frame as a few bytes of tag and length in front of the pooled chunk, with no copy. Generated code is in `internal/gen/gitdb/node/v1` (package `nodev1`). `make lint` runs `buf breaking` against `main` once `main` has protos.
 
 ### M0.6 Transport
 

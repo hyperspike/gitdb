@@ -1,0 +1,151 @@
+syntax = "proto3";
+
+package gitdb.node.v1;
+
+import "gitdb/node/v1/common.proto";
+
+// ControlService is the node's control plane (design §10.1): small, latency-sensitive RPCs,
+// served on their own listener so they never queue behind bulk work.
+//
+// Every state-changing request carries its fencing token, the txid or the repo's generation.
+// A late or duplicate request is a no-op, never a regression, and every response carries the
+// node's resulting state, so a caller can treat a duplicate as success.
+service ControlService {
+  // Promote moves a prepared quarantine's pack into the repo (design §5.1 step 6).
+  rpc Promote(PromoteRequest) returns (PromoteResponse);
+  // Abort deletes a transaction's quarantine. Aborting an unknown txid succeeds.
+  rpc Abort(AbortRequest) returns (AbortResponse);
+  // Apply moves local refs to ref_log[generation] (design §5.1 step 8).
+  rpc Apply(ApplyRequest) returns (ApplyResponse);
+  // Heal brings a lagging replica up to at least target_generation from a sibling (design §7).
+  rpc Heal(HealRequest) returns (HealResponse);
+  // RunHooks runs policy checks against a prepared quarantine on the hook runner (design §5.1
+  // step 5): the force-push check, the secret scan and custom hooks.
+  rpc RunHooks(RunHooksRequest) returns (RunHooksResponse);
+  // CreateRepo initializes an empty repository at generation 0.
+  rpc CreateRepo(CreateRepoRequest) returns (CreateRepoResponse);
+  // RunMaintenance runs one maintenance task on a repository (design §8).
+  rpc RunMaintenance(RunMaintenanceRequest) returns (RunMaintenanceResponse);
+}
+
+message PromoteRequest {
+  int64 repo_id = 1;
+  // Fencing token: the transaction id (UUID, 16 bytes).
+  bytes txid = 2;
+}
+
+message PromoteResponse {
+  // PROMOTED on success, including a duplicate.
+  TxnState state = 1;
+}
+
+message AbortRequest {
+  int64 repo_id = 1;
+  bytes txid = 2;
+}
+
+message AbortResponse {
+  // ABORTED, or UNKNOWN when there was nothing to delete.
+  TxnState state = 1;
+}
+
+message ApplyRequest {
+  int64 repo_id = 1;
+  // Fencing token: the committed generation to apply. A node at or past it replies with its
+  // current generation and changes nothing.
+  int64 generation = 2;
+}
+
+message ApplyResponse {
+  int64 applied_generation = 1;
+}
+
+message HealRequest {
+  int64 repo_id = 1;
+  int64 target_generation = 2;
+  // A sibling believed to be at or past target_generation. The node may choose another.
+  string sibling_hint = 3;
+}
+
+message HealResponse {
+  int64 applied_generation = 1;
+}
+
+// Protection level of the repo (design §11.6). It decides what happens when the secret scan
+// exceeds its caps.
+enum ProtectionLevel {
+  PROTECTION_LEVEL_UNSPECIFIED = 0;
+  PROTECTION_LEVEL_STANDARD = 1;
+  PROTECTION_LEVEL_RESTRICTED = 2;
+  PROTECTION_LEVEL_REGULATED = 3;
+}
+
+message RunHooksRequest {
+  int64 repo_id = 1;
+  bytes txid = 2;
+  // The commands that passed admission.
+  repeated RefCommand commands = 3;
+  // Names of refs whose ref rules block non-fast-forward updates (design §11.3).
+  repeated string block_force = 4;
+  ProtectionLevel protection_level = 5;
+  // Tips already in PostgreSQL, so the scan covers only new objects (design §11.9).
+  repeated bytes known_tips = 6;
+}
+
+message RunHooksResponse {
+  // Empty when every command passed. A rejection is final (design §5.1 step 5).
+  repeated HookRejection rejections = 1;
+  // Secret-scan findings, committed with the refs in the CAS transaction (design §11.9).
+  repeated SecretFinding findings = 2;
+  // True when the scan exceeded its caps and was skipped (standard repos only).
+  bool scan_skipped = 3;
+}
+
+message HookRejection {
+  // The ref, or empty when the whole push is rejected.
+  string ref_name = 1;
+  // A machine-readable reason, e.g. "non_fast_forward", "secret", "hook".
+  string reason = 2;
+  // Text for the client's report-status line. Never contains a secret.
+  string message = 3;
+}
+
+message SecretFinding {
+  string rule_id = 1;
+  // HMAC-SHA256 of the secret under the finding key; never the secret itself.
+  bytes fingerprint = 2;
+  bytes blob_oid = 3;
+  bytes commit_oid = 4;
+  string path = 5;
+}
+
+message CreateRepoRequest {
+  int64 repo_id = 1;
+  ObjectFormat object_format = 2;
+  // Object pool to use as an alternate (design §8.2), or 0 for none.
+  int64 pool_id = 3;
+}
+
+message CreateRepoResponse {
+  int64 applied_generation = 1;
+}
+
+enum MaintenanceTask {
+  MAINTENANCE_TASK_UNSPECIFIED = 0;
+  MAINTENANCE_TASK_GEOMETRIC_REPACK = 1;
+  MAINTENANCE_TASK_FULL_REPACK = 2;
+  MAINTENANCE_TASK_COMMIT_GRAPH = 3;
+  MAINTENANCE_TASK_PRUNE = 4;
+  MAINTENANCE_TASK_PACK_REFS = 5;
+}
+
+message RunMaintenanceRequest {
+  int64 repo_id = 1;
+  MaintenanceTask task = 2;
+  // Fencing token: the generation the reconciler scheduled against. A node behind it refuses.
+  int64 generation = 3;
+}
+
+message RunMaintenanceResponse {
+  int64 applied_generation = 1;
+}

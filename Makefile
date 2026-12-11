@@ -21,6 +21,7 @@ lint: $(BIN)/golangci-lint $(BIN)/gitdblint
 	@$(BIN)/golangci-lint run ./...
 	@$(BIN)/gitdblint ./...
 	@if [ -f buf.yaml ]; then $(GOTOOL) buf lint; fi
+	@if git cat-file -e main:buf.yaml 2>/dev/null; then $(GOTOOL) buf breaking --against '.git#branch=main'; fi
 	@if [ -f sqlc.yaml ]; then $(GOTOOL) sqlc vet; fi
 
 ## test: unit tests with the race detector

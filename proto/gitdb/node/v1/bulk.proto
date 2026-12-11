@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package gitdb.node.v1;
+
+import "gitdb/node/v1/common.proto";
+
+// BulkService is the node's bulk plane (design §10.1): large byte streams, served on their own
+// listener and admission-controlled per disk.
+//
+// Each stream starts with a header frame, and every later frame carries raw bytes. Frames are
+// ordinary protobuf, but the transport encodes data frames itself, writing a few bytes of tag
+// and length in front of the pooled chunk (design §10.2), so packs are never copied.
+service BulkService {
+  // Prepare receives a pack into incoming/<txid>/, indexes it, checks connectivity, fsyncs it
+  // and replies PREPARED with the hash of the bytes it received (design §5.1 step 4).
+  rpc Prepare(stream PrepareRequest) returns (PrepareResponse);
+  // UploadPack proxies a client's fetch to git upload-pack as raw pkt-line bytes (design §6).
+  rpc UploadPack(stream UploadPackRequest) returns (stream UploadPackResponse);
+  // InternalFetch serves a sibling's heal fetch as raw pkt-line bytes (design §7).
+  rpc InternalFetch(stream InternalFetchRequest) returns (stream InternalFetchResponse);
+}
+
+message PrepareHeader {
+  int64 repo_id = 1;
+  // The transaction id (UUID, 16 bytes); names the quarantine.
+  bytes txid = 2;
+  repeated RefCommand commands = 3;
+  ObjectFormat object_format = 4;
+  // index-pack --max-input-size.
+  int64 max_input_size = 5;
+}
+
+message PrepareRequest {
+  oneof frame {
+    // First frame only.
+    PrepareHeader header = 1;
+    // Every later frame: the next bytes of the pack.
+    bytes chunk = 2;
+  }
+}
+
+message PrepareResponse {
+  // SHA-256 of every byte received. The router compares it with its own.
+  bytes input_sha256 = 1;
+  int64 size = 2;
+}
+
+message UploadPackHeader {
+  int64 repo_id = 1;
+  // The client's GIT_PROTOCOL value, e.g. "version=2".
+  string git_protocol = 2;
+  // The node must be at or past this generation before serving (design §6).
+  int64 min_generation = 3;
+}
+
+message UploadPackRequest {
+  oneof frame {
+    UploadPackHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+message UploadPackResponse {
+  bytes data = 1;
+}
+
+message InternalFetchHeader {
+  int64 repo_id = 1;
+  string git_protocol = 2;
+  // The node fetching, for logs and metrics.
+  string requester = 3;
+}
+
+message InternalFetchRequest {
+  oneof frame {
+    InternalFetchHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+message InternalFetchResponse {
+  bytes data = 1;
+}
