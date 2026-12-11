@@ -1,0 +1,23 @@
+# sqlc (plan §3): queries in internal/store/queries, schema from the goose migrations.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/store/migrations
+    queries: internal/store/queries
+    # sqlc/db-prepare needs a live database, so store's integration tests prepare every query
+    # against the migrated schema instead (TestQueriesPrepare).
+    rules:
+      - gitdb-no-unbounded-write
+    gen:
+      go:
+        package: db
+        out: internal/store/db
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+rules:
+  - name: gitdb-no-unbounded-write
+    message: "a DELETE or UPDATE statement must have a WHERE clause"
+    rule: |
+      query.sql.matches("(?is)^\\s*(--[^\\n]*\\n\\s*)*(DELETE|UPDATE)\\b") && !query.sql.matches("(?i)\\bWHERE\\b")

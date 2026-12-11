@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1, M0.4 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -56,6 +56,8 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - `gitdb-admin migrate up|status`.
 
 **Done when** migrations apply to an empty PostgreSQL 16 and 17, and `sqlc generate` passes `vet`.
+
+*As built:* `nodes` has `control_addr` and `bulk_addr` instead of `grpc_addr` (one per listener, design §10.1). sqlc's `db-prepare` rule needs a live database, so `TestQueriesPrepare` prepares every query against the migrated schema instead. `internal/store/pgtest` runs one container per test package, migrates a template database once, and clones it for each test. Role passwords are set there, so tests connect as the real roles. The org fence raises only for a query that reaches a fenced row (design §11.7), so the no-context test seeds a row in every fenced table.
 
 ### M0.5 Node API protobuf
 

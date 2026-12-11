@@ -1,0 +1,81 @@
+public.audit_log org_fence PERMISSIVE INSERT {gitdb_router}
+  using: 
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.audit_log reconciler_insert PERMISSIVE INSERT {gitdb_reconciler}
+  using: 
+  check: true
+public.backups org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.backups reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.nodes node_read PERMISSIVE SELECT {gitdb_node}
+  using: true
+  check: 
+public.nodes node_self_insert PERMISSIVE INSERT {gitdb_node}
+  using: 
+  check: (id = ( SELECT gitdb.session_node() AS session_node))
+public.nodes node_self_update PERMISSIVE UPDATE {gitdb_node}
+  using: (id = ( SELECT gitdb.session_node() AS session_node))
+  check: (id = ( SELECT gitdb.session_node() AS session_node))
+public.nodes reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.nodes router_read PERMISSIVE SELECT {gitdb_router}
+  using: true
+  check: 
+public.ref_log node_read PERMISSIVE SELECT {gitdb_node}
+  using: true
+  check: 
+public.ref_log org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.ref_log reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.ref_rules org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.ref_rules reconciler_read PERMISSIVE SELECT {gitdb_reconciler}
+  using: true
+  check: 
+public.refs org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.refs reconciler_read PERMISSIVE SELECT {gitdb_reconciler}
+  using: true
+  check: 
+public.replicas node_read PERMISSIVE SELECT {gitdb_node}
+  using: true
+  check: 
+public.replicas node_self_update PERMISSIVE UPDATE {gitdb_node}
+  using: (node_id = ( SELECT gitdb.session_node() AS session_node))
+  check: (node_id = ( SELECT gitdb.session_node() AS session_node))
+public.replicas reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.replicas router_all PERMISSIVE ALL {gitdb_router}
+  using: true
+  check: true
+public.repos node_read PERMISSIVE SELECT {gitdb_node}
+  using: true
+  check: 
+public.repos org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.repos reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.secret_findings org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.secret_findings reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.txns org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.txns reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true

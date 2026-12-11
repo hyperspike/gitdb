@@ -1,12 +1,87 @@
-// Command gitdb-admin is the break-glass tool: bootstrap (design §11.4), the invariant checker and migrations.
+// Command gitdb-admin is the break-glass tool: bootstrap (design §11.4), the invariant checker
+// and migrations.
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/hyperspike/gitdb/internal/store"
 )
 
+const usage = `usage: gitdb-admin <command> [flags]
+
+commands:
+  migrate up       apply pending schema migrations (run as the migrator role)
+  migrate status   list migrations and whether each is applied
+
+The database is given by --dsn or GITDB_ADMIN_DSN.
+`
+
 func main() {
-	fmt.Fprintln(os.Stderr, "gitdb-admin: not implemented yet")
-	os.Exit(1)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout)
+	stop()
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gitdb-admin:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) < 2 || args[0] != "migrate" {
+		return flag.ErrHelp
+	}
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	dsn := fs.String("dsn", os.Getenv("GITDB_ADMIN_DSN"), "PostgreSQL DSN of the migrator role")
+	if err := fs.Parse(args[2:]); err != nil {
+		return err
+	}
+	if *dsn == "" {
+		return errors.New("no database: set --dsn or GITDB_ADMIN_DSN")
+	}
+	switch args[1] {
+	case "up":
+		applied, err := store.Migrate(ctx, *dsn)
+		if err != nil {
+			return err
+		}
+		if len(applied) == 0 {
+			_, err = fmt.Fprintf(out, "schema is up to date (version %d)\n", store.SchemaVersion)
+			return err
+		}
+		for _, v := range applied {
+			if _, err := fmt.Fprintf(out, "applied %04d\n", v); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "status":
+		st, err := store.Status(ctx, *dsn)
+		if err != nil {
+			return err
+		}
+		for _, m := range st {
+			state := "pending"
+			if m.Applied {
+				state = "applied"
+			}
+			if _, err := fmt.Fprintf(out, "%04d  %-8s %s\n", m.Version, state, m.Path); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return flag.ErrHelp
+	}
 }

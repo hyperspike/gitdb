@@ -74,7 +74,8 @@ Objects that exist but nothing references are always safe. Refs that point at mi
 ```sql
 CREATE TABLE nodes (
   id              text PRIMARY KEY,
-  grpc_addr       text NOT NULL,
+  control_addr    text NOT NULL,                  -- control listener (§10.1)
+  bulk_addr       text NOT NULL,                  -- bulk listener (§10.1)
   state           text NOT NULL CHECK (state IN ('active','draining','dead')),
   last_heartbeat  timestamptz NOT NULL,
   capacity_bytes  bigint NOT NULL,
@@ -884,9 +885,10 @@ For FIPS 199 purposes, GitDB rates **confidentiality Moderate** (High for `regul
 Authorization stays in `gitdb_effective_role` (§11.3). Row-level security is added underneath as a **coarse org fence**: defense in depth against the bug class it catches cheaply, a query that forgets its org filter or uses a `repo_id` from the wrong org. It is not an authorization engine. Policies that call row-dependent functions are catastrophically slow (Supabase measured 178 s falling to 12 ms once fixed), so `gitdb_effective_role` never appears in a policy.
 
 - **`org_id` on every tenant table.** `refs`, `ref_log`, `txns`, `backups`, `ref_rules` and `secret_findings` carry `org_id`, with a composite foreign key `(repo_id, org_id) → repos(id, org_id)`, so a wrong `org_id` can't be written. The policy is then an indexed equality, not a subquery per row. The cost: every ref write checks one more FK, and moving a repo to another org becomes an explicit multi-table migration. GitDB has no repo-transfer feature.
-- **The policy.** Every tenant table has `ENABLE` and `FORCE ROW LEVEL SECURITY` and `CREATE POLICY org_fence ON <t> FOR ALL TO gitdb_router USING (org_id = (SELECT gitdb.current_org())) WITH CHECK (org_id = (SELECT gitdb.current_org()))`. `gitdb.current_org()` is `STABLE` and **raises** when `gitdb.org_id` is unset, so a missing context fails loudly instead of returning nothing.
+- **The policy.** Every tenant table has `ENABLE` and `FORCE ROW LEVEL SECURITY` and `CREATE POLICY org_fence ON <t> FOR ALL TO gitdb_router, gitdb_owner USING (org_id = (SELECT gitdb.current_org())) WITH CHECK (org_id = (SELECT gitdb.current_org()))`. `gitdb_owner` is included because FORCE applies RLS to the owner too, and the `SECURITY DEFINER` functions run as the owner: they then read tenant rows under the caller's org context instead of widening it. `gitdb.current_org()` is `STABLE` and **raises** when `gitdb.org_id` is unset, so a missing context fails loudly instead of returning nothing.
 - **Setting the context.** Only through a `SecureTx` helper: `set_config('gitdb.org_id', $1, true)` as the first statement of the transaction. It's transaction-local, so a pooled connection can never carry one org's context into another request. Session-level `SET` is banned by a lint rule. The router sets the target repo's org, then authorizes with `gitdb_effective_role`, which is `SECURITY DEFINER` with a pinned `search_path`. Cross-org principals and `public_read` reads therefore work without widening any policy.
 - **The CAS hazard.** Without a context, `UPDATE refs … WHERE target=$old` would match 0 rows, which the CAS reads as "ng stale info". The CAS's first statement, `SELECT … FROM repos WHERE id=$repo FOR UPDATE`, therefore treats 0 rows as an internal error, never as a missing repo or a stale ref (§4.1).
+- **When the fence raises.** PostgreSQL evaluates a policy against each row it reaches, so `gitdb.current_org()` raises only for a query that reaches a fenced row. A query that matches no rows returns nothing, with or without a context (found in M0.4). Missing-context errors are therefore reliable only for statements that are certain to touch a row, which is why the CAS starts from the repo's own row.
 - **What it doesn't do.** A custom setting is not authentication: SQL running as the router role can set it. RLS stops logic bugs, not SQL injection. Unique and foreign-key checks bypass RLS, and globally unique `repos.path` and `orgs.name` reveal existence regardless, so GitDB keeps its 404-not-403 behaviour (§11.3) rather than pretending RLS hides names.
 
 **Roles.**
