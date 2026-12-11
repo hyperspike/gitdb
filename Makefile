@@ -1,6 +1,60 @@
+GOLANGCI_LINT_VERSION ?= v2.16.0
+BIN := $(CURDIR)/bin
+GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: docs docs-build diagrams diagrams-mermaid diagrams-render
+.PHONY: help generate lint test test-integration test-e2e dev soak tools clean \
+	docs docs-build diagrams diagrams-mermaid diagrams-render
+
+## help: list targets
+help:
+	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/^## /  /'
+
+## generate: regenerate protobuf and sqlc code (CI fails if this changes anything)
+generate:
+	@if [ -f buf.gen.yaml ]; then $(GOTOOL) buf generate; fi
+	@if [ -f sqlc.yaml ]; then $(GOTOOL) sqlc generate; fi
+	@go generate ./...
+
+## lint: golangci-lint plus the project analyzers in tools/gitdblint
+lint: $(BIN)/golangci-lint $(BIN)/gitdblint
+	@$(BIN)/golangci-lint run ./...
+	@$(BIN)/gitdblint ./...
+	@if [ -f buf.yaml ]; then $(GOTOOL) buf lint; fi
+
+## test: unit tests with the race detector
+test:
+	@go test -race ./...
+	@cd tools && go test ./...
+
+## test-integration: tests that need Docker (PostgreSQL via testcontainers) and failpoints
+test-integration:
+	@go test -race -tags 'integration failpoints' ./...
+
+## test-e2e: a real git client against the compose cluster (needs `make dev`)
+test-e2e:
+	@go test -tags e2e ./test/e2e/...
+
+## dev: build and start the compose dev cluster (lands in M0.13)
+dev:
+	@echo "make dev: the compose cluster lands in M0.13" >&2; exit 1
+
+## soak: nemesis-driven soak run (lands in M2)
+soak:
+	@echo "make soak: lands in M2" >&2; exit 1
+
+## tools: install pinned golangci-lint and build gitdblint into bin/
+tools: $(BIN)/golangci-lint $(BIN)/gitdblint
+
+$(BIN)/golangci-lint:
+	@curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_LINT_VERSION)/install.sh | sh -s -- -b $(BIN) $(GOLANGCI_LINT_VERSION)
+
+$(BIN)/gitdblint: $(shell find tools/gitdblint -name '*.go' -not -path '*/testdata/*') tools/go.mod
+	@cd tools && go build -o $(BIN)/gitdblint ./gitdblint
+
+## clean: remove built tools
+clean:
+	@rm -rf $(BIN)
 
 ## docs: live-reloading preview of the docs site at http://localhost:$(DOCS_PORT) (needs mdbook)
 docs:

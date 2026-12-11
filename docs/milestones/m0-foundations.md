@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **Not started** · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -14,7 +14,8 @@ Items are numbered for reference. **Deps** lists what has to land first.
 
 **Deps:** —
 
-- `go.mod` for `github.com/hyperspike/gitdb` (Go 1.27.x). Development tools are pinned with `tool` directives in `go.mod` (sqlc, buf, goose, protoc-gen-go, protoc-gen-go-grpc), so `go tool <name>` always runs the pinned version. `golangci-lint` is installed by the Makefile at a pinned version, as its maintainers recommend.
+- `go.mod` for `github.com/hyperspike/gitdb` (Go 1.27.x). Development tools are pinned with `tool` directives in a separate `tools/go.mod` (sqlc, buf, goose, protoc-gen-go, protoc-gen-go-grpc), so `go tool -modfile=tools/go.mod <name>` always runs the pinned version. They live in their own module because putting them in the root `go.mod` pulled buf's and sqlc's dependencies into the service binaries' module graph (a protobuf release candidate, sqlite, wazero). `golangci-lint` is installed by the Makefile at a pinned version, as its maintainers recommend.
+- `tools/gitdblint`: a `go/analysis` multichecker for rules golangci-lint can't express. It's built into `bin/` and run by `make lint`.
 - The directory layout from [plan.md §2](../plan.md#2-repository-layout), with a `doc.go` in each package stating what it owns.
 - Make targets: `generate`, `lint`, `test`, `test-integration`, `test-e2e`, `dev`. `soak` is a stub until M2.
 - `.golangci.yml`: errcheck, govet, staticcheck, gosec, revive, `forbidigo` (bans `fmt.Print*` and `log.*` outside `cmd/`, and direct `os/exec` outside `internal/gitexec`), and `depguard` (bans `google.golang.org/grpc` and `jackc/pgx` imports in `internal/router` and `internal/node`, design §10.2).

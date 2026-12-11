@@ -1,0 +1,62 @@
+# golangci-lint v2 configuration (plan M0.1). Project-specific rules that golangci-lint
+# can't express (design §11.6–§11.7) live in tools/gitdblint and run from `make lint`.
+version: "2"
+
+run:
+  build-tags: [failpoints, integration, e2e]
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - forbidigo
+    - gosec
+    - govet
+    - revive
+    - staticcheck
+  settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^fmt\.Print.*$
+          msg: use the slog logger from internal/telemetry; only cmd/ may print
+        - pattern: ^log\..*$
+          pkg: ^log$
+          msg: use log/slog through internal/telemetry; only cmd/ may use package log
+    depguard:
+      rules:
+        # design §10.2: router and node code depends on transport.NodeClient and store,
+        # never on gRPC or pgx types directly.
+        router-node-abstractions:
+          files:
+            - "**/internal/router/**"
+            - "**/internal/node/**"
+          deny:
+            - pkg: google.golang.org/grpc
+              desc: depend on internal/transport, not gRPC (design §10.2)
+            - pkg: github.com/jackc/pgx
+              desc: depend on internal/store, not pgx (design §10.2)
+        # only internal/gitexec runs subprocesses (pinned env, fsync config, timeouts).
+        exec-only-in-gitexec:
+          files:
+            - $all
+            - "!**/internal/gitexec/**"
+          deny:
+            - pkg: os/exec
+              desc: run git through internal/gitexec
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: ^cmd/
+        linters: [forbidigo]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/hyperspike/gitdb
