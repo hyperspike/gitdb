@@ -1,0 +1,176 @@
+package config
+
+// Defaults holds every default from design §13, keyed by the setting's name there. It is the
+// only place defaults live: fields name their setting with a `design` tag, and a test checks
+// this map against the §13 table, so a change to one without the other fails CI.
+var Defaults = map[string]string{
+	"replication_factor":       "3",
+	"write_quorum":             "2",
+	"apply_timeout":            "5s",
+	"read_wait":                "2s",
+	"heal_after":               "10s",
+	"txn_ttl":                  "1h",
+	"heartbeat_interval":       "5s",
+	"heartbeat_ttl":            "30s",
+	"dead_after":               "15m",
+	"breaker_failures":         "5",
+	"breaker_cooldown":         "10s",
+	"control_rpc_timeout":      "2s",
+	"read_locality_slack":      "4",
+	"prune_grace":              "14d",
+	"maint_workers_per_disk":   "2",
+	"max_pack_input_size":      "2 GiB",
+	"bulk_chunk_size":          "1 MiB",
+	"tee_replica_buffer":       "8 MiB",
+	"tee_drop_after":           "5s",
+	"tee_buffer_budget":        "1 GiB",
+	"admission_wait":           "10s",
+	"min_routers":              "3",
+	"drain_timeout":            "5m",
+	"ready_pg_grace":           "5s",
+	"session_token_ttl":        "10m",
+	"session_key_rotation":     "24h",
+	"hostkey_overlap":          "30d",
+	"authz_cache_ttl":          "30s",
+	"session_ttl":              "12h",
+	"token_max_ttl":            "1y",
+	"federated_token_max_ttl":  "1h",
+	"clock_skew":               "60s",
+	"jwks_refresh":             "15m",
+	"secret_scan_budget":       "20s",
+	"secret_scan_max_blob":     "1 MiB",
+	"secret_scan_max_paths":    "3150",
+	"secret_scan_max_lines":    "350000",
+	"kek_rotation":             "90d",
+	"audit_retention":          "1y",
+	"access_log_retention":     "90d",
+	"pg_backup_retention":      "30d",
+	"prepare_workers_per_disk": "4",
+	"bulk_stream_window":       "16 MiB",
+	"bulk_conn_window":         "64 MiB",
+	"backup_interval":          "1h",
+	"backup_full_interval":     "7d",
+}
+
+// PG is the PostgreSQL connection (design §4).
+type PG struct {
+	// A multi-host DSN with target_session_attrs=read-write follows a Patroni failover (M2).
+	DSN string `key:"dsn" secret:"true" required:"true" help:"PostgreSQL DSN"`
+}
+
+// Log configures structured logging.
+type Log struct {
+	Level  string `key:"level" default:"info" help:"debug, info, warn or error"`
+	Format string `key:"format" default:"json" help:"json or text"`
+}
+
+// Telemetry configures metrics, tracing and profiling (M0.3).
+type Telemetry struct {
+	MetricsAddr  string `key:"metrics_addr" default:":9090" help:"address of /metrics, /livez and /readyz"`
+	PprofAddr    string `key:"pprof_addr" default:"127.0.0.1:6060" help:"localhost-only /debug/pprof listener; empty disables it"`
+	OTLPEndpoint string `key:"otlp_endpoint" help:"OTLP trace endpoint; empty disables tracing"`
+}
+
+// TLS holds mTLS files for internal gRPC (design §10.2). M4 automates issuance.
+type TLS struct {
+	CAFile   string `key:"ca_file" help:"CA bundle for verifying peers"`
+	CertFile string `key:"cert_file" help:"this service's certificate"`
+	KeyFile  string `key:"key_file" secret:"true" help:"this service's private key"`
+}
+
+// Common is shared by every service.
+type Common struct {
+	Instance  string    `key:"instance" help:"instance name for logs and metrics (default: hostname)"`
+	PG        PG        `key:"pg"`
+	Log       Log       `key:"log"`
+	Telemetry Telemetry `key:"telemetry"`
+	TLS       TLS       `key:"tls"`
+}
+
+// Router configures gitdb-router (design §2, §5, §6, §10.3, §11).
+type Router struct {
+	Common `key:""`
+
+	SSHListen   string `key:"ssh_listen" default:":2222"`
+	HTTPSListen string `key:"https_listen" default:":8443"`
+
+	ReplicationFactor int `key:"replication_factor" design:"replication_factor"`
+	WriteQuorum       int `key:"write_quorum" design:"write_quorum"`
+
+	ApplyTimeout      Duration `key:"apply_timeout" design:"apply_timeout"`
+	ReadWait          Duration `key:"read_wait" design:"read_wait"`
+	HeartbeatTTL      Duration `key:"heartbeat_ttl" design:"heartbeat_ttl"`
+	BreakerFailures   int      `key:"breaker_failures" design:"breaker_failures"`
+	BreakerCooldown   Duration `key:"breaker_cooldown" design:"breaker_cooldown"`
+	ControlRPCTimeout Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
+	ReadLocalitySlack int      `key:"read_locality_slack" design:"read_locality_slack"`
+
+	MaxPackInputSize Size     `key:"max_pack_input_size" design:"max_pack_input_size"`
+	BulkChunkSize    Size     `key:"bulk_chunk_size" design:"bulk_chunk_size"`
+	TeeReplicaBuffer Size     `key:"tee_replica_buffer" design:"tee_replica_buffer"`
+	TeeDropAfter     Duration `key:"tee_drop_after" design:"tee_drop_after"`
+	TeeBufferBudget  Size     `key:"tee_buffer_budget" design:"tee_buffer_budget"`
+	AdmissionWait    Duration `key:"admission_wait" design:"admission_wait"`
+	BulkStreamWindow Size     `key:"bulk_stream_window" design:"bulk_stream_window"`
+	BulkConnWindow   Size     `key:"bulk_conn_window" design:"bulk_conn_window"`
+
+	MinRouters   int      `key:"min_routers" design:"min_routers"`
+	DrainTimeout Duration `key:"drain_timeout" design:"drain_timeout"`
+	ReadyPGGrace Duration `key:"ready_pg_grace" design:"ready_pg_grace"`
+
+	SessionTokenTTL      Duration `key:"session_token_ttl" design:"session_token_ttl"`
+	AuthzCacheTTL        Duration `key:"authz_cache_ttl" design:"authz_cache_ttl"`
+	SessionTTL           Duration `key:"session_ttl" design:"session_ttl"`
+	TokenMaxTTL          Duration `key:"token_max_ttl" design:"token_max_ttl"`
+	FederatedTokenMaxTTL Duration `key:"federated_token_max_ttl" design:"federated_token_max_ttl"`
+	ClockSkew            Duration `key:"clock_skew" design:"clock_skew"`
+	JWKSRefresh          Duration `key:"jwks_refresh" design:"jwks_refresh"`
+	AccessLogRetention   Duration `key:"access_log_retention" design:"access_log_retention"`
+}
+
+// Node configures gitdb-node (design §3, §5.1, §7.1, §8, §11.9).
+type Node struct {
+	Common `key:""`
+
+	NodeID        string `key:"node_id" required:"true" help:"this node's id in the nodes table"`
+	DataDir       string `key:"data_dir" required:"true" help:"directory holding the repositories"`
+	ControlListen string `key:"control_listen" default:":7001" help:"control-plane gRPC listener (design §10.1)"`
+	BulkListen    string `key:"bulk_listen" default:":7002" help:"bulk-plane gRPC listener (design §10.1)"`
+	// Addresses the router dials, when they differ from the listeners (e.g. behind NAT).
+	ControlAdvertise string `key:"control_advertise"`
+	BulkAdvertise    string `key:"bulk_advertise"`
+
+	HeartbeatInterval     Duration `key:"heartbeat_interval" design:"heartbeat_interval"`
+	PrepareWorkersPerDisk int      `key:"prepare_workers_per_disk" design:"prepare_workers_per_disk"`
+	MaintWorkersPerDisk   int      `key:"maint_workers_per_disk" design:"maint_workers_per_disk"`
+	PruneGrace            Duration `key:"prune_grace" design:"prune_grace"`
+	BulkStreamWindow      Size     `key:"bulk_stream_window" design:"bulk_stream_window"`
+	BulkConnWindow        Size     `key:"bulk_conn_window" design:"bulk_conn_window"`
+	MaxPackInputSize      Size     `key:"max_pack_input_size" design:"max_pack_input_size"`
+
+	SecretScanBudget   Duration `key:"secret_scan_budget" design:"secret_scan_budget"`
+	SecretScanMaxBlob  Size     `key:"secret_scan_max_blob" design:"secret_scan_max_blob"`
+	SecretScanMaxPaths int      `key:"secret_scan_max_paths" design:"secret_scan_max_paths"`
+	SecretScanMaxLines int      `key:"secret_scan_max_lines" design:"secret_scan_max_lines"`
+}
+
+// Reconciler configures gitdb-reconciler (design §7, §8, §9, §11.8, §11.10).
+type Reconciler struct {
+	Common `key:""`
+
+	ReplicationFactor  int      `key:"replication_factor" design:"replication_factor"`
+	WriteQuorum        int      `key:"write_quorum" design:"write_quorum"`
+	HealAfter          Duration `key:"heal_after" design:"heal_after"`
+	TxnTTL             Duration `key:"txn_ttl" design:"txn_ttl"`
+	HeartbeatTTL       Duration `key:"heartbeat_ttl" design:"heartbeat_ttl"`
+	DeadAfter          Duration `key:"dead_after" design:"dead_after"`
+	PruneGrace         Duration `key:"prune_grace" design:"prune_grace"`
+	ControlRPCTimeout  Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
+	SessionKeyRotation Duration `key:"session_key_rotation" design:"session_key_rotation"`
+	HostkeyOverlap     Duration `key:"hostkey_overlap" design:"hostkey_overlap"`
+	KEKRotation        Duration `key:"kek_rotation" design:"kek_rotation"`
+	BackupInterval     Duration `key:"backup_interval" design:"backup_interval"`
+	BackupFullInterval Duration `key:"backup_full_interval" design:"backup_full_interval"`
+	AuditRetention     Duration `key:"audit_retention" design:"audit_retention"`
+	PGBackupRetention  Duration `key:"pg_backup_retention" design:"pg_backup_retention"`
+}

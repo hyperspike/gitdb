@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1, M0.4, M0.5 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1, M0.2, M0.4, M0.5 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -33,6 +33,8 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - Validation at startup: durations positive, `Q ≤ RF`, `tee_replica_buffer ≤ tee_buffer_budget`, required secrets present.
 
 **Done when** each service fails fast with a clear message on bad config, and a unit test checks the defaults against design §13. The test parses the markdown table, so a change to the doc that isn't in the code (or the reverse) fails CI.
+
+*As built:* the defaults live in `config.Defaults`, keyed by their §13 names. Fields refer to them with a `design:"…"` tag, so two services can share a setting such as `prune_grace` without repeating its value. YAML, `GITDB_*` env and flags all set fields through one string parser. Durations accept `d` and `y`, and sizes accept `KiB`…`TiB`. Unknown YAML keys are errors. `control_rpc_timeout` (2s) was added to §13 in this change rather than in M0.6. v2 rows and rows that describe the deployment, not a setting (git version, disk encryption, …), are skipped by name, so an unrecognised new row fails the test.
 
 ### M0.3 Telemetry
 

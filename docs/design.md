@@ -1038,6 +1038,7 @@ Replication factor is 3 and Q = 2.
 | `heartbeat_interval` / `heartbeat_ttl` | 5s / 30s |
 | `dead_after` | 15m (after `heartbeat_ttl`) |
 | `breaker_failures` / `breaker_cooldown` | 5 / 10s |
+| `control_rpc_timeout` | 2s (deadline on every control RPC) |
 | `read_locality_slack` | 4 in-flight streams |
 | `prune_grace` | 14d |
 | `maint_workers_per_disk` | 2 |
