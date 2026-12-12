@@ -34,6 +34,29 @@ const (
 	msgDeleteFirst = "deletion of the current branch prohibited"
 )
 
+// precheck sets each command's result from PG's refs at one generation and returns the
+// commands still live. It resets earlier results, since admission may run it more than once.
+func precheck(repo Repo, cmds []*command, refs []Ref) []*command {
+	current := make(map[string][]byte, len(refs))
+	for _, ref := range refs {
+		current[ref.Name] = ref.Target
+	}
+	for _, c := range cmds {
+		c.Result = ""
+		switch {
+		case checkRefName(c.Name) != nil:
+			c.Result = "funny refname"
+		case isZeroID(c.Old) && isZeroID(c.New):
+			c.Result = "funny refname"
+		case !bytes.Equal(current[c.Name], nilIfZero(c.Old)):
+			c.Result = msgFetchFirst
+		case c.isDelete() && c.Name == repo.Head:
+			c.Result = msgDeleteFirst
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" })
+}
+
 // pushResult is what the client is told.
 type pushResult struct {
 	unpack string // "" for ok
@@ -65,55 +88,58 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 		return res
 	}
 
-	// Step 2: checks that need only the commands, before any pack bytes are teed.
-	gen, refs, err := r.cfg.Store.Refs(ctx, repo)
-	if err != nil {
-		r.cfg.Log.ErrorContext(ctx, "push: read refs", "err", err)
-		return failAll(msgInternal)
-	}
-	current := make(map[string][]byte, len(refs))
-	for _, ref := range refs {
-		current[ref.Name] = ref.Target
-	}
-	for _, c := range req.Commands {
-		switch {
-		case checkRefName(c.Name) != nil:
-			c.Result = "funny refname"
-		case isZeroID(c.Old) && isZeroID(c.New):
-			c.Result = "funny refname"
-		case !bytes.Equal(current[c.Name], nilIfZero(c.Old)):
-			c.Result = msgFetchFirst
-		case c.isDelete() && c.Name == repo.Head:
-			c.Result = msgDeleteFirst
-		}
-	}
-	live := slices.DeleteFunc(slices.Clone(req.Commands), func(c *command) bool { return c.Result != "" })
-	if len(live) == 0 || (atomic && len(live) != len(req.Commands)) {
-		if atomic {
-			return failAll(msgAtomic)
-		}
-		return res
-	}
-	if repo.ReadOnly {
-		return failAll(msgReadOnly)
-	}
-
-	// Step 1: admission. Q current replicas, then the txns row.
+	// Steps 1–2: pre-check the commands against PG's refs, then admit once Q replicas are
+	// current at the generation those refs are from. A commit can land between the two reads,
+	// and right after any commit the replicas are still applying it, so admission re-reads and
+	// waits up to read_wait, like reads do (design §5.1 step 1). Failing instead would tell the
+	// client "fetch first" or "retry" for a push whose leases still hold.
 	start := r.cfg.Clock.Now()
-	pgGen, replicas, err := r.cfg.Store.Replicas(ctx, repo)
-	if err != nil {
-		r.cfg.Log.ErrorContext(ctx, "push: read replicas", "err", err)
-		return failAll(msgInternal)
-	}
-	if pgGen != gen {
-		// Someone committed between our ref read and now; the client must fetch first.
-		return failAll(msgFetchFirst)
-	}
-	cur := r.currentReplicas(replicas, gen)
 	q := r.cfg.WriteQuorum
-	if len(cur) < q {
-		r.m.pushes.WithLabelValues("no_quorum").Inc()
-		return failAll(fmt.Sprintf("%s (%d of %d replicas current, %d needed)", msgRetry, len(cur), len(replicas), q))
+	deadline := time.Now().Add(r.cfg.ReadWait)
+	var (
+		gen      transport.Generation
+		live     []*command
+		cur      []Replica
+		replicas []Replica
+	)
+	for {
+		var refs []Ref
+		var err error
+		gen, refs, err = r.cfg.Store.Refs(ctx, repo)
+		if err != nil {
+			r.cfg.Log.ErrorContext(ctx, "push: read refs", "err", err)
+			return failAll(msgInternal)
+		}
+		live = precheck(repo, req.Commands, refs)
+		if len(live) == 0 || (atomic && len(live) != len(req.Commands)) {
+			if atomic {
+				return failAll(msgAtomic)
+			}
+			return res
+		}
+		if repo.ReadOnly {
+			return failAll(msgReadOnly)
+		}
+		var pgGen transport.Generation
+		pgGen, replicas, err = r.cfg.Store.Replicas(ctx, repo)
+		if err != nil {
+			r.cfg.Log.ErrorContext(ctx, "push: read replicas", "err", err)
+			return failAll(msgInternal)
+		}
+		if pgGen == gen {
+			if cur = r.currentReplicas(replicas, gen); len(cur) >= q {
+				break
+			}
+		}
+		if !time.Now().Before(deadline) {
+			r.m.pushes.WithLabelValues("no_quorum").Inc()
+			return failAll(fmt.Sprintf("%s (%d of %d replicas current, %d needed)", msgRetry, len(cur), len(replicas), q))
+		}
+		select {
+		case <-ctx.Done():
+			return failAll(msgRetry)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	tx, err := newTxID()
 	if err != nil {

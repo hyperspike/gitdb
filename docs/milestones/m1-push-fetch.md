@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (N1–N6, R1–R6, I1–I3, T4–T6 done; next T1–T3, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (N1–N6, R1–R6, I1–I3, T3–T6 done; next T1, T2, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -215,6 +215,13 @@ Each scenario runs against compose with each client from plan §4.7:
 #### M1.T3 Linearizability (no faults)
 
 - `test/linearizability`: the register-with-CAS model and the session check from plan §4.5. A workload generator uses real `git push` against hand-built commits.
+
+*As built (T3):*
+- **Where.** `test/linearizability`. `model.go` is the plan §4.5 model for porcupine. Each repo is a partition, and its state is the whole ref map. A push is a CAS over the refs it names, all of them for `--atomic`. A read must see the whole map. Pushes are classified as applied, rejected (a lease didn't hold), failed (refused before the commit point) or unknown (maybe applied, F7). Unit tests cover stale reads, double CAS wins, a rejection whose lease held, unknown outcomes and atomicity.
+- **Workload.** `workload_integration_test.go` runs 16 clients against 2 repos of 4 refs each, through both routers of a 3-node cluster. Each client builds root commits with `commit-tree`, and 5% carry a 1 MiB blob. Pushes use real `git push --force-with-lease` against the client's last view, single-ref or `--atomic` across two refs, with some deletes. Reads use `git ls-remote`.
+- **Read-your-writes.** It needs no separate session check. A client's fetch starts after its push returned, so real-time order already puts it later.
+- **Result.** The exit run (`LIN_OPS=10000`) passed: 10,000 operations in 4m15s, 39 ops/s on a laptop. They were 1,144 applied pushes, 3,325 rejected (16 clients contending for 8 refs) and 5,531 reads, and the invariant checker was clean afterwards. Routine runs use 1,000 operations.
+- **What it found.** An early run showed about 5% of pushes failing with "retry" and no faults injected, because admission demanded Q replicas already at the newest generation while the last commit's Apply was in flight. The same code answered "fetch first" when a commit landed between its ref read and its replica read, which is a false "stale". Admission now re-reads both at one generation and waits up to `read_wait` for Q current replicas (design §5.1 step 1).
 
 #### M1.T4 Fault rows
 
