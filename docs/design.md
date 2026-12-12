@@ -332,13 +332,17 @@ Upload-pack configuration: `uploadpack.allowAnySHA1InWant=false` and `uploadpack
 
 The reconciler is a single active instance, holding `pg_advisory_lock(gitdb_reconciler)`. It runs loops:
 
-**Heal lagging replicas.** It selects `replicas` where `applied_generation < repos.generation` and `updated_at` is older than `heal_after` (default 10s, so in-flight Applies aren't raced). For each, it sends `Heal(repo, target=G)` to the lagging node, which:
+**Heal lagging replicas.** It selects `replicas` with `applied_generation < repos.generation` that have been behind for longer than `heal_after` (default 10s, so in-flight Applies aren't raced). "Behind since" is the commit time of generation `applied_generation + 1`, or the row's `updated_at` if that is later. A replica's own `updated_at` alone would not do: one that last applied an hour ago and missed a commit a second ago would be healed under the router's Apply. Ages are measured against PostgreSQL's `now()`, the clock that stamped the commits and heartbeats, so the reconciler host's clock skew doesn't matter.
+
+For each such replica it sends `Heal(repo, target=G, sibling)` to the lagging node, with a deadline of its own (1h) rather than `control_rpc_timeout`, since a heal may fetch a whole repo. The sibling is the least-loaded healthy replica at `≥ G` on a live node. If none has reached G (every Apply of a commit failed), the furthest-ahead one is used. The commit's objects were promoted on Q replicas, and the healing node may need none of them. Repos below Q go first. The node:
 
 1. Takes the per-repo local lock.
-2. Picks a sibling with `applied_generation ≥ G` and fetches from it over the internal gRPC/`upload-pack` channel into a sync namespace: `git fetch <sibling> '+refs/*:refs/gitdb-sync/*'`. Healing is always object-level. Replicas repack independently, so their pack files are never byte-identical.
-3. Reads PostgreSQL refs and the generation in a single snapshot (`REPEATABLE READ`), giving `(refs@G', G')` with `G' ≥ G`.
-4. Applies `refs@G'` exactly. That means updating, creating and deleting refs to match, and dropping `refs/gitdb-sync/*`, all in one `update-ref --stdin` transaction.
-5. Runs the CAS `applied_generation = g → G'`, where `g` is the value it read at the start. If the CAS fails, another Apply won the race, so it re-reads and retries.
+2. Reads PostgreSQL's refs and generation in one statement, giving `(refs@G', G')` with `G' ≥ G`. The node's database role reads `refs` only for repos where it holds a non-`removing` replica row (§11.7). `ref_log` can't stand in for this, because it is pruned once every replica has applied past a generation.
+3. Fetches from the sibling the objects `refs@G'` names that it lacks. This goes over the internal gRPC channel to the sibling's `upload-pack`, which is the client read path with `uploadpack.allowAnySHA1InWant` on, so a node can ask for exact tips. Its own ref tips are sent as `have`s. The pack is indexed straight into the repo. Nothing references it until step 4, so no sync namespace is needed. Healing is always object-level. Replicas repack independently, so their pack files are never byte-identical. A repo that isn't on disk is created first, which is how new replicas are seeded (Replace replicas, below).
+4. Checks connectivity of `refs@G'`, then applies them exactly, creating, updating and deleting refs to match, in one `update-ref --stdin` transaction.
+5. Runs the CAS `applied_generation = g → G'`, where `g` is the value it read at the start. If the CAS fails, another Apply won the race, so it re-reads and retries, at most 3 times.
+
+A replica that is already at `G'` but whose refs differ (left by a crash, F8) is repaired by the same steps without moving its generation.
 
 **Replace replicas.** For a node marked `dead`, or past `heartbeat_ttl` plus `dead_after` (default 15m): for each affected repo, it inserts a new `replicas` row (`state='healing'`, `applied_generation=0`) on a node chosen by capacity and anti-affinity. It then heals that row, which seeds the repo by cloning from a sibling. When the new row is current it flips to `healthy`, and the dead row moves to `removing`. Repos with fewer than Q current replicas go first.
 
@@ -907,7 +911,7 @@ Authorization stays in `gitdb_effective_role` (§11.3). Row-level security is ad
 | `gitdb_owner` | no | Owns every table; FORCE makes RLS apply even to it |
 | `gitdb_migrator` | yes | `BYPASSRLS`, used only for migrations and backfills |
 | `gitdb_router` | yes | The org fence on tenant tables. Identity tables (`principals`, `credentials`, …) aren't readable directly, only through `SECURITY DEFINER` functions (effective role, credential lookup). `audit_log` is insert-only. |
-| `gitdb_node` (one login `node_<id>` per node, mTLS client certificate) | yes | `UPDATE (applied_generation, updated_at)` on `replicas` only, with policy `node_id = gitdb.session_node()`, derived from `session_user`. Read access to `ref_log` and `repos` for Apply and healing. No org fence: nodes already hold every org's repos on disk, so hiding metadata from them gains nothing. |
+| `gitdb_node` (one login `node_<id>` per node, mTLS client certificate) | yes | `UPDATE (applied_generation, updated_at)` on `replicas` only, with policy `node_id = gitdb.session_node()`, derived from `session_user`. Read access to `ref_log` and `repos` for Apply. For healing, `refs` of the repos it holds a non-`removing` replica of, and nothing else. For the incoming sweep, `txns (id, state)` of live txns only. No org fence: nodes already hold every org's repos on disk, so hiding metadata from them gains nothing. |
 | `gitdb_reconciler` | yes | Explicit `USING (true)` policies on the tables it needs, not global `BYPASSRLS`, so its reach is bounded table by table |
 | `gitdb_backup` | yes | `BYPASSRLS`, read-only (logical dumps). Physical backups and Patroni replication are unaffected by RLS. |
 
@@ -1043,7 +1047,10 @@ Replication factor is 3 and Q = 2.
 | `apply_timeout` | 5s |
 | `read_wait` | 2s |
 | `heal_after` | 10s |
+| `reconciler_lock_poll` | 5s (how often a standby reconciler tries for the lock) |
+| `replace_concurrency` | 4 replica seeds in flight per target node |
 | `txn_ttl` | 1h |
+| `incoming_sweep_interval` | 5m (each node deletes `incoming/<txid>` of txns no longer live) |
 | `heartbeat_interval` / `heartbeat_ttl` | 5s / 30s |
 | `dead_after` | 15m (after `heartbeat_ttl`) |
 | `breaker_failures` / `breaker_cooldown` | 5 / 10s |

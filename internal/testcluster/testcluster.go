@@ -255,6 +255,7 @@ func (c *Cluster) startNode(id transport.NodeID, first bool) {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
 			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
 			Handler: handler, Control: ctl, Bulk: bulk,
+			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
 		})
 	})
 	c.mu.Lock()
@@ -302,7 +303,10 @@ func (c *Cluster) startReconciler() {
 	var cfg config.Reconciler
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=rc1")
 	c.reconciler = c.start(func(ctx context.Context, ready func()) error {
-		return app.RunReconciler(ctx, cfg, app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", "rc1"), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready})
+		return app.RunReconciler(ctx, cfg, app.ReconcilerDeps{
+			Deps:   app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", "rc1"), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
+			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
+		})
 	})
 }
 

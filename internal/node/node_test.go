@@ -52,6 +52,30 @@ func (s *fakeStore) CASApplied(_ context.Context, _ transport.RepoID, from, to t
 	return true, nil
 }
 
+// Snapshot replays the whole log: the fake keeps every generation.
+func (s *fakeStore) Snapshot(context.Context, transport.RepoID) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap := Snapshot{ObjectFormat: "sha1", Refs: map[string]string{}}
+	for g := transport.Generation(1); ; g++ {
+		ups, ok := s.log[g]
+		if !ok {
+			break
+		}
+		snap.Generation = g
+		for _, u := range ups {
+			if u.New == "" {
+				delete(snap.Refs, u.Name)
+			} else {
+				snap.Refs[u.Name] = u.New
+			}
+		}
+	}
+	return snap, nil
+}
+
+func (s *fakeStore) LiveTxns(context.Context) ([]transport.TxID, error) { return nil, nil }
+
 func (s *fakeStore) commit(g transport.Generation, u ...reflog.Update) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

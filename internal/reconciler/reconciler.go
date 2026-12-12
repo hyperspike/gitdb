@@ -1,0 +1,306 @@
+package reconciler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jonboulle/clockwork"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// Store is the reconciler's view of PostgreSQL (design §7). Ages are measured against
+// PostgreSQL's own now(), the clock that stamped the heartbeats and commits, so the reconciler
+// host's clock skew doesn't matter.
+type Store interface {
+	// MarkDead marks dead every node not dead yet whose last heartbeat is older than age,
+	// and returns their ids (design §7.1).
+	MarkDead(ctx context.Context, age time.Duration) ([]string, error)
+	// AbortStale marks aborted every txn still preparing or promoted that started more than
+	// age ago, and returns how many (M2.C4).
+	AbortStale(ctx context.Context, age time.Duration) (int64, error)
+	// Lagging returns replicas to heal: healthy or healing, on a node that isn't dead and
+	// whose heartbeat is younger than alive, behind their repo's generation for longer than
+	// lag. Each comes with the repo's other replicas as sibling candidates. Repos below quorum
+	// come first.
+	Lagging(ctx context.Context, lag, alive time.Duration, quorum, limit int) ([]Lag, error)
+}
+
+// Lag is one replica behind its repo.
+type Lag struct {
+	Repo     transport.RepoID
+	Node     transport.NodeID
+	State    string // healthy or healing
+	Applied  transport.Generation
+	Target   transport.Generation // repos.generation when read
+	Siblings []Sibling
+}
+
+// Sibling is a candidate to fetch from: a healthy replica on a live node.
+type Sibling struct {
+	Node    transport.NodeID
+	Applied transport.Generation
+	Load    int32 // active_upload_packs + bulk_queue_depth
+}
+
+// Nodes gives the reconciler a client per node; *transport.Registry satisfies it.
+type Nodes interface {
+	Get(id transport.NodeID) (transport.NodeClient, error)
+}
+
+// Config configures a Reconciler.
+type Config struct {
+	Store      Store
+	Nodes      Nodes
+	Clock      clockwork.Clock
+	Log        *slog.Logger
+	Registerer prometheus.Registerer
+
+	Quorum       int
+	HealAfter    time.Duration
+	TxnTTL       time.Duration
+	HeartbeatTTL time.Duration
+	DeadAfter    time.Duration
+	// HealConcurrency bounds heals in flight; HealBatch bounds replicas per pass.
+	HealConcurrency, HealBatch int
+	// HealTimeout bounds one Heal call. Heal is a control RPC but may fetch a whole repo, so
+	// it gets this deadline instead of control_rpc_timeout. Zero means 1h.
+	HealTimeout time.Duration
+}
+
+// Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
+// PostgreSQL afresh and is idempotent, so a new leader takes over with no handoff (M2.C1).
+type Reconciler struct {
+	cfg Config
+	m   metrics
+}
+
+type metrics struct {
+	runs        *prometheus.CounterVec
+	seconds     *prometheus.HistogramVec
+	lastSuccess *prometheus.GaugeVec
+	heals       *prometheus.CounterVec
+	dead        prometheus.Counter
+	aborted     prometheus.Counter
+	behind      prometheus.Gauge
+}
+
+// New returns a Reconciler.
+func New(cfg Config) *Reconciler {
+	if cfg.Clock == nil {
+		cfg.Clock = clockwork.NewRealClock()
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Registerer == nil {
+		cfg.Registerer = prometheus.NewRegistry()
+	}
+	if cfg.Quorum <= 0 {
+		cfg.Quorum = 2
+	}
+	if cfg.HealConcurrency <= 0 {
+		cfg.HealConcurrency = 16
+	}
+	if cfg.HealBatch <= 0 {
+		cfg.HealBatch = 1000
+	}
+	if cfg.HealTimeout <= 0 {
+		cfg.HealTimeout = time.Hour
+	}
+	f := cfg.Registerer
+	m := metrics{
+		runs: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_reconciler_loop_runs_total",
+			Help: "Reconciler loop passes, by loop and result."}, []string{"loop", "result"}),
+		seconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "gitdb_reconciler_loop_seconds",
+			Help: "Duration of one reconciler loop pass.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 18)}, []string{"loop"}),
+		lastSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "gitdb_reconciler_loop_last_success_timestamp_seconds",
+			Help: "When each loop last finished a pass without error; lag is now minus this."}, []string{"loop"}),
+		heals: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_reconciler_heals_total",
+			Help: "Heal calls, by result."}, []string{"result"}),
+		dead: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_nodes_marked_dead_total",
+			Help: "Nodes the reconciler marked dead."}),
+		aborted: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_txns_aborted_total",
+			Help: "Stuck txns the reconciler marked aborted."}),
+		behind: prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_replicas_behind",
+			Help: "Replicas behind their repo's generation for longer than heal_after, at the last heal pass."}),
+	}
+	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind} {
+		_ = f.Register(c)
+	}
+	return &Reconciler{cfg: cfg, m: m}
+}
+
+// Loop is one periodic reconciler job (M2.C1).
+type Loop struct {
+	Name     string
+	Interval time.Duration
+	Run      func(ctx context.Context) error
+}
+
+// Loops returns the reconciler's loops.
+func (r *Reconciler) Loops() []Loop {
+	healEvery := max(r.cfg.HealAfter/2, time.Second)
+	return []Loop{
+		{Name: "heal", Interval: healEvery, Run: r.Heal},
+		{Name: "mark-dead", Interval: max(r.cfg.HeartbeatTTL/2, time.Second), Run: r.MarkDead},
+		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
+	}
+}
+
+// Run runs every loop until ctx ends. Each loop's first pass starts at once.
+func (r *Reconciler) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
+	for _, l := range r.Loops() {
+		wg.Go(func() { r.runLoop(ctx, l) })
+	}
+	wg.Wait()
+	return nil
+}
+
+func (r *Reconciler) runLoop(ctx context.Context, l Loop) {
+	t := r.cfg.Clock.NewTicker(l.Interval)
+	defer t.Stop()
+	for {
+		r.Pass(ctx, l)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.Chan():
+		}
+	}
+}
+
+// Pass runs one pass of l with metrics and logging.
+func (r *Reconciler) Pass(ctx context.Context, l Loop) {
+	start := r.cfg.Clock.Now()
+	err := l.Run(ctx)
+	r.m.seconds.WithLabelValues(l.Name).Observe(r.cfg.Clock.Since(start).Seconds())
+	switch {
+	case err == nil:
+		r.m.runs.WithLabelValues(l.Name, "ok").Inc()
+		r.m.lastSuccess.WithLabelValues(l.Name).Set(float64(r.cfg.Clock.Now().Unix()))
+	case ctx.Err() != nil:
+	default:
+		r.m.runs.WithLabelValues(l.Name, "error").Inc()
+		r.cfg.Log.WarnContext(ctx, "reconciler loop failed", "loop", l.Name, "err", err)
+	}
+}
+
+// MarkDead marks nodes dead once their heartbeat is older than heartbeat_ttl + dead_after
+// (design §7.1). It is deliberately slow: being dead starts re-replication.
+func (r *Reconciler) MarkDead(ctx context.Context) error {
+	ids, err := r.cfg.Store.MarkDead(ctx, r.cfg.HeartbeatTTL+r.cfg.DeadAfter)
+	for _, id := range ids {
+		r.m.dead.Inc()
+		r.cfg.Log.WarnContext(ctx, "node marked dead", "node_id", id)
+	}
+	return err
+}
+
+// SweepTxns aborts txns stuck in preparing or promoted for longer than txn_ttl (M2.C4).
+func (r *Reconciler) SweepTxns(ctx context.Context) error {
+	n, err := r.cfg.Store.AbortStale(ctx, r.cfg.TxnTTL)
+	if n > 0 {
+		r.m.aborted.Add(float64(n))
+		r.cfg.Log.InfoContext(ctx, "aborted stale txns", "count", n)
+	}
+	return err
+}
+
+// Heal sends Heal to every replica behind for longer than heal_after (design §7, M2.C2), at
+// most HealConcurrency at a time, picking the least-loaded sibling at or past the target.
+func (r *Reconciler) Heal(ctx context.Context) error {
+	lags, err := r.cfg.Store.Lagging(ctx, r.cfg.HealAfter, r.cfg.HeartbeatTTL, r.cfg.Quorum, r.cfg.HealBatch)
+	if err != nil {
+		return err
+	}
+	r.m.behind.Set(float64(len(lags)))
+	sem := make(chan struct{}, r.cfg.HealConcurrency)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	for _, lag := range lags {
+		sib := pickSibling(lag)
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return ctx.Err()
+		}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			if err := r.healOne(ctx, lag, sib); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if len(errs) > 0 {
+		return fmt.Errorf("%d of %d heals failed; first: %w", len(errs), len(lags), errs[0])
+	}
+	return nil
+}
+
+func (r *Reconciler) healOne(ctx context.Context, lag Lag, sibling transport.NodeID) error {
+	cl, err := r.cfg.Nodes.Get(lag.Node)
+	if err != nil {
+		r.m.heals.WithLabelValues("unavailable").Inc()
+		return fmt.Errorf("heal repo %d on %s: %w", lag.Repo, lag.Node, err)
+	}
+	hctx, cancel := context.WithTimeout(ctx, r.cfg.HealTimeout)
+	defer cancel()
+	got, err := cl.Heal(hctx, lag.Repo, lag.Target, sibling)
+	if err != nil {
+		result := "error"
+		if errors.Is(err, transport.ErrUnavailable) {
+			result = "unavailable"
+		}
+		r.m.heals.WithLabelValues(result).Inc()
+		return fmt.Errorf("heal repo %d on %s from %s: %w", lag.Repo, lag.Node, sibling, err)
+	}
+	r.m.heals.WithLabelValues("ok").Inc()
+	r.cfg.Log.InfoContext(ctx, "healed replica", "repo", int64(lag.Repo), "node_id", string(lag.Node),
+		"from", int64(lag.Applied), "to", int64(got), "sibling", string(sibling))
+	return nil
+}
+
+// pickSibling chooses where a heal fetches from: the least-loaded sibling at or past the
+// target, ties to the one furthest ahead, then by id so the choice is stable. When no sibling
+// has reached the target (every Apply of a commit failed), the furthest-ahead one is used: the
+// commit's objects were promoted on Q replicas (I1), and the node may need none of them. With
+// no sibling at all the node heals from its own disk.
+func pickSibling(lag Lag) transport.NodeID {
+	better := func(a, b *Sibling) bool {
+		aOK, bOK := a.Applied >= lag.Target, b.Applied >= lag.Target
+		switch {
+		case aOK != bOK:
+			return aOK
+		case !aOK && a.Applied != b.Applied:
+			return a.Applied > b.Applied
+		case a.Load != b.Load:
+			return a.Load < b.Load
+		case a.Applied != b.Applied:
+			return a.Applied > b.Applied
+		}
+		return a.Node < b.Node
+	}
+	var best *Sibling
+	for i := range lag.Siblings {
+		s := &lag.Siblings[i]
+		if s.Node != lag.Node && (best == nil || better(s, best)) {
+			best = s
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.Node
+}

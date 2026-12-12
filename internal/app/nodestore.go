@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -42,4 +43,35 @@ func (s *nodeStore) CASApplied(ctx context.Context, repo transport.RepoID, from,
 	n, err := s.q.CASAppliedGeneration(ctx, db.CASAppliedGenerationParams{
 		RepoID: int64(repo), NodeID: s.id, FromGeneration: int64(from), ToGeneration: int64(to)})
 	return n == 1, err
+}
+
+func (s *nodeStore) Snapshot(ctx context.Context, repo transport.RepoID) (node.Snapshot, error) {
+	rows, err := s.q.RepoSnapshot(ctx, int64(repo))
+	if err != nil {
+		return node.Snapshot{}, err
+	}
+	if len(rows) == 0 {
+		return node.Snapshot{}, fmt.Errorf("%w: repo %d", transport.ErrRepoNotFound, repo)
+	}
+	snap := node.Snapshot{Generation: transport.Generation(rows[0].Generation), ObjectFormat: rows[0].ObjectFormat, Refs: map[string]string{}}
+	for _, r := range rows {
+		if r.Name != nil {
+			snap.Refs[*r.Name] = hex.EncodeToString(r.Target)
+		}
+	}
+	return snap, nil
+}
+
+func (s *nodeStore) LiveTxns(ctx context.Context) ([]transport.TxID, error) {
+	ids, err := s.q.LiveTxns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]transport.TxID, 0, len(ids))
+	for _, id := range ids {
+		if id.Valid {
+			out = append(out, transport.TxID(id.Bytes))
+		}
+	}
+	return out, nil
 }

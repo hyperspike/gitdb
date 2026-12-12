@@ -6,6 +6,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
@@ -25,11 +27,16 @@ type Querier interface {
 	Heartbeat(ctx context.Context, arg HeartbeatParams) (string, error)
 	// For the router's transport registry and the reconciler.
 	ListNodes(ctx context.Context) ([]Node, error)
+	// Transactions whose incoming/<txid> must stay (M2.C4). RLS shows a node only live rows.
+	LiveTxns(ctx context.Context) ([]pgtype.UUID, error)
 	// Node registration and heartbeats (design §7.1). The node runs these as its own login
 	// node_<id>; RLS limits it to its own row.
 	// A node (re)registers at startup. A node already marked dead stays dead: re-replication has
 	// started and only an operator brings it back (design §7.1).
 	RegisterNode(ctx context.Context, arg RegisterNodeParams) (string, error)
+	// PostgreSQL's refs and generation in one statement, so they are consistent (design §7 step 3).
+	// RLS shows a node the refs of repos it holds a replica of; an empty repo is one row with no ref.
+	RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapshotRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

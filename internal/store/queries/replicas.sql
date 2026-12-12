@@ -12,3 +12,14 @@ SELECT applied_generation FROM replicas WHERE repo_id = @repo_id AND node_id = @
 UPDATE replicas
    SET applied_generation = @to_generation, updated_at = now()
  WHERE repo_id = @repo_id AND node_id = @node_id AND applied_generation = @from_generation;
+
+-- name: RepoSnapshot :many
+-- PostgreSQL's refs and generation in one statement, so they are consistent (design §7 step 3).
+-- RLS shows a node the refs of repos it holds a replica of; an empty repo is one row with no ref.
+SELECT p.generation, p.object_format, r.name, r.target
+  FROM repos p LEFT JOIN refs r ON r.repo_id = p.id
+ WHERE p.id = @repo_id;
+
+-- name: LiveTxns :many
+-- Transactions whose incoming/<txid> must stay (M2.C4). RLS shows a node only live rows.
+SELECT id FROM txns WHERE state IN ('preparing', 'promoted');

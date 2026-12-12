@@ -46,6 +46,11 @@ public.ref_rules org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
 public.ref_rules reconciler_read PERMISSIVE SELECT {gitdb_reconciler}
   using: true
   check: 
+public.refs node_hosted PERMISSIVE SELECT {gitdb_node}
+  using: (EXISTS ( SELECT 1
+   FROM replicas x
+  WHERE ((x.repo_id = refs.repo_id) AND (x.node_id = ( SELECT gitdb.session_node() AS session_node)) AND (x.state <> 'removing'::text))))
+  check: 
 public.refs org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
   using: (org_id = ( SELECT gitdb.current_org() AS current_org))
   check: (org_id = ( SELECT gitdb.current_org() AS current_org))
@@ -79,6 +84,9 @@ public.secret_findings org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
 public.secret_findings reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true
+public.txns node_live PERMISSIVE SELECT {gitdb_node}
+  using: (state = ANY (ARRAY['preparing'::text, 'promoted'::text]))
+  check: 
 public.txns org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
   using: (org_id = ( SELECT gitdb.current_org() AS current_org))
   check: (org_id = ( SELECT gitdb.current_org() AS current_org))

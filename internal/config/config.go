@@ -9,6 +9,9 @@ var Defaults = map[string]string{
 	"apply_timeout":              "5s",
 	"read_wait":                  "2s",
 	"heal_after":                 "10s",
+	"reconciler_lock_poll":       "5s",
+	"replace_concurrency":        "4",
+	"incoming_sweep_interval":    "5m",
 	"txn_ttl":                    "1h",
 	"heartbeat_interval":         "5s",
 	"heartbeat_ttl":              "30s",
@@ -147,6 +150,9 @@ type Node struct {
 	BulkAdvertise    string `key:"bulk_advertise"`
 
 	HeartbeatInterval     Duration `key:"heartbeat_interval" design:"heartbeat_interval"`
+	IncomingSweepInterval Duration `key:"incoming_sweep_interval" design:"incoming_sweep_interval"`
+	ControlRPCTimeout     Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
+	ReconnectMax          Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	PrepareWorkersPerDisk int      `key:"prepare_workers_per_disk" design:"prepare_workers_per_disk"`
 	MaintWorkersPerDisk   int      `key:"maint_workers_per_disk" design:"maint_workers_per_disk"`
 	PruneGrace            Duration `key:"prune_grace" design:"prune_grace"`
@@ -167,6 +173,8 @@ type Reconciler struct {
 	ReplicationFactor  int      `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum        int      `key:"write_quorum" design:"write_quorum"`
 	HealAfter          Duration `key:"heal_after" design:"heal_after"`
+	LockPoll           Duration `key:"reconciler_lock_poll" design:"reconciler_lock_poll"`
+	ReplaceConcurrency int      `key:"replace_concurrency" design:"replace_concurrency"`
 	TxnTTL             Duration `key:"txn_ttl" design:"txn_ttl"`
 	HeartbeatTTL       Duration `key:"heartbeat_ttl" design:"heartbeat_ttl"`
 	DeadAfter          Duration `key:"dead_after" design:"dead_after"`

@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const cASAppliedGeneration = `-- name: CASAppliedGeneration :execrows
@@ -69,4 +71,69 @@ func (q *Queries) GetRefLog(ctx context.Context, arg GetRefLogParams) ([]byte, e
 	var updates []byte
 	err := row.Scan(&updates)
 	return updates, err
+}
+
+const liveTxns = `-- name: LiveTxns :many
+SELECT id FROM txns WHERE state IN ('preparing', 'promoted')
+`
+
+// Transactions whose incoming/<txid> must stay (M2.C4). RLS shows a node only live rows.
+func (q *Queries) LiveTxns(ctx context.Context) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, liveTxns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const repoSnapshot = `-- name: RepoSnapshot :many
+SELECT p.generation, p.object_format, r.name, r.target
+  FROM repos p LEFT JOIN refs r ON r.repo_id = p.id
+ WHERE p.id = $1
+`
+
+type RepoSnapshotRow struct {
+	Generation   int64
+	ObjectFormat string
+	Name         *string
+	Target       []byte
+}
+
+// PostgreSQL's refs and generation in one statement, so they are consistent (design §7 step 3).
+// RLS shows a node the refs of repos it holds a replica of; an empty repo is one row with no ref.
+func (q *Queries) RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapshotRow, error) {
+	rows, err := q.db.Query(ctx, repoSnapshot, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RepoSnapshotRow{}
+	for rows.Next() {
+		var i RepoSnapshotRow
+		if err := rows.Scan(
+			&i.Generation,
+			&i.ObjectFormat,
+			&i.Name,
+			&i.Target,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

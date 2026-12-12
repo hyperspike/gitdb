@@ -32,6 +32,24 @@ type Store interface {
 	Applied(ctx context.Context, repo transport.RepoID) (transport.Generation, error)
 	// CASApplied moves applied_generation from → to, reporting whether the row matched.
 	CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error)
+	// Snapshot returns PostgreSQL's refs (name to hex id) and generation for repo, read in
+	// one statement, and the repo's object format (design §7 step 3).
+	Snapshot(ctx context.Context, repo transport.RepoID) (Snapshot, error)
+	// LiveTxns returns the transactions still preparing or promoted (M2.C4).
+	LiveTxns(ctx context.Context) ([]transport.TxID, error)
+}
+
+// Snapshot is PostgreSQL's view of a repo at one generation.
+type Snapshot struct {
+	Generation   transport.Generation
+	ObjectFormat string
+	Refs         map[string]string
+}
+
+// Peers gives the node a client for a sibling node, for healing; *transport.Registry
+// satisfies it.
+type Peers interface {
+	Get(id transport.NodeID) (transport.NodeClient, error)
 }
 
 // Config configures a Node.
@@ -46,6 +64,8 @@ type Config struct {
 	PrepareWorkers int
 	// MaxInputSize caps one pack (max_pack_input_size) unless the header sets a lower one.
 	MaxInputSize int64
+	// Peers dials sibling nodes for Heal. Without it, Heal fails with ErrUnavailable.
+	Peers Peers
 }
 
 // Node is the storage node: it implements transport.NodeServer over git repos on local disk
@@ -131,45 +151,54 @@ func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectForm
 	}
 	unlock := n.locks.lock(repo)
 	defer unlock()
+	return 0, n.createLocked(ctx, repo, objectFormat)
+}
+
+// createLocked creates the repo if it doesn't exist, and checks its object format if it does.
+// The caller holds the repo lock.
+func (n *Node) createLocked(ctx context.Context, repo transport.RepoID, objectFormat string) error {
+	if objectFormat != "sha1" && objectFormat != "sha256" {
+		return fmt.Errorf("%w: object format %q", transport.ErrRejected, objectFormat)
+	}
 	dir := n.RepoDir(repo)
 	if _, err := os.Stat(dir); err == nil {
 		got, err := n.cfg.Git.ConfigGet(ctx, dir, "extensions.objectFormat", false)
 		if err != nil && !gitexec.IsExit(err, 1) {
-			return 0, err
+			return err
 		}
 		if got == "" {
 			got = "sha1"
 		}
 		if got != objectFormat {
-			return 0, fmt.Errorf("%w: repo %d exists with format %s", transport.ErrConflict, repo, got)
+			return fmt.Errorf("%w: repo %d exists with format %s", transport.ErrConflict, repo, got)
 		}
-		return 0, nil
+		return nil
 	}
 	// Build it beside its final name, then rename: a crash never leaves half a repo.
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
-		return 0, err
+		return err
 	}
 	tmp, err := os.MkdirTemp(parent, ".create-")
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	if err := n.cfg.Git.Init(ctx, tmp, objectFormat); err != nil {
-		return 0, err
+		return err
 	}
 	for _, kv := range repoConfig {
 		if err := n.cfg.Git.ConfigSet(ctx, tmp, kv[0], kv[1]); err != nil {
-			return 0, err
+			return err
 		}
 	}
 	if err := syncTree(tmp); err != nil {
-		return 0, err
+		return err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
-		return 0, err
+		return err
 	}
-	return 0, syncDir(parent)
+	return syncDir(parent)
 }
 
 func (n *Node) repoExists(repo transport.RepoID) (string, error) {
@@ -457,11 +486,6 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 	return gen, nil
 }
 
-// Heal implements transport.NodeServer. Healing arrives in M2.
-func (n *Node) Heal(context.Context, transport.RepoID, transport.Generation, transport.NodeID) (transport.Generation, error) {
-	return 0, errors.ErrUnsupported
-}
-
 // RunHooks implements transport.NodeServer. Policy hooks arrive in M3; M1 accepts.
 func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transport.HookResult, error) {
 	if err := n.inject(ctx, false); err != nil {
@@ -505,11 +529,6 @@ func (n *Node) UploadPack(ctx context.Context, hdr transport.UploadPackHeader, r
 		in = nil
 	}
 	return n.cfg.Git.UploadPack(ctx, repoDir, hdr.GitProtocol, hdr.AdvertiseRefs, in, rw)
-}
-
-// InternalFetch implements transport.NodeServer. Node-to-node healing arrives in M2.
-func (n *Node) InternalFetch(context.Context, transport.InternalFetchHeader, io.ReadWriter) error {
-	return errors.ErrUnsupported
 }
 
 type countingReader struct {

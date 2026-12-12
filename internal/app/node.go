@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -25,6 +26,27 @@ type NodeDeps struct {
 	Handler transport.NodeServer
 	// Control and Bulk are the node's listeners; nil listens on the configured addresses.
 	Control, Bulk net.Listener
+	// Dialer connects to sibling nodes for healing; nil uses gRPC with the configured TLS.
+	Dialer transport.Dialer
+}
+
+// peers is the node's registry of siblings. Heal names a sibling the reconciler just chose,
+// so an unknown id triggers one refresh before giving up.
+type peers struct {
+	reg *transport.Registry
+}
+
+func (p peers) Get(id transport.NodeID) (transport.NodeClient, error) {
+	cl, err := p.reg.Get(id)
+	if errors.Is(err, transport.ErrUnknownNode) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if rerr := p.reg.Refresh(ctx); rerr != nil {
+			return nil, errors.Join(err, rerr)
+		}
+		cl, err = p.reg.Get(id)
+	}
+	return cl, err
 }
 
 // RunNode runs gitdb-node until ctx ends (design §3, §7.1, §10.1): it registers in the nodes
@@ -75,6 +97,16 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			return err
 		}
 	}
+	if d.Dialer == nil {
+		rpc := telemetry.NewRPCMetrics(d.Registry, "peer")
+		if d.Dialer, err = RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc); err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return err
+		}
+	}
+	reg := transport.NewRegistry(NodeSource(pool), d.Dialer)
+	defer func() { _ = reg.Close() }()
+	var sweep func(context.Context, time.Duration) (int, error)
 	load := func() (int32, int32) { return 0, 0 }
 	if d.Handler == nil {
 		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true})
@@ -86,6 +118,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
 			Store:          NewNodeStore(db.New(pool), cfg.NodeID),
 			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
+			Peers: peers{reg: reg},
 		})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()
@@ -93,7 +126,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		}
 		v := git.Version()
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
-		d.Handler, load = n, n.Load
+		d.Handler, load, sweep = n, n.Load, n.SweepIncoming
 	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 
@@ -131,6 +164,23 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		return nil
 	})
 	g.Go(func() error { return hb.Run(gctx) })
+	if sweep != nil {
+		g.Go(func() error {
+			t := d.Clock.NewTicker(cfg.IncomingSweepInterval.D())
+			defer t.Stop()
+			for {
+				select {
+				case <-gctx.Done():
+					return nil
+				case <-t.Chan():
+					// A transaction's directory must outlive the slowest Prepare's start.
+					if _, err := sweep(gctx, time.Minute); err != nil && gctx.Err() == nil {
+						log.WarnContext(gctx, "incoming sweep failed", "err", err)
+					}
+				}
+			}
+		})
+	}
 	h.ready.Store(true)
 	d.Ready()
 	err = g.Wait()

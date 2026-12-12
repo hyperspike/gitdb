@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1, C2, C4 done; L1 except the drain command) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -17,6 +17,10 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) 
 - The leader holds `pg_advisory_lock(gitdb_reconciler)` on a dedicated connection. If that connection drops, the leader stops every loop before it tries to take the lock again. Standbys poll with `pg_try_advisory_lock` every `reconciler_lock_poll` (new default 5s; added to design §13 in the same commit).
 - Each loop is a `Loop{Name, Interval, Run(ctx)}` with metrics (lag, runtime, errors) and a per-loop concurrency limit. Loops are idempotent, so a new leader takes over without any handoff.
 
+*As built (C1):* `internal/reconciler` has `Loop{Name, Interval, Run}`, with per-loop metrics: pass counts by result, duration, and last success, so lag is now minus that. Loops read PostgreSQL afresh on every pass and hold no state.
+- **Leadership.** `app.RunReconciler` polls `pg_try_advisory_lock` every `reconciler_lock_poll` on a dedicated connection that never goes back to the pool. The leader pings that connection on the same period. If the ping fails, it cancels the loops, waits for every one to return, closes the connection, and only then polls for the lock again. `gitdb_reconciler_leader` is 1 while leading.
+- **Ages.** These are measured against PostgreSQL's `now()`, not the reconciler's clock, because heartbeats and commits are stamped by PG.
+
 #### M2.C2 Heal
 
 **Deps:** M2.C1
@@ -24,6 +28,13 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) 
 - Select lagging replicas (design §7) and call `Heal(repo, target=G, sibling_hint)`. Pick the sibling at ≥ G with the least load. Lagging repos below Q go first.
 - **Node side:** the five steps in design §7: lock, fetch from the sibling into `refs/gitdb-sync/*` through `InternalFetch`, read refs and generation from PG in one snapshot, apply exactly, then the CAS. If the CAS fails, re-read and retry, at most 3 times.
 - `InternalFetch` is served by `git upload-pack` on the sibling, so it uses the same code path as client reads.
+
+*As built (C2):*
+- **Node.** `node.Heal` reads PG's refs and generation in one statement, fetches only the missing tips from the sibling over `InternalFetch`, checks connectivity, sets the refs exactly in one `update-ref` transaction, and then runs the CAS. The design's order of steps 2 and 3 is swapped, so the fetch asks for exactly what PG names. `InternalFetch` serves upload-pack with `uploadpack.allowAnySHA1InWant`, which client reads never get, because of F5. There is no sync namespace: the pack is indexed straight into the repo, and refs move only after the connectivity check.
+- **Seeding and repair.** A missing repo is created first, which is how C3 seeds replicas. A replica at the right generation with wrong refs is repaired without moving its generation.
+- **What a node may read.** Migration `0004_heal` lets a node read `refs` only of repos where it holds a non-`removing` replica. `ref_log` is pruned, so it can't be the source.
+- **Reconciler.** The heal loop picks replicas behind for longer than `heal_after`, measured from the commit they missed. Below-quorum repos go first. The sibling is the least loaded at or past the target, falling back to the furthest ahead. The heal gets its own 1h deadline.
+- **Tests.** `reconciler_integration_test.go` heals a replica that missed a commit, every replica after a router stopped right after its commit, and a replica whose repo directory was deleted. Each ends with the I1 and I2 check.
 
 #### M2.C3 Replace replicas
 
@@ -40,6 +51,8 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) 
 - Nodes ask for the live txids every `incoming_sweep_interval` (new default 5m) and delete `incoming/<txid>` for any txid not in the list. The node only deletes; it never decides on its own that a txn is dead.
 - Promoted but uncommitted objects stay until pruning (M3). In M2 the F5 test checks that they can't be fetched, not that they're removed.
 
+*As built (C4):* The `sweep-txns` loop aborts `preparing` and `promoted` txns older than `txn_ttl`. Each node's sweep, every `incoming_sweep_interval`, reads the live txids and deletes any other `incoming/<txid>` that is older than a minute. A node sees only `txns (id, state)` of live rows. `TestSweep` covers a stuck txn, an unknown directory, and a live txn whose directory must stay.
+
 #### M2.C5 Session key rotation
 
 **Deps:** M2.C1
@@ -54,6 +67,8 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m2--failure-handling) 
 
 - The node heartbeat from M0.12, now with the load fields. Routers exclude nodes whose heartbeat is older than `heartbeat_ttl` from new reads and tees. The reconciler marks a node `dead` once it's past `heartbeat_ttl` + `dead_after` (design §7.1).
 - An operator command, `gitdb-admin node drain|undrain|dead <id>`, for planned work. `draining` nodes get no new replicas, and the reconciler moves their replicas away.
+
+*As built (L1, so far):* Heartbeats carried the load fields since M1. The `mark-dead` loop marks a node `dead` once its heartbeat is older than `heartbeat_ttl` + `dead_after` (`TestMarkDead`). Routers now treat `draining` nodes as alive: those nodes keep serving their replicas until the reconciler moves them. Dead nodes drop out of every registry.
 
 #### M2.L2 Circuit breakers
 

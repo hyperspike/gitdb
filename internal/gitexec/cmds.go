@@ -168,6 +168,15 @@ func (r *Runner) UploadPack(ctx context.Context, repo, gitProtocol string, adver
 	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Args: append(args, ".")})
 }
 
+// InternalUploadPack serves a node-to-node fetch (design §7): upload-pack v0 with
+// uploadpack.allowAnySHA1InWant, so a healing node can ask for the exact tips PostgreSQL names
+// even when they are no longer (or not yet) this node's ref tips. Client reads never get this:
+// repos keep it off so promoted but uncommitted objects can't be fetched (F5).
+func (r *Runner) InternalUploadPack(ctx context.Context, repo string, in io.Reader, out io.Writer) error {
+	return r.Run(ctx, Cmd{Dir: repo, Stdin: in, Stdout: out, Class: Bulk,
+		Args: []string{"-c", "uploadpack.allowAnySHA1InWant=true", "upload-pack", "--stateless-rpc", "--strict", "."}})
+}
+
 // IsExit reports whether err is a git process that exited with code.
 func IsExit(err error, code int) bool {
 	var e *Error

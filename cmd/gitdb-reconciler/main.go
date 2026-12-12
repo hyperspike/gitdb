@@ -12,6 +12,6 @@ import (
 func main() {
 	var cfg config.Reconciler
 	os.Exit(app.Main("gitdb-reconciler", &cfg, os.Args[1:], os.Stderr, func(ctx context.Context) error {
-		return app.RunReconciler(ctx, cfg, app.Deps{})
+		return app.RunReconciler(ctx, cfg, app.ReconcilerDeps{})
 	}))
 }
