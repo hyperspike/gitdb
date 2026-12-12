@@ -180,6 +180,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		WriteQuorum: cfg.WriteQuorum, ApplyTimeout: cfg.ApplyTimeout.D(), ControlTimeout: cfg.ControlRPCTimeout.D(),
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
+		BreakerFailures:  cfg.BreakerFailures, BreakerCooldown: cfg.BreakerCooldown.D(),
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", adminapi.New(adminapi.Config{

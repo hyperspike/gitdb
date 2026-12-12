@@ -3,8 +3,10 @@
 package testcluster
 
 import (
+	"hash/fnv"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/transport"
+	"github.com/hyperspike/gitdb/internal/transport/faulty"
 )
 
 func applied(t *testing.T, c *Cluster, n transport.NodeID) int64 {
@@ -324,5 +327,42 @@ func TestSetNodeState(t *testing.T) {
 	var audits int
 	if err := c.DB.Super.QueryRow(tctx(t), `SELECT count(*) FROM audit_log WHERE action LIKE 'node.%'`).Scan(&audits); err != nil || audits != 3 {
 		t.Fatalf("%d node audit rows (%v), want 3", audits, err)
+	}
+}
+
+// hashReplica is the router's locality pick among nodes (router.choose with equal load).
+func hashReplica(repo transport.RepoID, nodes []transport.NodeID) transport.NodeID {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strconv.FormatInt(int64(repo), 10)))
+	return nodes[h.Sum32()%uint32(len(nodes))] // #nosec G115 -- small
+}
+
+// M2.L2: a node whose reads fail is skipped for that read, and after breaker_failures the
+// router stops choosing it until a probe after breaker_cooldown succeeds.
+func TestCircuitBreaker(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1, Env: []string{"GITDB_BREAKER_FAILURES=3", "GITDB_BREAKER_COOLDOWN=10s"}})
+	repo := c.Seed("acme/api", false)
+	g := newGitClient(t)
+	u := c.RepoURL(0, "acme/api", c.Token("alice", "acme", "write"))
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	g.commit(src, "a", "1")
+	g.run(src, "push", "-q", u, "main")
+	bad := hashReplica(repo, c.Nodes())
+	c.Faults().Set(bad, faulty.UploadPack, faulty.Rule{Drop: true})
+	for i := range 4 {
+		// Every read succeeds on another replica. An ls-remote is two upload-pack calls
+		// (advertisement and ls-refs), so the third failure is in the second one.
+		g.run(src, "ls-remote", u)
+		if open := c.Metric(0, "gitdb_router_breakers_open"); (i >= 1) != (open == 1) {
+			t.Fatalf("after %d failed reads on %s, %v breakers open", i+1, bad, open)
+		}
+	}
+	// The node recovers; once the cooldown passes a probe closes the breaker.
+	c.Faults().Clear(bad, faulty.UploadPack)
+	c.Clock().Advance(10 * time.Second)
+	g.run(src, "ls-remote", u)
+	if open := c.Metric(0, "gitdb_router_breakers_open"); open != 0 {
+		t.Fatalf("%v breakers open after a successful probe", open)
 	}
 }

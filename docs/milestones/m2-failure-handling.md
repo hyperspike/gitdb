@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1–C4, L1, L3 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1–C4, L1–L3 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -77,6 +77,8 @@ Status: **In progress** (C1–C4, L1, L3 done) · Plan: [plan.md §5](../plan.md
 **Deps:** M1
 
 - One breaker per node in each router: `breaker_failures` consecutive failures open it, a probe after `breaker_cooldown` tests it (half-open), and a successful probe closes it. An open breaker counts as a stale heartbeat for that router only (design §7.1).
+
+*As built (L2):* `router/breaker.go`. `Nodes.Get` is wrapped so every client reports its call outcomes, and `live()` asks the breaker. Only `ErrUnavailable` and timeouts count. In the half-open state `Get` hands out exactly one probe, and a probe that is never used expires after another cooldown. Streams are judged when they open. Reads that fail to open move to another current replica. Metrics: `gitdb_router_breakers_open` and `gitdb_router_breaker_transitions_total{to}`. Tests: `TestBreaker` (the state machine on a fake clock) and `TestCircuitBreaker` (the repo's locality replica drops reads, every read still succeeds, the breaker opens, and a probe closes it after recovery).
 
 #### M2.L4 Per-node database identity
 

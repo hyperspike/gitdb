@@ -43,6 +43,10 @@ type Config struct {
 	HeartbeatTTL     time.Duration
 	LocalitySlack    int
 	MaxPackInputSize int64
+	// BreakerFailures consecutive failures open a node's breaker for BreakerCooldown
+	// (design §7.1); 0 disables breakers.
+	BreakerFailures int
+	BreakerCooldown time.Duration
 }
 
 // Router is the git front end: it serves smart HTTP, runs the write path (design §5) and
@@ -50,6 +54,7 @@ type Config struct {
 type Router struct {
 	cfg Config
 	m   metrics
+	br  *breakers
 
 	mu       sync.Mutex
 	inflight map[transport.NodeID]int
@@ -67,6 +72,11 @@ func New(cfg Config) *Router {
 		cfg.WriteQuorum = 2
 	}
 	r := &Router{cfg: cfg, inflight: map[transport.NodeID]int{}}
+	if cfg.Clock == nil {
+		r.cfg.Clock = clockwork.NewRealClock()
+	}
+	r.br = newBreakers(cfg.BreakerFailures, cfg.BreakerCooldown, r.cfg.Clock)
+	r.cfg.Nodes = breakerNodes{inner: cfg.Nodes, b: r.br}
 	r.m = metrics{
 		freshness: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_read_freshness_violations_total",
 			Help: "Reads served by a replica behind repos.generation after read_wait (design §6)."}),
@@ -77,7 +87,7 @@ func New(cfg Config) *Router {
 			Buckets: prometheus.ExponentialBuckets(0.001, 2, 18)}, []string{"phase"}),
 	}
 	if cfg.Registerer != nil {
-		cfg.Registerer.MustRegister(r.m.freshness, r.m.pushes, r.m.phase)
+		cfg.Registerer.MustRegister(r.m.freshness, r.m.pushes, r.m.phase, r.br.transitions, r.br.open)
 		if t := cfg.Tee; t != nil {
 			cfg.Registerer.MustRegister(
 				prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_tee_buffer_bytes_in_use",

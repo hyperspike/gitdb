@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"io"
 	"slices"
@@ -21,13 +22,14 @@ var errNoReplica = errors.New("router: no replica available")
 //
 // read_wait and the poll are latency bounds, so they use real time; the injected clock is for
 // TTLs and grace periods, which tests move by hand.
-func (r *Router) pickReplica(ctx context.Context, repo Repo) (transport.NodeID, transport.Generation, error) {
+func (r *Router) pickReplica(ctx context.Context, repo Repo, skip map[transport.NodeID]bool) (transport.NodeID, transport.Generation, error) {
 	deadline := time.Now().Add(r.cfg.ReadWait)
 	for {
 		gen, reps, err := r.cfg.Store.Replicas(ctx, repo)
 		if err != nil {
 			return "", 0, err
 		}
+		reps = slices.DeleteFunc(reps, func(rep Replica) bool { return skip[rep.Node] })
 		if cur := r.currentReplicas(reps, gen); len(cur) > 0 {
 			return r.choose(repo.ID, cur), gen, nil
 		}
@@ -95,20 +97,44 @@ func (r *Router) track(node transport.NodeID, d int) {
 
 // uploadPack runs one stateless upload-pack exchange on a chosen replica: in is the request
 // body (nil for the advertisement), out the response.
+//
+// If the chosen node can't be reached when the stream opens, nothing has been sent yet, so
+// the read moves to another replica (M2.L2); that failure also counts towards the node's
+// circuit breaker.
 func (r *Router) uploadPack(ctx context.Context, repo Repo, gitProtocol string, advertise bool, in io.Reader, out io.Writer) error {
-	node, gen, err := r.pickReplica(ctx, repo)
-	if err != nil {
+	skip := map[transport.NodeID]bool{}
+	for {
+		node, gen, err := r.pickReplica(ctx, repo, skip)
+		if err != nil {
+			if len(skip) > 0 && errors.Is(err, errNoReplica) {
+				return fmt.Errorf("%w: every replica failed", transport.ErrUnavailable)
+			}
+			return err
+		}
+		err = r.uploadPackOn(ctx, node, gen, repo, gitProtocol, advertise, in, out)
+		if errors.Is(err, errOpen) && countsAgainstNode(err) && ctx.Err() == nil {
+			r.cfg.Log.WarnContext(ctx, "read failed to open on a replica; trying another", "node", node, "err", err)
+			skip[node] = true
+			continue
+		}
 		return err
 	}
+}
+
+// errOpen marks a failure before any byte of the response was written.
+var errOpen = errors.New("router: upload-pack did not open")
+
+func (r *Router) uploadPackOn(ctx context.Context, node transport.NodeID, gen transport.Generation, repo Repo,
+	gitProtocol string, advertise bool, in io.Reader, out io.Writer) error {
 	cl, err := r.cfg.Nodes.Get(node)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errOpen, err)
 	}
 	r.track(node, 1)
 	defer r.track(node, -1)
 	rw, err := cl.UploadPack(ctx, transport.UploadPackHeader{Repo: repo.ID, GitProtocol: gitProtocol, MinGeneration: gen, AdvertiseRefs: advertise})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errOpen, err)
 	}
 	errc := make(chan error, 1)
 	go func() {

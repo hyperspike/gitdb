@@ -360,7 +360,8 @@ func (r *Router) currentReplicas(reps []Replica, gen transport.Generation) []Rep
 }
 
 func (r *Router) live(rep Replica) bool {
-	return rep.NodeState != "dead" && (r.cfg.HeartbeatTTL <= 0 || rep.HeartbeatAge <= r.cfg.HeartbeatTTL)
+	return rep.NodeState != "dead" && (r.cfg.HeartbeatTTL <= 0 || rep.HeartbeatAge <= r.cfg.HeartbeatTTL) &&
+		r.br.usable(rep.Node)
 }
 
 // fanOut calls fn on each node in parallel and returns the nodes where it succeeded, in the
