@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (M1.N1 done) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (M1.N1–N6 done) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -74,6 +74,24 @@ Each git runs in its own process group, so a timeout kills its children too. Std
 
 - Bidirectional stream into `git upload-pack --stateless-rpc` (HTTP) for the repo. The `Git-Protocol` value is passed through as `GIT_PROTOCOL`.
 - Counts `active_upload_packs`, reported with each heartbeat (design §7.1).
+
+*As built (N2–N6):* `node.Node` implements `transport.NodeServer` over `gitexec`. PostgreSQL sits behind `node.Store` (`RefLog`, `Applied`, `CASApplied`), and `app.NewNodeStore` provides it over sqlc queries run as the node's login.
+- **Repo creation:** built in a temp directory beside its final name, then renamed, so a crash never leaves half a repo. `gc.auto=0` and `transfer.fsckObjects=true` are added to the config list.
+- **Transaction record:** `incoming/<txid>/txn.json` (repo, state, input hash, size, pack name), written with temp file, fsync, rename, fsync. Prepare's repeat check and Promote's no-op both read it.
+- **Prepare:**
+  - a push with no pack body (deletes only) skips index-pack;
+  - the input hash covers every byte the router sent, including any after the pack;
+  - git failures on the input map to `transport.ErrRejected`, and any failure removes the quarantine;
+  - fsync goes through an `os.Root`, so a symlink inside the quarantine can't lead outside it.
+- **Promote:** renames `.pack`, `.rev` (if present), then `.idx`.
+- **Apply:** returns the current generation when asked for one it already has. It answers `transport.ErrConflict` when the replica is more than one step behind or its local refs match neither side.
+- **UploadPack:** checks `MinGeneration` against the node's applied generation. The new `UploadPackHeader.AdvertiseRefs` flag selects `--advertise-refs` for smart-HTTP `info/refs`.
+- **New transport errors:** `ErrRepoNotFound`, `ErrConflict` and `ErrRejected`, mapped to NotFound, FailedPrecondition and InvalidArgument in both directions.
+- **`ref_log.updates`:** its format lives in `internal/reflog` (hex ids; an empty string means absent).
+- **Not yet:** `Heal`, `RunMaintenance` and `InternalFetch` return `errors.ErrUnsupported` until M2/M3. `RunHooks` checks that the txn is prepared and accepts.
+- **Wiring and tests:** `RunNode` runs the real node, and testcluster does too unless `Options.StubNodes` is set. `TestRealNodesPushByHand` drives three real nodes through Prepare, Promote and Apply, and checks that RLS stops one node's login from moving another's replica. The node and gitexec tests also pass on Linux (Alpine git 2.54).
+
+Found on the way, in gitexec: once a git process exits, `Run` now waits for its stdin copier while the context is live. Before, the copier could still be reading the caller's reader after `Run` returned, which raced with the caller (caught by `-race` in Prepare).
 
 ### Router write path
 

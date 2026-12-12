@@ -1,0 +1,550 @@
+package node
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"golang.org/x/sync/semaphore"
+
+	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/reflog"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// Store is what the node reads from and writes to PostgreSQL. The node runs as its own login
+// node_<id>, so RLS limits writes to its own replica rows (design §11.7).
+type Store interface {
+	// RefLog returns the updates committed at generation gen.
+	RefLog(ctx context.Context, repo transport.RepoID, gen transport.Generation) ([]reflog.Update, error)
+	// Applied returns this node's applied_generation for repo.
+	Applied(ctx context.Context, repo transport.RepoID) (transport.Generation, error)
+	// CASApplied moves applied_generation from → to, reporting whether the row matched.
+	CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error)
+}
+
+// Config configures a Node.
+type Config struct {
+	ID      transport.NodeID
+	DataDir string
+	Git     *gitexec.Runner
+	Store   Store
+	Log     *slog.Logger
+	// PrepareWorkers bounds concurrent Prepares (prepare_workers_per_disk). Extra streams
+	// wait before reading, so gRPC flow control pushes back on the router.
+	PrepareWorkers int
+	// MaxInputSize caps one pack (max_pack_input_size) unless the header sets a lower one.
+	MaxInputSize int64
+}
+
+// Node is the storage node: it implements transport.NodeServer over git repos on local disk
+// (design §3, §5.1).
+type Node struct {
+	cfg      Config
+	repos    string
+	incoming string
+	prepare  *semaphore.Weighted
+	locks    keyedMutex
+
+	activeUploads atomic.Int32
+	waiting       atomic.Int32
+}
+
+var _ transport.NodeServer = (*Node)(nil)
+
+// New creates the node's directories and returns it.
+func New(cfg Config) (*Node, error) {
+	if cfg.PrepareWorkers <= 0 {
+		cfg.PrepareWorkers = 4
+	}
+	n := &Node{
+		cfg:      cfg,
+		repos:    filepath.Join(cfg.DataDir, "repos"),
+		incoming: filepath.Join(cfg.DataDir, "incoming"),
+		prepare:  semaphore.NewWeighted(int64(cfg.PrepareWorkers)),
+		locks:    keyedMutex{m: map[transport.RepoID]*lockEntry{}},
+	}
+	for _, d := range []string{n.repos, n.incoming} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			return nil, fmt.Errorf("node: %w", err)
+		}
+	}
+	return n, nil
+}
+
+// Load reports the node's advisory load for heartbeats (design §7.1).
+func (n *Node) Load() (active, queued int32) { return n.activeUploads.Load(), n.waiting.Load() }
+
+// RepoDir is where a repo lives: repos/<repo_id % 256 as two hex digits>/<repo_id>.git.
+func (n *Node) RepoDir(repo transport.RepoID) string {
+	return filepath.Join(n.repos, fmt.Sprintf("%02x", uint64(repo)%256), fmt.Sprintf("%d.git", repo)) // #nosec G115 -- ids are positive
+}
+
+func (n *Node) txDir(tx transport.TxID) string { return filepath.Join(n.incoming, tx.String()) }
+
+func (n *Node) inject(ctx context.Context, bulk bool) error {
+	ctx = failpoint.WithScope(ctx, string(n.cfg.ID))
+	if bulk {
+		return failpoint.Inject(ctx, failpoint.NodeBulkRPC)
+	}
+	return failpoint.Inject(ctx, failpoint.NodeControlRPC)
+}
+
+// repoConfig is set on every repo (design §6, M1.N2). core.fsync is also pinned per
+// invocation by gitexec; this copy is for anyone running git by hand on the node.
+var repoConfig = [][2]string{
+	{"uploadpack.allowAnySHA1InWant", "false"},
+	{"uploadpack.allowReachableSHA1InWant", "false"},
+	{"uploadpack.allowTipSHA1InWant", "false"},
+	{"pack.useBitmaps", "true"},
+	{"repack.writeBitmaps", "true"},
+	{"receive.fsckObjects", "true"},
+	{"transfer.fsckObjects", "true"},
+	{"core.fsync", "all"},
+	{"core.fsyncMethod", "fsync"},
+	{"gc.auto", "0"},
+}
+
+// CreateRepo implements transport.NodeServer. It is idempotent for the same format.
+func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectFormat string, _ int64) (transport.Generation, error) {
+	if err := n.inject(ctx, false); err != nil {
+		return 0, err
+	}
+	if objectFormat != "sha1" && objectFormat != "sha256" {
+		return 0, fmt.Errorf("%w: object format %q", transport.ErrRejected, objectFormat)
+	}
+	unlock := n.locks.lock(repo)
+	defer unlock()
+	dir := n.RepoDir(repo)
+	if _, err := os.Stat(dir); err == nil {
+		got, err := n.cfg.Git.ConfigGet(ctx, dir, "extensions.objectFormat", false)
+		if err != nil && !gitexec.IsExit(err, 1) {
+			return 0, err
+		}
+		if got == "" {
+			got = "sha1"
+		}
+		if got != objectFormat {
+			return 0, fmt.Errorf("%w: repo %d exists with format %s", transport.ErrConflict, repo, got)
+		}
+		return 0, nil
+	}
+	// Build it beside its final name, then rename: a crash never leaves half a repo.
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return 0, err
+	}
+	tmp, err := os.MkdirTemp(parent, ".create-")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := n.cfg.Git.Init(ctx, tmp, objectFormat); err != nil {
+		return 0, err
+	}
+	for _, kv := range repoConfig {
+		if err := n.cfg.Git.ConfigSet(ctx, tmp, kv[0], kv[1]); err != nil {
+			return 0, err
+		}
+	}
+	if err := syncTree(tmp); err != nil {
+		return 0, err
+	}
+	if err := os.Rename(tmp, dir); err != nil {
+		return 0, err
+	}
+	return 0, syncDir(parent)
+}
+
+func (n *Node) repoExists(repo transport.RepoID) (string, error) {
+	dir := n.RepoDir(repo)
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("%w: %d", transport.ErrRepoNotFound, repo)
+		}
+		return "", err
+	}
+	return dir, nil
+}
+
+// txRecord is incoming/<txid>/txn.json, the node's durable record of a transaction.
+type txRecord struct {
+	Repo   transport.RepoID   `json:"repo"`
+	State  transport.TxnState `json:"state"`
+	SHA256 string             `json:"sha256"`
+	Size   int64              `json:"size"`
+	Pack   string             `json:"pack,omitempty"` // pack-<hash>, empty for a push without objects
+}
+
+func (n *Node) readTx(tx transport.TxID) (*txRecord, error) {
+	b, err := os.ReadFile(filepath.Join(n.txDir(tx), "txn.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r txRecord
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("node: txn %s: %w", tx, err)
+	}
+	return &r, nil
+}
+
+func (n *Node) writeTx(tx transport.TxID, r *txRecord) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return writeFileSync(filepath.Join(n.txDir(tx), "txn.json"), b)
+}
+
+// Prepare implements transport.NodeServer (design §5.1 step 4): index the pack into a
+// quarantine, check connectivity, fsync, and report the input's hash.
+func (n *Node) Prepare(ctx context.Context, hdr transport.PrepareHeader, body io.Reader) (transport.Prepared, error) {
+	if err := n.inject(ctx, true); err != nil {
+		return transport.Prepared{}, err
+	}
+	n.waiting.Add(1)
+	err := n.prepare.Acquire(ctx, 1)
+	n.waiting.Add(-1)
+	if err != nil {
+		return transport.Prepared{}, err
+	}
+	defer n.prepare.Release(1)
+
+	repoDir, err := n.repoExists(hdr.Repo)
+	if err != nil {
+		return transport.Prepared{}, err
+	}
+	h := sha256.New()
+	counted := &countingReader{r: io.TeeReader(body, h)}
+
+	if prev, err := n.readTx(hdr.Tx); err != nil {
+		return transport.Prepared{}, err
+	} else if prev != nil {
+		// A repeat: the stored result stands if the same bytes arrived again.
+		if _, err := io.Copy(io.Discard, counted); err != nil {
+			return transport.Prepared{}, err
+		}
+		if prev.Repo != hdr.Repo || prev.SHA256 != hex.EncodeToString(h.Sum(nil)) {
+			return transport.Prepared{}, fmt.Errorf("%w: txn %s was prepared with different input", transport.ErrRejected, hdr.Tx)
+		}
+		return prepared(prev)
+	}
+
+	dir := n.txDir(hdr.Tx)
+	if err := os.MkdirAll(filepath.Join(dir, "pack"), 0o750); err != nil {
+		return transport.Prepared{}, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	q := &gitexec.Quarantine{Dir: dir, Alternates: []string{filepath.Join(repoDir, "objects")}}
+	limit := n.cfg.MaxInputSize
+	if hdr.MaxInputSize > 0 && (limit <= 0 || hdr.MaxInputSize < limit) {
+		limit = hdr.MaxInputSize
+	}
+
+	rec := &txRecord{Repo: hdr.Repo, State: transport.TxnPrepared}
+	// A push that only deletes refs sends no pack.
+	first := make([]byte, 1)
+	switch k, err := io.ReadFull(counted, first); {
+	case errors.Is(err, io.EOF):
+	case err != nil:
+		return transport.Prepared{}, err
+	default:
+		in := io.MultiReader(strings.NewReader(string(first[:k])), counted)
+		hash, err := n.cfg.Git.IndexPack(ctx, repoDir, q, in, limit)
+		if err != nil {
+			return transport.Prepared{}, rejected(ctx, err)
+		}
+		if _, err := io.Copy(io.Discard, counted); err != nil { // trailing bytes still count
+			return transport.Prepared{}, err
+		}
+		rec.Pack = "pack-" + hash
+	}
+	var tips []string
+	for _, c := range hdr.Commands {
+		if u := reflog.FromRaw(c.Name, c.Old, c.New); u.New != "" {
+			tips = append(tips, u.New)
+		}
+	}
+	if err := n.cfg.Git.CheckConnectivity(ctx, repoDir, q, tips); err != nil {
+		return transport.Prepared{}, rejected(ctx, fmt.Errorf("connectivity check: %w", err))
+	}
+	if err := syncTree(dir); err != nil {
+		return transport.Prepared{}, err
+	}
+	rec.SHA256, rec.Size = hex.EncodeToString(h.Sum(nil)), counted.n
+	if err := n.writeTx(hdr.Tx, rec); err != nil {
+		return transport.Prepared{}, err
+	}
+	if err := syncDir(n.incoming); err != nil {
+		return transport.Prepared{}, err
+	}
+	ok = true
+	return prepared(rec)
+}
+
+func prepared(r *txRecord) (transport.Prepared, error) {
+	sum, err := hex.DecodeString(r.SHA256)
+	return transport.Prepared{SHA256: sum, Size: r.Size}, err
+}
+
+// rejected marks a git failure on bad input as ErrRejected, unless the context ended.
+func rejected(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
+	var ge *gitexec.Error
+	if errors.As(err, &ge) {
+		return fmt.Errorf("%w: %w", transport.ErrRejected, err)
+	}
+	return err
+}
+
+// Promote implements transport.NodeServer (design §5.1 step 6): move the pack into the repo,
+// .pack first and .idx last, because readers find packs through their .idx.
+func (n *Node) Promote(ctx context.Context, repo transport.RepoID, tx transport.TxID) (transport.TxnState, error) {
+	if err := n.inject(ctx, false); err != nil {
+		return 0, err
+	}
+	unlock := n.locks.lock(repo)
+	defer unlock()
+	rec, err := n.readTx(tx)
+	switch {
+	case err != nil:
+		return 0, err
+	case rec == nil:
+		return transport.TxnUnknown, fmt.Errorf("%w: txn %s is not prepared here", transport.ErrConflict, tx)
+	case rec.Repo != repo:
+		return 0, fmt.Errorf("%w: txn %s belongs to repo %d", transport.ErrConflict, tx, rec.Repo)
+	case rec.State == transport.TxnPromoted:
+		return transport.TxnPromoted, nil
+	}
+	repoDir, err := n.repoExists(repo)
+	if err != nil {
+		return 0, err
+	}
+	if rec.Pack != "" {
+		src, dst := filepath.Join(n.txDir(tx), "pack"), filepath.Join(repoDir, "objects", "pack")
+		for _, ext := range []string{".pack", ".rev", ".idx"} {
+			err := os.Rename(filepath.Join(src, rec.Pack+ext), filepath.Join(dst, rec.Pack+ext))
+			if err != nil && (ext != ".rev" || !errors.Is(err, os.ErrNotExist)) {
+				return 0, fmt.Errorf("node: promote %s: %w", tx, err)
+			}
+		}
+		if err := syncDir(dst); err != nil {
+			return 0, err
+		}
+	}
+	rec.State = transport.TxnPromoted
+	if err := n.writeTx(tx, rec); err != nil {
+		return 0, err
+	}
+	return transport.TxnPromoted, nil
+}
+
+// Abort implements transport.NodeServer: delete the quarantine. Promoted objects stay, for
+// pruning after prune_grace (design §5.2).
+func (n *Node) Abort(ctx context.Context, repo transport.RepoID, tx transport.TxID) (transport.TxnState, error) {
+	if err := n.inject(ctx, false); err != nil {
+		return 0, err
+	}
+	unlock := n.locks.lock(repo)
+	defer unlock()
+	rec, err := n.readTx(tx)
+	if err != nil {
+		return 0, err
+	}
+	if rec != nil && rec.State == transport.TxnPromoted {
+		return transport.TxnPromoted, nil
+	}
+	if err := os.RemoveAll(n.txDir(tx)); err != nil {
+		return 0, err
+	}
+	if rec == nil {
+		return transport.TxnUnknown, nil
+	}
+	return transport.TxnAborted, nil
+}
+
+// Apply implements transport.NodeServer (design §5.1 step 8): replay ref_log[gen] onto the
+// local refs, then advance applied_generation by compare-and-swap.
+func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.Generation) (transport.Generation, error) {
+	if err := n.inject(ctx, false); err != nil {
+		return 0, err
+	}
+	unlock := n.locks.lock(repo)
+	defer unlock()
+	repoDir, err := n.repoExists(repo)
+	if err != nil {
+		return 0, err
+	}
+	applied, err := n.cfg.Store.Applied(ctx, repo)
+	if err != nil {
+		return 0, err
+	}
+	switch {
+	case gen <= applied:
+		return applied, nil // already there: fenced, never regresses (I4)
+	case gen > applied+1:
+		return applied, fmt.Errorf("%w: repo %d is at generation %d, can't apply %d (needs heal)", transport.ErrConflict, repo, applied, gen)
+	}
+	updates, err := n.cfg.Store.RefLog(ctx, repo, gen)
+	if err != nil {
+		return applied, err
+	}
+	local, err := n.cfg.Git.ForEachRef(ctx, repoDir)
+	if err != nil {
+		return applied, err
+	}
+	have := make(map[string]string, len(local))
+	for _, r := range local {
+		have[r.Name] = r.OID
+	}
+	atOld, atNew := true, true
+	for _, u := range updates {
+		atOld = atOld && have[u.Name] == u.Old
+		atNew = atNew && have[u.Name] == u.New
+	}
+	switch {
+	case atNew:
+		// A retry after a crash between update-ref and the CAS: only the CAS is left.
+	case atOld:
+		zero := strings.Repeat("0", 40)
+		if len(updates) > 0 && (len(updates[0].Old) == 64 || len(updates[0].New) == 64) {
+			zero = strings.Repeat("0", 64)
+		}
+		rus := make([]gitexec.RefUpdate, len(updates))
+		for i, u := range updates {
+			rus[i] = gitexec.RefUpdate{Name: u.Name, Old: u.Old, New: u.New}
+		}
+		if err := n.cfg.Git.UpdateRefs(ctx, repoDir, rus, zero); err != nil {
+			return applied, err
+		}
+	default:
+		return applied, fmt.Errorf("%w: repo %d local refs match neither side of generation %d (needs heal)", transport.ErrConflict, repo, gen)
+	}
+	ok, err := n.cfg.Store.CASApplied(ctx, repo, gen-1, gen)
+	if err != nil {
+		return applied, err
+	}
+	if !ok {
+		// Someone else moved it (a heal); report where it is now.
+		return n.cfg.Store.Applied(ctx, repo)
+	}
+	return gen, nil
+}
+
+// Heal implements transport.NodeServer. Healing arrives in M2.
+func (n *Node) Heal(context.Context, transport.RepoID, transport.Generation, transport.NodeID) (transport.Generation, error) {
+	return 0, errors.ErrUnsupported
+}
+
+// RunHooks implements transport.NodeServer. Policy hooks arrive in M3; M1 accepts.
+func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transport.HookResult, error) {
+	if err := n.inject(ctx, false); err != nil {
+		return transport.HookResult{}, err
+	}
+	if rec, err := n.readTx(req.Tx); err != nil {
+		return transport.HookResult{}, err
+	} else if rec == nil {
+		return transport.HookResult{}, fmt.Errorf("%w: txn %s is not prepared here", transport.ErrConflict, req.Tx)
+	}
+	return transport.HookResult{}, nil
+}
+
+// RunMaintenance implements transport.NodeServer. Maintenance arrives in M3.
+func (n *Node) RunMaintenance(context.Context, transport.RepoID, transport.MaintenanceTask, transport.Generation) (transport.Generation, error) {
+	return 0, errors.ErrUnsupported
+}
+
+// UploadPack implements transport.NodeServer (design §6): one stateless-rpc exchange.
+func (n *Node) UploadPack(ctx context.Context, hdr transport.UploadPackHeader, rw io.ReadWriter) error {
+	if err := n.inject(ctx, true); err != nil {
+		return err
+	}
+	repoDir, err := n.repoExists(hdr.Repo)
+	if err != nil {
+		return err
+	}
+	if hdr.MinGeneration > 0 {
+		applied, err := n.cfg.Store.Applied(ctx, hdr.Repo)
+		if err != nil {
+			return err
+		}
+		if applied < hdr.MinGeneration {
+			return fmt.Errorf("%w: repo %d is at generation %d, below %d", transport.ErrConflict, hdr.Repo, applied, hdr.MinGeneration)
+		}
+	}
+	n.activeUploads.Add(1)
+	defer n.activeUploads.Add(-1)
+	var in io.Reader = rw
+	if hdr.AdvertiseRefs {
+		in = nil
+	}
+	return n.cfg.Git.UploadPack(ctx, repoDir, hdr.GitProtocol, hdr.AdvertiseRefs, in, rw)
+}
+
+// InternalFetch implements transport.NodeServer. Node-to-node healing arrives in M2.
+func (n *Node) InternalFetch(context.Context, transport.InternalFetchHeader, io.ReadWriter) error {
+	return errors.ErrUnsupported
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n += int64(k)
+	return k, err
+}
+
+// keyedMutex is a per-repo lock. Entries are dropped when unused.
+type keyedMutex struct {
+	mu sync.Mutex
+	m  map[transport.RepoID]*lockEntry
+}
+
+type lockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedMutex) lock(id transport.RepoID) func() {
+	k.mu.Lock()
+	e := k.m[id]
+	if e == nil {
+		e = &lockEntry{}
+		k.m[id] = e
+	}
+	e.refs++
+	k.mu.Unlock()
+	e.mu.Lock()
+	return func() {
+		e.mu.Unlock()
+		k.mu.Lock()
+		if e.refs--; e.refs == 0 {
+			delete(k.m, id)
+		}
+		k.mu.Unlock()
+	}
+}

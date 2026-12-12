@@ -51,6 +51,8 @@ message UploadPackHeader {
   string git_protocol = 2;
   // The node must be at or past this generation before serving (design §6).
   int64 min_generation = 3;
+  // Serve only the ref advertisement (smart-HTTP info/refs).
+  bool advertise_refs = 4;
 }
 
 message UploadPackRequest {

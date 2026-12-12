@@ -9,6 +9,12 @@ import (
 )
 
 type Querier interface {
+	// I4: one step at a time, compare-and-swap.
+	CASAppliedGeneration(ctx context.Context, arg CASAppliedGenerationParams) (int64, error)
+	GetAppliedGeneration(ctx context.Context, arg GetAppliedGenerationParams) (int64, error)
+	// Replica state and the ref log, as a node reads and advances them (design §5.1 step 8).
+	// The node runs these as node_<id>; its update policy limits it to its own replica rows.
+	GetRefLog(ctx context.Context, arg GetRefLogParams) ([]byte, error)
 	// Every heartbeat_interval, on the node's control plane.
 	Heartbeat(ctx context.Context, arg HeartbeatParams) (string, error)
 	// For the router's transport registry and the reconciler.

@@ -127,6 +127,12 @@ func (c *Client) wrap(op string, err error) error {
 		return fmt.Errorf("%s %s: %w: %w", c.id, op, transport.ErrUnavailable, err)
 	case codes.Canceled:
 		return fmt.Errorf("%s %s: %w: %w", c.id, op, context.Canceled, err)
+	case codes.NotFound:
+		return fmt.Errorf("%s %s: %w: %w", c.id, op, transport.ErrRepoNotFound, err)
+	case codes.FailedPrecondition:
+		return fmt.Errorf("%s %s: %w: %w", c.id, op, transport.ErrConflict, err)
+	case codes.InvalidArgument:
+		return fmt.Errorf("%s %s: %w: %w", c.id, op, transport.ErrRejected, err)
 	}
 	return fmt.Errorf("%s %s: %w", c.id, op, err)
 }
@@ -272,7 +278,7 @@ func (c *Client) UploadPack(ctx context.Context, hdr transport.UploadPackHeader)
 	s, err := c.bulk.UploadPack(ctx)
 	if err == nil {
 		err = s.SendMsg(&nodev1.UploadPackRequest{Frame: &nodev1.UploadPackRequest_Header{Header: &nodev1.UploadPackHeader{
-			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, MinGeneration: int64(hdr.MinGeneration)}}})
+			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, MinGeneration: int64(hdr.MinGeneration), AdvertiseRefs: hdr.AdvertiseRefs}}})
 	}
 	if err != nil {
 		cancel()

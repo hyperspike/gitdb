@@ -37,6 +37,8 @@ type Options struct {
 	Nodes      int
 	Routers    int
 	Reconciler bool
+	// StubNodes runs node.Stub instead of the real node, for tests of the plumbing alone.
+	StubNodes bool
 }
 
 // Cluster is GitDB running in-process: real PostgreSQL (a fresh database), real gRPC on
@@ -45,6 +47,7 @@ type Options struct {
 // parallel.
 type Cluster struct {
 	t      testing.TB
+	opts   Options
 	DB     *pgtest.DB
 	clock  *clockwork.FakeClock
 	faults *faulty.Faults
@@ -83,7 +86,7 @@ func New(t testing.TB, o Options) *Cluster {
 		t.Fatal("testcluster: call testcluster.Main from TestMain")
 	}
 	c := &Cluster{
-		t: t, DB: server.NewDB(t), clock: clockwork.NewFakeClock(), faults: faulty.New(),
+		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClock(), faults: faulty.New(),
 		logs: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
 	}
 	c.recordHistory()
@@ -139,7 +142,7 @@ func (c *Cluster) Nodes() []transport.NodeID {
 	return append([]transport.NodeID(nil), c.order...)
 }
 
-// Stub returns a node's recording stub.
+// Stub returns a node's recording stub (Options.StubNodes only).
 func (c *Cluster) Stub(id transport.NodeID) *node.Stub {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -220,7 +223,10 @@ func (c *Cluster) startNode(id transport.NodeID, first bool) {
 	n := c.nodes[id]
 	c.mu.Unlock()
 	if first {
-		n = &nodeProc{id: id, dataDir: c.t.TempDir(), stub: node.NewStub(id)}
+		n = &nodeProc{id: id, dataDir: c.t.TempDir()}
+		if c.opts.StubNodes {
+			n.stub = node.NewStub(id)
+		}
 		n.login = c.DB.CreateNodeLogin(c.t, string(id))
 	}
 	// A restarted node listens on the same addresses, so routers reconnect to it.
@@ -230,10 +236,14 @@ func (c *Cluster) startNode(id transport.NodeID, first bool) {
 	var cfg config.Node
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN(n.login), "GITDB_NODE_ID="+string(id), "GITDB_DATA_DIR="+n.dataDir,
 		"GITDB_INSTANCE="+string(id))
+	var handler transport.NodeServer // nil runs the real node
+	if n.stub != nil {
+		handler = n.stub
+	}
 	n.proc = *c.start(func(ctx context.Context, ready func()) error {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
 			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
-			Handler: n.stub, Control: ctl, Bulk: bulk,
+			Handler: handler, Control: ctl, Bulk: bulk,
 		})
 	})
 	c.mu.Lock()

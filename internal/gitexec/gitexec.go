@@ -274,14 +274,25 @@ func (r *Runner) Run(ctx context.Context, c Cmd) error {
 		}
 		return &Error{Args: c.Args, ExitCode: -1, Err: err}
 	}
+	copied := make(chan struct{})
 	if stdinW != nil {
 		_ = cmd.Stdin.(*os.File).Close() // the child has its copy; ours would keep writes blocking
 		go func() {
+			defer close(copied)
 			_, _ = io.Copy(stdinW, c.Stdin) // EPIPE once git exits or stops reading
 			_ = stdinW.Close()
 		}()
+	} else {
+		close(copied)
 	}
-	if err := cmd.Wait(); err != nil {
+	err = cmd.Wait()
+	// Once Run returns normally, stdin is never read again, so the caller may keep reading
+	// it. Only when ctx ends is the copier abandoned (a stalled reader can't hang Run).
+	select {
+	case <-copied:
+	case <-ctx.Done():
+	}
+	if err != nil {
 		code := -1
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {

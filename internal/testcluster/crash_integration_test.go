@@ -12,7 +12,7 @@ import (
 // M0 exit: a crash failpoint stops a node, it restarts with its state, and the invariant
 // checker (run at cleanup) passes.
 func TestCrashFailpointAndRestart(t *testing.T) {
-	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true})
+	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, StubNodes: true})
 	seedReplica(t, c)
 	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE replicas SET applied_generation = 1`); err != nil {
 		t.Fatal(err)

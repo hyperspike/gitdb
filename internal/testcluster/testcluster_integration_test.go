@@ -27,7 +27,7 @@ func tctx(t *testing.T) context.Context {
 
 // Every node registers itself, and the router's registry can reach each one.
 func TestClusterUp(t *testing.T) {
-	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true})
+	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, StubNodes: true})
 	var n int
 	if err := c.DB.Super.QueryRow(tctx(t), `SELECT count(*) FROM nodes WHERE state = 'active'`).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("active nodes = %d, %v", n, err)
@@ -42,7 +42,7 @@ func TestClusterUp(t *testing.T) {
 // M0 exit: a no-op control RPC, and a 1 GiB Prepare teed to 3 nodes through NodeClient with
 // the router-wide budget returned in full afterwards.
 func TestControlAndBulkThroughTee(t *testing.T) {
-	c := New(t, Options{Nodes: 3, Routers: 1})
+	c := New(t, Options{Nodes: 3, Routers: 1, StubNodes: true})
 	cx := tctx(t)
 	size := int64(1 << 30)
 	if testing.Short() {
@@ -85,7 +85,7 @@ func TestControlAndBulkThroughTee(t *testing.T) {
 }
 
 func TestPartitionAndHeal(t *testing.T) {
-	c := New(t, Options{Nodes: 2, Routers: 1})
+	c := New(t, Options{Nodes: 2, Routers: 1, StubNodes: true})
 	c.Partition("n1")
 	if _, err := c.Client(0, "n1").Apply(tctx(t), 1, 1); !errors.Is(err, transport.ErrUnavailable) {
 		t.Fatalf("partitioned: %v", err)
@@ -102,7 +102,7 @@ func TestPartitionAndHeal(t *testing.T) {
 // Kill drops the node at once; Restart brings it back on the same addresses, so the router's
 // existing client reconnects.
 func TestKillRestart(t *testing.T) {
-	c := New(t, Options{Nodes: 1, Routers: 1})
+	c := New(t, Options{Nodes: 1, Routers: 1, StubNodes: true})
 	cl := c.Client(0, "n1")
 	c.Kill("n1")
 	if _, err := cl.Apply(tctx(t), 1, 1); !errors.Is(err, transport.ErrUnavailable) {

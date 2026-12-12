@@ -243,6 +243,8 @@ type UploadPackHeader struct {
 	GitProtocol string `protobuf:"bytes,2,opt,name=git_protocol,json=gitProtocol,proto3" json:"git_protocol,omitempty"`
 	// The node must be at or past this generation before serving (design §6).
 	MinGeneration int64 `protobuf:"varint,3,opt,name=min_generation,json=minGeneration,proto3" json:"min_generation,omitempty"`
+	// Serve only the ref advertisement (smart-HTTP info/refs).
+	AdvertiseRefs bool `protobuf:"varint,4,opt,name=advertise_refs,json=advertiseRefs,proto3" json:"advertise_refs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -296,6 +298,13 @@ func (x *UploadPackHeader) GetMinGeneration() int64 {
 		return x.MinGeneration
 	}
 	return 0
+}
+
+func (x *UploadPackHeader) GetAdvertiseRefs() bool {
+	if x != nil {
+		return x.AdvertiseRefs
+	}
+	return false
 }
 
 type UploadPackRequest struct {
@@ -628,11 +637,12 @@ const file_gitdb_node_v1_bulk_proto_rawDesc = "" +
 	"\x05frame\"H\n" +
 	"\x0fPrepareResponse\x12!\n" +
 	"\finput_sha256\x18\x01 \x01(\fR\vinputSha256\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x03R\x04size\"u\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\"\x9c\x01\n" +
 	"\x10UploadPackHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12!\n" +
 	"\fgit_protocol\x18\x02 \x01(\tR\vgitProtocol\x12%\n" +
-	"\x0emin_generation\x18\x03 \x01(\x03R\rminGeneration\"m\n" +
+	"\x0emin_generation\x18\x03 \x01(\x03R\rminGeneration\x12%\n" +
+	"\x0eadvertise_refs\x18\x04 \x01(\bR\radvertiseRefs\"m\n" +
 	"\x11UploadPackRequest\x129\n" +
 	"\x06header\x18\x01 \x01(\v2\x1f.gitdb.node.v1.UploadPackHeaderH\x00R\x06header\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\a\n" +

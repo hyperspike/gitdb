@@ -101,6 +101,9 @@ type UploadPackHeader struct {
 	Repo          RepoID
 	GitProtocol   string // the client's GIT_PROTOCOL, e.g. "version=2"
 	MinGeneration Generation
+	// AdvertiseRefs serves the advertisement only (upload-pack --advertise-refs), for the
+	// smart-HTTP info/refs request.
+	AdvertiseRefs bool
 }
 
 // InternalFetchHeader starts an InternalFetch stream (design §7).
@@ -183,4 +186,13 @@ var (
 	ErrUnavailable = errors.New("transport: node unavailable")
 	// ErrUnknownNode means the registry has no client for the node.
 	ErrUnknownNode = errors.New("transport: unknown node")
+	// ErrRepoNotFound means the node doesn't hold the repo.
+	ErrRepoNotFound = errors.New("transport: repo not on node")
+	// ErrConflict means the node's state doesn't allow the call: local refs match neither
+	// side of an Apply, the replica is behind, or the txid isn't prepared. The reconciler
+	// resolves it (heal); retrying the same call won't.
+	ErrConflict = errors.New("transport: node state conflict")
+	// ErrRejected means the input is invalid: a corrupt or incomplete pack, or a repeated
+	// Prepare whose bytes differ.
+	ErrRejected = errors.New("transport: rejected")
 )

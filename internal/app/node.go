@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/store/db"
 	"github.com/hyperspike/gitdb/internal/telemetry"
@@ -19,7 +21,7 @@ import (
 // NodeDeps are the node's extra dependencies.
 type NodeDeps struct {
 	Deps
-	// Handler serves the node API; nil uses the M0 stub.
+	// Handler serves the node API; nil runs the real node (node.Node).
 	Handler transport.NodeServer
 	// Control and Bulk are the node's listeners; nil listens on the configured addresses.
 	Control, Bulk net.Listener
@@ -31,10 +33,6 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	instance := instanceName(cfg.Common, cfg.NodeID)
 	d.defaults("gitdb-node", instance, cfg.Common)
 	log := d.Log
-	if d.Handler == nil {
-		d.Handler = node.NewStub(transport.NodeID(cfg.NodeID))
-	}
-
 	ctl, bulk := d.Control, d.Bulk
 	var err error
 	if ctl == nil {
@@ -77,12 +75,36 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			return err
 		}
 	}
+	load := func() (int32, int32) { return 0, 0 }
+	if d.Handler == nil {
+		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true})
+		if err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return err
+		}
+		n, err := node.New(node.Config{
+			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
+			Store:          NewNodeStore(db.New(pool), cfg.NodeID),
+			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
+		})
+		if err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return err
+		}
+		v := git.Version()
+		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
+		d.Handler, load = n, n.Load
+	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 
 	hb := &node.Heartbeater{
 		ID: cfg.NodeID, ControlAddr: advertise(cfg.ControlAdvertise, ctl), BulkAddr: advertise(cfg.BulkAdvertise, bulk),
 		Store: db.New(pool), Clock: d.Clock, Interval: cfg.HeartbeatInterval.D(), Log: log,
-		Load: func() (node.Load, error) { return node.DiskLoad(cfg.DataDir) },
+		Load: func() (node.Load, error) {
+			l, err := node.DiskLoad(cfg.DataDir)
+			l.ActiveUploadPacks, l.BulkQueueLen = load()
+			return l, err
+		},
 	}
 	state, err := hb.Register(ctx)
 	if err != nil {

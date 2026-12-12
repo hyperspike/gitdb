@@ -83,6 +83,12 @@ func toStatus(err error) error {
 		return nil
 	case errors.Is(err, transport.ErrUnavailable):
 		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, transport.ErrRepoNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, transport.ErrConflict):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, transport.ErrRejected):
+		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())
 	case errors.Is(err, context.Canceled):
@@ -264,7 +270,7 @@ func (s *bulkServer) UploadPack(stream grpc.BidiStreamingServer[nodev1.UploadPac
 	body := &frameReader{s: stream}
 	defer body.close()
 	return toStatus(s.h.UploadPack(stream.Context(), transport.UploadPackHeader{
-		Repo: transport.RepoID(h.GetRepoId()), GitProtocol: h.GetGitProtocol(), MinGeneration: transport.Generation(h.GetMinGeneration()),
+		Repo: transport.RepoID(h.GetRepoId()), GitProtocol: h.GetGitProtocol(), MinGeneration: transport.Generation(h.GetMinGeneration()), AdvertiseRefs: h.GetAdvertiseRefs(),
 	}, readWriter{body, frameWriter{stream}}))
 }
 
