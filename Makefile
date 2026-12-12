@@ -33,9 +33,10 @@ test:
 test-integration:
 	@go test -race -tags 'integration failpoints' ./...
 
-## test-e2e: a real git client against the compose cluster (needs `make dev`)
+## test-e2e: the e2e suite under git 2.30, the node image's git and the latest git, plus go-git,
+## against the compose cluster (needs `make dev`). GITDB_E2E_LARGE sets the large push (bytes).
 test-e2e:
-	@go test -tags e2e ./test/e2e/...
+	@scripts/e2e.sh
 
 ## dev: build and start the compose dev cluster, wait until healthy, print endpoints
 dev:

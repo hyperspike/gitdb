@@ -62,6 +62,9 @@ type Options struct {
 	Cgroups map[Class]string
 	// Nice runs Bulk and Maintenance processes under nice/ionice when they have no cgroup.
 	Nice bool
+	// Client is for git used as a client in tests (any version git still supports, e.g. 2.30):
+	// New skips the server-side checks (MinVersion and reftable support).
+	Client bool
 }
 
 // Runner runs git. It is safe for concurrent use.
@@ -114,6 +117,9 @@ func New(ctx context.Context, o Options) (*Runner, error) {
 	}
 	if r.version, err = parseVersion(string(out)); err != nil {
 		return nil, err
+	}
+	if o.Client {
+		return r, nil
 	}
 	if less(r.version, MinVersion) {
 		return nil, fmt.Errorf("gitexec: git %d.%d.%d is older than the minimum %d.%d.%d",

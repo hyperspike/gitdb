@@ -14,7 +14,7 @@ chmod a+r deploy/compose/certs/*.pem
 cat <<'TXT'
 
 GitDB dev cluster is up.
-  router        metrics/health http://127.0.0.1:19090/readyz   (git over SSH :2222 and HTTPS :8443 from M1)
+  router        metrics/health http://127.0.0.1:19090/readyz   (git over HTTPS :8443; SSH :2222 from M3)
   reconciler    metrics/health http://127.0.0.1:19091/readyz
   node1..3      metrics/health http://127.0.0.1:1910{1,2,3}/readyz
   postgres      postgres://postgres:dev@127.0.0.1:5432/gitdb

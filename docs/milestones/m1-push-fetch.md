@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (N1–N6, R1–R6, I1–I3, T2–T6 done; next T1, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **Done** 2026-12-12 (JGit and libgit2 moved to M3.T1; see the T1 As-built note) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -208,6 +208,13 @@ Each scenario runs against compose with each client from plan §4.7:
 - a large push (1 GiB of random blobs) with progress output, then a clone that checks the checksum;
 - `public_read`: an anonymous clone works, an anonymous push gets `401`.
 
+*As built (T1):*
+- **Where.** `test/e2e` (build tag `e2e`) runs against the compose cluster over HTTPS. Compose now gives the router its certificate (`GITDB_HTTPS_*`). The test mints a site-admin token in PostgreSQL under its own name, so it works on a cluster that is already bootstrapped. It then sets up orgs, users, grants, tokens and repos through the admin API.
+- **How it runs.** `make test-e2e` (`scripts/e2e.sh`) runs the compiled test binary in three client containers in the compose `e2e` profile: `e2e-git-oldest` (alpine 3.13, git 2.30.6), `e2e-git-node` (the node image's git, 2.54.1) and `e2e-git-latest` (alpine edge, git 2.56.1). The latest container also runs go-git v5.19 in-process. `gitexec.Options.Client` skips the server-only checks (minimum version, reftable) so 2.30 can run as a client. `go test -tags e2e ./test/e2e` runs the same suite from the host.
+- **git scenarios.** Push, clone, fetch and `ls-remote` over v0 and v2, with an `fsck --strict` of the clone. A branch and an annotated tag pushed together with a stale lease on a third ref: `--atomic` changes nothing, and without it the branch and tag land while the stale ref is refused. A lease that holds, push options, `--quiet` (no output at all), and a delete. A thin-pack push after a clone, followed by `fsck` of a mirror. A large push of incompressible blobs with `--progress`, which must show `Writing objects: 100%` and the router's `replicated` line. A clone after it checks every file's sha256. `public_read`: an anonymous clone and `ls-remote` work, an anonymous push fails authentication, and the `receive-pack` advertisement is `401`.
+- **go-git scenarios.** Push, clone, fetch and list. Atomic with a stale lease changes nothing. A non-atomic push carries push options. A delete. An anonymous clone of a public repo works, and an anonymous push gets `ErrAuthenticationRequired`.
+- **Not covered: JGit and libgit2.** They are moved to [M3.T1](m3-protocol-identity-maintenance.md#m3t1-compatibility-over-ssh), which already runs every client over SSH, and will cover them over HTTPS too. JGit needs a JVM harness, and libgit2's only Go binding (git2go) has been unmaintained since libgit2 1.5. Both bring a second runtime into the test images, which needs a decision of its own.
+
 #### M1.T2 Differential harness
 
 - `test/e2e/diff`: runs each push scenario against `git http-backend` (behind a tiny Go CGI host in the same compose) and against GitDB. It compares the client's exit code, stdout and stderr (normalised: hostnames, timings, the progress lines that are allowed to differ), the resulting refs, and `git fsck` of a fresh clone.
@@ -261,6 +268,20 @@ The other roles are covered too. A node can't read `refs`, `txns`, `credentials`
 - **Tests.** `TestReplicaChecks` uses fake nodes, and `TestInvariantsOverRPC` uses real nodes with deleted packs and a moved ref.
 
 ---
+
+## First numbers (2026-12-12)
+
+These come from `GITDB_E2E_NUMBERS=1 GITDB_E2E_LARGE=1073741824 GITDB_E2E_IMAGES=e2e-git-node make test-e2e`, using git 2.54.1 in a compose container.
+- **Setup.** One laptop running Docker Desktop on macOS (7.9 GB VM). Three nodes share the VM's disk with `core.fsync=all`, and every internal link goes through toxiproxy with no toxics.
+- **Push phases.** These come from the router's `gitdb_push_phase_seconds`. Client latency is the whole `git push`, including its HTTP round trips.
+
+| small pushes (one commit) | client p50 / p90 / p99 | prepare p50 / p99 | promote p50 / p99 | commit p50 / p99 | apply p50 / p99 | router total p50 / p99 |
+|---|---|---|---|---|---|---|
+| 1 client, 50 pushes (15/s) | 55 / 71 / 90 ms | 20 / 60 ms | 5 / 14 ms | 3 / 7 ms | 12 / 29 ms | 43 / 112 ms |
+| 8 clients, 400 pushes (40/s) | 157 / 236 / 300 ms | 57 / 154 ms | 13 / 53 ms | 7 / 31 ms | 27 / 77 ms | 110 / 256 ms |
+
+- **Clone throughput** (1 GiB of incompressible blobs, bare clone, 3 runs): v2 median 26 MiB/s (best 40 MiB/s), and v0 median 18 MiB/s.
+- **Large push throughput.** 1 GiB pushes ran at 3–4 MiB/s, against about 11 MiB/s for 256 MiB in the same setup. Throughput drops a lot with size. The prime suspects are the Docker Desktop VM disk, with three nodes each fsyncing a 1 GiB pack and `index-pack` on one disk, and toxiproxy in the bulk path. Prepare dominates small pushes too. This is not tuned in M1. The multi-host benchmark (M2.B1) has to say whether the cause is the environment or the tee and prepare path, before any optimisation.
 
 ## Exit criteria
 

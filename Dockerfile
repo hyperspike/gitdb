@@ -42,3 +42,27 @@ COPY --from=build /out/gitdb-node /usr/local/bin/
 ENV GITDB_DATA_DIR=/var/lib/gitdb/data
 VOLUME /var/lib/gitdb/data
 ENTRYPOINT ["gitdb-node"]
+
+# e2e clients (plan §4.7, M1.T1): the e2e test binary next to different git versions. Run with
+# `make test-e2e`; GITDB_E2E_* point it at the compose cluster.
+FROM build AS e2e-build
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+	CGO_ENABLED=0 go test -c -trimpath -tags e2e -o /out/e2e.test ./test/e2e
+
+# git 2.30, the oldest client git supported.
+FROM alpine:3.13 AS e2e-git-oldest
+RUN apk add --no-cache git ca-certificates
+COPY --from=e2e-build /out/e2e.test /usr/local/bin/
+ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
+
+# The git the node image ships.
+FROM alpine:3.24 AS e2e-git-node
+RUN apk add --no-cache 'git>=2.45' ca-certificates
+COPY --from=e2e-build /out/e2e.test /usr/local/bin/
+ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
+
+# The newest packaged git.
+FROM alpine:edge AS e2e-git-latest
+RUN apk add --no-cache git ca-certificates
+COPY --from=e2e-build /out/e2e.test /usr/local/bin/
+ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]

@@ -136,6 +136,7 @@ Either way, hooks see the same environment as upstream pre-receive (`GIT_PUSH_OP
 
 #### M3.T1 Compatibility over SSH
 
+- Add JGit and libgit2 to the M1.T1 suite (they were left out of M1; see its As-built note), over HTTPS and SSH.
 - Run every M1.T1 scenario over SSH with every client in plan §4.7. Add SSH-only cases: certificate login, deploy-key scope, revoked certificate, host key rotation seen by OpenSSH (`UpdateHostKeys yes`).
 
 #### M3.T2 Fault rows

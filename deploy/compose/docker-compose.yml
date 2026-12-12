@@ -126,6 +126,8 @@ services:
       GITDB_PG_DSN: postgres://gitdb_router:dev@toxiproxy:15432/gitdb?sslmode=disable
       GITDB_TLS_CERT_FILE: /certs/router.pem
       GITDB_TLS_KEY_FILE: /certs/router-key.pem
+      GITDB_HTTPS_CERT_FILE: /certs/router.pem
+      GITDB_HTTPS_KEY_FILE: /certs/router-key.pem
     volumes: ["./certs:/certs:ro"]
     ports: ["127.0.0.1:19090:9090", "127.0.0.1:2222:2222", "127.0.0.1:8443:8443"]
     healthcheck: *health
@@ -150,6 +152,35 @@ services:
     depends_on:
       bootstrap: {condition: service_completed_successfully}
       toxiproxy: {condition: service_started}
+
+  # e2e clients (profile "e2e"; `make test-e2e` runs them): the e2e tests under three git
+  # versions, against the router by its in-network name.
+  e2e-git-oldest: &e2e
+    profiles: ["e2e"]
+    image: gitdb-e2e-git-oldest:dev
+    build: {<<: *build, target: e2e-git-oldest}
+    environment: &e2e-env
+      GITDB_E2E_URL: https://router:8443
+      GITDB_E2E_DSN: postgres://postgres:dev@postgres:5432/gitdb?sslmode=disable
+      GITDB_E2E_CA: /certs/ca.pem
+      GITDB_E2E_METRICS: http://router:9090/metrics
+      GITDB_E2E_CLIENTS: git
+      GITDB_E2E_LARGE: ${GITDB_E2E_LARGE:-268435456}
+      GITDB_E2E_NUMBERS: ${GITDB_E2E_NUMBERS:-}
+    volumes: ["./certs:/certs:ro"]
+    depends_on:
+      router: {condition: service_healthy}
+  e2e-git-node:
+    <<: *e2e
+    image: gitdb-e2e-git-node:dev
+    build: {<<: *build, target: e2e-git-node}
+  e2e-git-latest:
+    <<: *e2e
+    image: gitdb-e2e-git-latest:dev
+    build: {<<: *build, target: e2e-git-latest}
+    environment:
+      <<: *e2e-env
+      GITDB_E2E_CLIENTS: git,go-git
 
   # S3-compatible object storage for backups and archives, idle until M4. versitygw over a
   # local directory supports what design §9.1 needs: versioned buckets, compliance-mode object

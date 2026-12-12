@@ -4,3 +4,5 @@ book
 deploy/compose/certs
 **/*_test.go
 **/testdata
+# the e2e client images compile test/e2e (Dockerfile e2e-build)
+!test/e2e/*_test.go
