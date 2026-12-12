@@ -22,6 +22,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/pktline"
 	"github.com/hyperspike/gitdb/internal/reflog"
+	"github.com/hyperspike/gitdb/internal/scan"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -72,6 +73,8 @@ type Config struct {
 	Peers Peers
 	// Policy is the operator's custom hook (policy_hook_addr); nil runs none.
 	Policy PolicyHook
+	// Scanner is the secret scanner (design §11.9); nil scans nothing.
+	Scanner *scan.Scanner
 }
 
 // Node is the storage node: it implements transport.NodeServer over git repos on local disk

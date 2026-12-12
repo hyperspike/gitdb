@@ -20,6 +20,8 @@ type Repo struct {
 	ReadOnly     bool
 	PublicRead   bool
 	Tier         string
+	// ProtectionLevel is standard, restricted or regulated (design §11.6).
+	ProtectionLevel string
 }
 
 // Ref is one ref in PostgreSQL.
@@ -63,6 +65,8 @@ type CommitRequest struct {
 	Principal *auth.Principal
 	Commands  []CommitCommand
 	Atomic    bool
+	// Secrets is the secret scan's outcome, committed with the refs (design §11.9).
+	Secrets SecretOutcome
 }
 
 // CommitResult says what the CAS did. Generation is 0 when nothing was accepted.
@@ -76,6 +80,8 @@ type CommitResult struct {
 var (
 	// ErrNotFound: no such org or repo.
 	ErrNotFound = errors.New("router: not found")
+	// ErrBypassApprovalUsed: a concurrent push consumed the secret-scan bypass approval.
+	ErrBypassApprovalUsed = errors.New("router: bypass approval already used")
 	// ErrForbidden: the commit-time access re-check failed (design §11.4).
 	ErrForbidden = errors.New("router: access revoked")
 	// ErrReadOnly: the repo is read-only.
@@ -100,4 +106,11 @@ type Store interface {
 	Commit(ctx context.Context, req CommitRequest) (CommitResult, error)
 	// RefRules returns the ref rules on the repo and on its org.
 	RefRules(ctx context.Context, repo Repo) ([]RefRule, error)
+	// LeakedCredential returns the live credential whose lookup key is lookup, or 0.
+	LeakedCredential(ctx context.Context, lookup []byte) (int64, error)
+	// CheckBypassApproval tells whether approval is an unused, unexpired bypass approval
+	// for repo. The commit consumes it.
+	CheckBypassApproval(ctx context.Context, repo Repo, approval string) (bool, error)
+	// RecordBlockedFindings stores the findings of a push the scan blocked.
+	RecordBlockedFindings(ctx context.Context, repo Repo, tx transport.TxID, pusher int64, findings []Finding) error
 }

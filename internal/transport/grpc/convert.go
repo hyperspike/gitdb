@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"math"
+
 	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -104,25 +106,36 @@ func hookRequestToPB(r transport.HookRequest) *nodev1.RunHooksRequest {
 }
 
 func hookResultToPB(r transport.HookResult) *nodev1.RunHooksResponse {
-	out := &nodev1.RunHooksResponse{ScanSkipped: r.ScanSkipped}
+	out := &nodev1.RunHooksResponse{ScanSkipped: r.ScanSkipped, SkipReason: r.SkipReason, Findings: findingsToPB(r.Findings)}
 	for _, x := range r.Rejections {
 		out.Rejections = append(out.Rejections, &nodev1.HookRejection{RefName: x.Ref, Reason: x.Reason, Message: x.Message})
 	}
-	for _, f := range r.Findings {
-		out.Findings = append(out.Findings, &nodev1.SecretFinding{
-			RuleId: f.RuleID, Fingerprint: f.Fingerprint, BlobOid: f.BlobOID, CommitOid: f.CommitOID, Path: f.Path})
+	return out
+}
+
+func findingsToPB(fs []transport.SecretFinding) []*nodev1.SecretFinding {
+	var out []*nodev1.SecretFinding
+	for _, f := range fs {
+		out = append(out, &nodev1.SecretFinding{RuleId: f.RuleID, Fingerprint: f.Fingerprint, BlobOid: f.BlobOID,
+			CommitOid: f.CommitOID, Path: f.Path, Category: f.Category, Line: int32(min(f.Line, math.MaxInt32)), //nolint:gosec // clamped
+			TokenLookup: f.TokenLookup})
+	}
+	return out
+}
+
+func findingsFromPB(fs []*nodev1.SecretFinding) []transport.SecretFinding {
+	var out []transport.SecretFinding
+	for _, f := range fs {
+		out = append(out, transport.SecretFinding{RuleID: f.GetRuleId(), Fingerprint: f.GetFingerprint(), BlobOID: f.GetBlobOid(),
+			CommitOID: f.GetCommitOid(), Path: f.GetPath(), Category: f.GetCategory(), Line: int(f.GetLine()), TokenLookup: f.GetTokenLookup()})
 	}
 	return out
 }
 
 func hookResultFromPB(r *nodev1.RunHooksResponse) transport.HookResult {
-	out := transport.HookResult{ScanSkipped: r.GetScanSkipped()}
+	out := transport.HookResult{ScanSkipped: r.GetScanSkipped(), SkipReason: r.GetSkipReason(), Findings: findingsFromPB(r.GetFindings())}
 	for _, x := range r.GetRejections() {
 		out.Rejections = append(out.Rejections, transport.HookRejection{Ref: x.GetRefName(), Reason: x.GetReason(), Message: x.GetMessage()})
-	}
-	for _, f := range r.GetFindings() {
-		out.Findings = append(out.Findings, transport.SecretFinding{
-			RuleID: f.GetRuleId(), Fingerprint: f.GetFingerprint(), BlobOID: f.GetBlobOid(), CommitOID: f.GetCommitOid(), Path: f.GetPath()})
 	}
 	return out
 }

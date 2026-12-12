@@ -31,7 +31,11 @@ func TestMain(m *testing.M) { os.Exit(pgtest.RunMain(m, &srv)) }
 // Tables fenced by org (design §11.7), and the per-node fenced cluster tables.
 var (
 	orgFenced = []string{"repos", "refs", "ref_log", "txns", "backups", "ref_rules", "secret_findings", "audit_log"}
-	rlsTables = append(append([]string{}, orgFenced...), "replicas", "nodes")
+	// The secret-scan tables (M3.A3) are fenced too, but the router only inserts into the
+	// queue and only reads and consumes approvals, so the read/write matrix above doesn't fit;
+	// TestPolicySnapshot pins their policies.
+	rlsTables = append(append([]string{}, orgFenced...), "replicas", "nodes",
+		"secret_scan_queue", "secret_scan_baselines", "secret_bypass_approvals")
 	// Tables with an org_id column that are identity tables, readable by the router only
 	// through SECURITY DEFINER functions, so not fenced.
 	orgIDNotFenced = map[string]bool{"teams": true, "grants": true, "org_members": true}

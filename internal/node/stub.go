@@ -127,6 +127,11 @@ func (s *Stub) CreateRepo(ctx context.Context, repo transport.RepoID, _ string, 
 	return s.advance(repo, 0), nil
 }
 
+// ScanRepo implements transport.NodeServer: nothing found.
+func (s *Stub) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
+	return transport.ScanResult{}, s.record(ctx, Call{Method: "ScanRepo", Repo: req.Repo, Gen: req.Generation}, false)
+}
+
 // RunMaintenance implements transport.NodeServer.
 func (s *Stub) RunMaintenance(ctx context.Context, repo transport.RepoID, _ transport.MaintenanceTask, gen transport.Generation) (transport.Generation, error) {
 	if err := s.record(ctx, Call{Method: "RunMaintenance", Repo: repo, Gen: gen}, false); err != nil {

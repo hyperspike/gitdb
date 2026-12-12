@@ -2,9 +2,13 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -15,6 +19,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/policyhook"
+	"github.com/hyperspike/gitdb/internal/scan"
 	"github.com/hyperspike/gitdb/internal/store/db"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -138,11 +143,16 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			defer func() { _ = hook.Close() }()
 			policy = hook
 		}
+		scanner, err := newScanner(cfg, log)
+		if err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return err
+		}
 		n, err := node.New(node.Config{
 			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
 			Store:          newNodeStore(db.New(pool), cfg.NodeID).withViolations(d.Registry, log),
 			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
-			Peers: peers{reg: reg}, Policy: policy,
+			Peers: peers{reg: reg}, Policy: policy, Scanner: scanner,
 		})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()
@@ -217,4 +227,36 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		return nil // a requested stop
 	}
 	return err
+}
+
+// newScanner builds the secret scanner (design §11.9), or nil when it's turned off.
+func newScanner(cfg config.Node, log *slog.Logger) (*scan.Scanner, error) {
+	if cfg.SecretScanDisabled {
+		log.Warn("secret scanning is off")
+		return nil, nil
+	}
+	engine, err := scan.Default()
+	if err != nil {
+		return nil, err
+	}
+	var key [32]byte
+	if cfg.SecretFindingKeyFile != "" {
+		b, err := os.ReadFile(cfg.SecretFindingKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("secret_finding_key_file: %w", err)
+		}
+		if len(b) < 32 {
+			return nil, fmt.Errorf("secret_finding_key_file: want at least 32 bytes, got %d", len(b))
+		}
+		key = sha256.Sum256(append([]byte("gitdb secret finding fingerprint\x00"), b...))
+	} else {
+		log.Warn("secret_finding_key_file is unset: finding fingerprints use a random key and won't match across nodes or restarts")
+		if _, err := rand.Read(key[:]); err != nil {
+			return nil, err
+		}
+	}
+	return &scan.Scanner{Engine: engine, Key: key[:], Limits: scan.Limits{
+		MaxBlob: int64(cfg.SecretScanMaxBlob), MaxPaths: cfg.SecretScanMaxPaths, MaxLines: cfg.SecretScanMaxLines,
+		Budget: cfg.SecretScanBudget.D(),
+	}}, nil
 }

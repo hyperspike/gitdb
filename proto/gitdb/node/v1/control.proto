@@ -26,6 +26,9 @@ service ControlService {
   rpc CreateRepo(CreateRepoRequest) returns (CreateRepoResponse);
   // RunMaintenance runs one maintenance task on a repository (design §8).
   rpc RunMaintenance(RunMaintenanceRequest) returns (RunMaintenanceResponse);
+  // ScanRepo runs the secret scan over committed objects, for the reconciler's rescan of a
+  // skipped push and for baselines (design §11.9). Only the per-blob cap applies.
+  rpc ScanRepo(ScanRepoRequest) returns (ScanRepoResponse);
 }
 
 message PromoteRequest {
@@ -103,8 +106,10 @@ message RunHooksResponse {
   repeated HookRejection rejections = 1;
   // Secret-scan findings, committed with the refs in the CAS transaction (design §11.9).
   repeated SecretFinding findings = 2;
-  // True when the scan exceeded its caps and was skipped (standard repos only).
+  // True when the scan exceeded its caps or budget and didn't finish.
   bool scan_skipped = 3;
+  // Which limit: "max_paths", "max_lines" or "budget".
+  string skip_reason = 4;
 }
 
 message HookRejection {
@@ -123,6 +128,31 @@ message SecretFinding {
   bytes blob_oid = 3;
   bytes commit_oid = 4;
   string path = 5;
+  // The rule's category: credential, generic, pii, export_marker or gitdb_token.
+  string category = 6;
+  int32 line = 7;
+  // For a gitdb_token finding, sha256(token): the credentials lookup key, so the router can
+  // tell a live token from a dead one. Empty otherwise.
+  bytes token_lookup = 8;
+}
+
+message ScanRepoRequest {
+  int64 repo_id = 1;
+  // The replica must have applied at least this generation (else FAILED_PRECONDITION).
+  int64 generation = 2;
+  // Scan objects reachable from tips...
+  repeated bytes tips = 3;
+  // ...but not from exclude. Ignored when full is set.
+  repeated bytes exclude = 4;
+  // Scan everything reachable from tips (a baseline).
+  bool full = 5;
+}
+
+message ScanRepoResponse {
+  repeated SecretFinding findings = 1;
+  // The rule set the scan ran with.
+  string rules_version = 2;
+  int64 blobs_scanned = 3;
 }
 
 message CreateRepoRequest {

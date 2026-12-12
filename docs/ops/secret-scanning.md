@@ -1,0 +1,31 @@
+# Secret scanning
+
+Every push is scanned for secrets before it commits (design §11.9). The scan reads only the blobs the push adds, each once, on the storage node that runs the push's hooks. The router then decides what each finding means for the repo's protection level (§11.6).
+
+| Finding | `standard` | `restricted` | `regulated` |
+|---|---|---|---|
+| Live GitDB token (`gdb_pat_`, `gdb_svc_`, `gdb_ses_`) | Block, no bypass | Block, no bypass | Block, no bypass |
+| Revoked or expired GitDB token | Alert | Alert | Alert |
+| Credential (provider-specific rule) | Block | Block | Block |
+| Generic high-entropy credential, PII, export-control marker | Alert | Block | Block |
+| Scan over a cap or the time budget | Accept, audit, rescan | Reject; push in smaller parts | Reject |
+
+A blocked push prints what was found, never the secret:
+
+```
+! [remote rejected] main -> main (gitdb: secret scan found aws-access-token in config.env:1 (commit 3f2a…); remove it from history, or bypass with -o gitdb.secret-bypass=<tests|false_positive|fix_later>)
+```
+
+**Bypass.** If the finding is a test fixture or a false positive, or you'll rotate it later, push again with a reason:
+
+```sh
+git push -o gitdb.secret-bypass=false_positive origin main
+```
+
+On `restricted` repos a bypass also needs a repo admin's single-use approval, `-o gitdb.secret-bypass-approval=<id>`; `regulated` repos don't accept `fix_later`. Every bypass is recorded in `secret_findings` with the reason and audited as `secret_scan.bypass`, in the same transaction as the refs.
+
+**Caps.** `secret_scan_max_paths` (3,150 new blobs), `secret_scan_max_lines` (350,000) and `secret_scan_budget` (20s) bound the push-time scan. A blob over `secret_scan_max_blob` (1 MiB) isn't scanned at all, on any level, at push time or by the rescan: large blobs are almost always generated or binary. On a `standard` repo, a push over a cap is accepted, audited as `secret_scan.skipped`, and queued; the reconciler rescans it within `30s` and records what it finds as `open`. A live GitDB token the rescan finds in a `public_read` repo is revoked at once (`credential.revoke_leaked`).
+
+**Rules.** The engine is Gitleaks (MIT) with its default rules, plus GitDB's: its own CRC-checked token format, labelled US SSNs and Luhn-checked card numbers (PII), and ITAR, EAR/ECCN, "export controlled" and CUI markings. When a release changes the rule set, the reconciler re-scans every repo's full history once; findings already recorded aren't recorded again.
+
+**Fingerprints.** A finding stores an HMAC-SHA256 of the secret, keyed by `secret_finding_key_file` on the nodes, so the same secret can be matched across repos and pushes without being stored. Every node must have the same key file; without one, a node uses a random key and its fingerprints match nothing else.

@@ -14,6 +14,7 @@
 # Operating
 
 - [CI and workload identity](ops/federated-identity.md)
+- [Secret scanning](ops/secret-scanning.md)
 
 # Research
 

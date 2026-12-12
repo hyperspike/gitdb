@@ -71,6 +71,7 @@ type HookResult struct {
 	Rejections  []HookRejection
 	Findings    []SecretFinding
 	ScanSkipped bool
+	SkipReason  string // max_paths, max_lines or budget
 }
 
 // HookRejection rejects one ref, or the whole push when Ref is empty.
@@ -85,6 +86,25 @@ type SecretFinding struct {
 	BlobOID     []byte
 	CommitOID   []byte
 	Path        string
+	Category    string // credential, generic, pii, export_marker, gitdb_token
+	Line        int
+	TokenLookup []byte // gitdb_token: sha256(token), the credentials lookup key
+}
+
+// ScanRequest asks a node to scan committed objects (the reconciler's rescan, §11.9).
+type ScanRequest struct {
+	Repo       RepoID
+	Generation Generation // the replica must have applied at least this
+	Tips       [][]byte
+	Exclude    [][]byte
+	Full       bool // everything reachable from Tips; Exclude ignored
+}
+
+// ScanResult is a rescan's findings.
+type ScanResult struct {
+	Findings     []SecretFinding
+	RulesVersion string
+	Scanned      int
 }
 
 // MaintenanceTask is one maintenance job (design §8).
@@ -136,6 +156,7 @@ type NodeClient interface {
 	RunHooks(ctx context.Context, req HookRequest) (HookResult, error)
 	CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) error
 	RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) error
+	ScanRepo(ctx context.Context, req ScanRequest) (ScanResult, error)
 
 	// Prepare opens a pack stream. Write or WriteChunk the pack, then CloseAndVerify.
 	Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error)
@@ -178,6 +199,7 @@ type NodeServer interface {
 	RunHooks(ctx context.Context, req HookRequest) (HookResult, error)
 	CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) (Generation, error)
 	RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) (Generation, error)
+	ScanRepo(ctx context.Context, req ScanRequest) (ScanResult, error)
 
 	// Prepare consumes the pack from body and returns PREPARED.
 	Prepare(ctx context.Context, hdr PrepareHeader, body io.Reader) (Prepared, error)

@@ -12,6 +12,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/policyhook"
 	"github.com/hyperspike/gitdb/internal/reflog"
+	"github.com/hyperspike/gitdb/internal/scan"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -71,6 +72,27 @@ func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transpo
 		if !ff {
 			reject(c.Name, ReasonNonFastForward, "non-fast-forward update of a protected ref")
 		}
+	}
+
+	// Secret scan (design §11.9) of the blobs the standing commands bring in. The router
+	// decides what the findings mean for this repo's protection level.
+	if n.cfg.Scanner != nil {
+		var tips []string
+		for _, c := range req.Commands {
+			if u := reflog.FromRaw(c.Name, c.Old, c.New); !rejected[c.Name] && u.New != "" {
+				tips = append(tips, u.New)
+			}
+		}
+		src := &scanSource{git: n.cfg.Git, repo: repoDir, q: q, tips: tips, exclude: hexAll(req.KnownTips)}
+		sres, err := n.cfg.Scanner.Scan(ctx, src)
+		src.close()
+		if err != nil {
+			return transport.HookResult{}, fmt.Errorf("node: secret scan: %w", err)
+		}
+		res.Findings = findingsOut(sres.Findings)
+		res.ScanSkipped, res.SkipReason = sres.Skipped != "", sres.Skipped
+		n.cfg.Log.InfoContext(ctx, "secret scan", "repo", req.Repo, "txid", req.Tx, "blobs", sres.Scanned,
+			"oversize", sres.Oversize, "findings", len(sres.Findings), "skipped", sres.Skipped)
 	}
 
 	// Custom hook (M3.H2), on what's left.
@@ -163,6 +185,94 @@ func (s *quarantineSource) NewObjects(ctx context.Context) ([]policyhook.NewObje
 }
 
 func (s *quarantineSource) close() {
+	if s.or != nil {
+		_ = s.or.Close()
+	}
+}
+
+// ScanRepo implements transport.NodeServer: the reconciler's rescan of committed objects
+// (design §11.9). The per-blob cap applies; the others are for the push path.
+func (n *Node) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
+	if err := n.inject(ctx, false); err != nil {
+		return transport.ScanResult{}, err
+	}
+	if n.cfg.Scanner == nil {
+		return transport.ScanResult{}, fmt.Errorf("%w: secret scanning is off on this node", errors.ErrUnsupported)
+	}
+	repoDir, err := n.repoExists(req.Repo)
+	if err != nil {
+		return transport.ScanResult{}, err
+	}
+	applied, err := n.cfg.Store.Applied(ctx, req.Repo)
+	if err != nil {
+		return transport.ScanResult{}, err
+	}
+	if applied < req.Generation {
+		return transport.ScanResult{}, fmt.Errorf("%w: repo %d is at generation %d, below %d", transport.ErrConflict, req.Repo, applied, req.Generation)
+	}
+	exclude := hexAll(req.Exclude)
+	if req.Full || exclude == nil {
+		exclude = []string{} // everything reachable from tips, not "what no ref reaches"
+	}
+	s := *n.cfg.Scanner
+	s.Limits = scan.Limits{MaxBlob: s.Limits.MaxBlob}
+	src := &scanSource{git: n.cfg.Git, repo: repoDir, tips: hexAll(req.Tips), exclude: exclude}
+	defer src.close()
+	res, err := s.Scan(ctx, src)
+	if err != nil {
+		return transport.ScanResult{}, fmt.Errorf("node: rescan: %w", err)
+	}
+	return transport.ScanResult{Findings: findingsOut(res.Findings), RulesVersion: s.Engine.Version(), Scanned: res.Scanned}, nil
+}
+
+func findingsOut(fs []scan.Finding) []transport.SecretFinding {
+	var out []transport.SecretFinding
+	for _, f := range fs {
+		blob, _ := hex.DecodeString(f.BlobOID)
+		commit, _ := hex.DecodeString(f.CommitOID)
+		out = append(out, transport.SecretFinding{RuleID: f.RuleID, Fingerprint: f.Fingerprint, BlobOID: blob, CommitOID: commit,
+			Path: f.Path, Category: string(f.Category), Line: f.Line, TokenLookup: f.TokenLookup})
+	}
+	return out
+}
+
+// scanSource is scan.Source over a quarantine (q set) or a repo's committed objects.
+type scanSource struct {
+	git     *gitexec.Runner
+	repo    string
+	q       *gitexec.Quarantine
+	tips    []string
+	exclude []string // nil: what no ref reaches
+	or      *gitexec.ObjectReader
+}
+
+func (s *scanSource) Blobs(ctx context.Context) ([]scan.Blob, error) {
+	objs, err := s.git.NewObjects(ctx, s.repo, s.q, s.tips, s.exclude)
+	if err != nil {
+		return nil, err
+	}
+	var out []scan.Blob
+	for _, o := range objs {
+		if o.Type == "blob" {
+			out = append(out, scan.Blob{OID: o.OID, Path: o.Path, Size: o.Size})
+		}
+	}
+	return out, nil
+}
+
+func (s *scanSource) Read(ctx context.Context, oid string) (io.Reader, error) {
+	if s.or == nil {
+		s.or = s.git.OpenObjectReader(context.WithoutCancel(ctx), s.repo, s.q)
+	}
+	_, body, err := s.or.Read(oid)
+	return body, err
+}
+
+func (s *scanSource) Commit(ctx context.Context, oid string) (string, error) {
+	return s.git.CommitWithObject(ctx, s.repo, s.q, oid, s.tips, s.exclude)
+}
+
+func (s *scanSource) close() {
 	if s.or != nil {
 		_ = s.or.Close()
 	}

@@ -7,6 +7,6 @@
 SELECT id FROM orgs WHERE name = @name AND erased_at IS NULL;
 
 -- name: GetRepoByPath :one
-SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier
+SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level
   FROM repos
  WHERE path = @path AND deleted_at IS NULL;

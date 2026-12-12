@@ -23,6 +23,7 @@ const (
 	RunHooks       Method = "RunHooks"
 	CreateRepo     Method = "CreateRepo"
 	RunMaintenance Method = "RunMaintenance"
+	ScanRepo       Method = "ScanRepo"
 	Prepare        Method = "Prepare"
 	UploadPack     Method = "UploadPack"
 	InternalFetch  Method = "InternalFetch"
@@ -289,6 +290,10 @@ func (cl *client) RunMaintenance(ctx context.Context, repo transport.RepoID, tas
 		return struct{}{}, cl.c.RunMaintenance(ctx, repo, task, gen)
 	})
 	return err
+}
+
+func (cl *client) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
+	return control(ctx, cl, ScanRepo, func() (transport.ScanResult, error) { return cl.c.ScanRepo(ctx, req) })
 }
 
 // Streams: the rule applies when the stream is opened.

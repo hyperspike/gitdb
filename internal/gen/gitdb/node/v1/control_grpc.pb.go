@@ -26,6 +26,7 @@ const (
 	ControlService_RunHooks_FullMethodName       = "/gitdb.node.v1.ControlService/RunHooks"
 	ControlService_CreateRepo_FullMethodName     = "/gitdb.node.v1.ControlService/CreateRepo"
 	ControlService_RunMaintenance_FullMethodName = "/gitdb.node.v1.ControlService/RunMaintenance"
+	ControlService_ScanRepo_FullMethodName       = "/gitdb.node.v1.ControlService/ScanRepo"
 )
 
 // ControlServiceClient is the client API for ControlService service.
@@ -54,6 +55,9 @@ type ControlServiceClient interface {
 	CreateRepo(ctx context.Context, in *CreateRepoRequest, opts ...grpc.CallOption) (*CreateRepoResponse, error)
 	// RunMaintenance runs one maintenance task on a repository (design §8).
 	RunMaintenance(ctx context.Context, in *RunMaintenanceRequest, opts ...grpc.CallOption) (*RunMaintenanceResponse, error)
+	// ScanRepo runs the secret scan over committed objects, for the reconciler's rescan of a
+	// skipped push and for baselines (design §11.9). Only the per-blob cap applies.
+	ScanRepo(ctx context.Context, in *ScanRepoRequest, opts ...grpc.CallOption) (*ScanRepoResponse, error)
 }
 
 type controlServiceClient struct {
@@ -134,6 +138,16 @@ func (c *controlServiceClient) RunMaintenance(ctx context.Context, in *RunMainte
 	return out, nil
 }
 
+func (c *controlServiceClient) ScanRepo(ctx context.Context, in *ScanRepoRequest, opts ...grpc.CallOption) (*ScanRepoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ScanRepoResponse)
+	err := c.cc.Invoke(ctx, ControlService_ScanRepo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControlServiceServer is the server API for ControlService service.
 // All implementations must embed UnimplementedControlServiceServer
 // for forward compatibility.
@@ -160,6 +174,9 @@ type ControlServiceServer interface {
 	CreateRepo(context.Context, *CreateRepoRequest) (*CreateRepoResponse, error)
 	// RunMaintenance runs one maintenance task on a repository (design §8).
 	RunMaintenance(context.Context, *RunMaintenanceRequest) (*RunMaintenanceResponse, error)
+	// ScanRepo runs the secret scan over committed objects, for the reconciler's rescan of a
+	// skipped push and for baselines (design §11.9). Only the per-blob cap applies.
+	ScanRepo(context.Context, *ScanRepoRequest) (*ScanRepoResponse, error)
 	mustEmbedUnimplementedControlServiceServer()
 }
 
@@ -190,6 +207,9 @@ func (UnimplementedControlServiceServer) CreateRepo(context.Context, *CreateRepo
 }
 func (UnimplementedControlServiceServer) RunMaintenance(context.Context, *RunMaintenanceRequest) (*RunMaintenanceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunMaintenance not implemented")
+}
+func (UnimplementedControlServiceServer) ScanRepo(context.Context, *ScanRepoRequest) (*ScanRepoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ScanRepo not implemented")
 }
 func (UnimplementedControlServiceServer) mustEmbedUnimplementedControlServiceServer() {}
 func (UnimplementedControlServiceServer) testEmbeddedByValue()                        {}
@@ -338,6 +358,24 @@ func _ControlService_RunMaintenance_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ControlService_ScanRepo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ScanRepoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).ScanRepo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_ScanRepo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).ScanRepo(ctx, req.(*ScanRepoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ControlService_ServiceDesc is the grpc.ServiceDesc for ControlService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -372,6 +410,10 @@ var ControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RunMaintenance",
 			Handler:    _ControlService_RunMaintenance_Handler,
+		},
+		{
+			MethodName: "ScanRepo",
+			Handler:    _ControlService_ScanRepo_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

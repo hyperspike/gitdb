@@ -39,6 +39,7 @@ type Store interface {
 	// RotateRouterKeys deletes expired router_keys and adds the next key when due (M2.C5).
 	RotateRouterKeys(ctx context.Context, rotation, lead time.Duration,
 		newKey func(context.Context) (string, []byte, error)) (bool, int64, error)
+	ScanStore
 }
 
 // Placement is a new healing replica.
@@ -95,6 +96,11 @@ type Config struct {
 	KEK                keys.KEK
 	SessionKeyRotation time.Duration
 	KeyLead            time.Duration
+	// RulesVersion is the secret scanner's rule set; repos are re-baselined when it changes.
+	// Empty queues no baselines (the rescan of skipped pushes still runs).
+	RulesVersion string
+	// RescanInterval is how often the secret-scan queue is worked; 0 means 30s.
+	RescanInterval time.Duration
 }
 
 // Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
@@ -113,6 +119,9 @@ type metrics struct {
 	aborted     prometheus.Counter
 	behind      prometheus.Gauge
 	placed      prometheus.Counter
+	rescans     *prometheus.CounterVec
+	findings    prometheus.Counter
+	revoked     prometheus.Counter
 }
 
 // New returns a Reconciler.
@@ -162,8 +171,15 @@ func New(cfg Config) *Reconciler {
 			Help: "Replicas behind their repo's generation for longer than heal_after, at the last heal pass."}),
 		placed: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_placed_total",
 			Help: "Replacement replicas the reconciler added (M2.C3)."}),
+		rescans: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_secret_rescans_total",
+			Help: "Secret-scan queue jobs worked by the reconciler, by result (design §11.9)."}, []string{"result"}),
+		findings: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_secret_rescan_findings_total",
+			Help: "New open findings from the reconciler's secret rescans."}),
+		revoked: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_secret_leaked_credentials_revoked_total",
+			Help: "Live GitDB tokens found in public repos and revoked."}),
 	}
-	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed} {
+	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed,
+		m.rescans, m.findings, m.revoked} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}
@@ -185,6 +201,11 @@ func (r *Reconciler) Loops() []Loop {
 		{Name: "mark-dead", Interval: max(r.cfg.HeartbeatTTL/2, time.Second), Run: r.MarkDead},
 		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
 	}
+	rescanEvery := r.cfg.RescanInterval
+	if rescanEvery <= 0 {
+		rescanEvery = 30 * time.Second
+	}
+	loops = append(loops, Loop{Name: "secret-rescan", Interval: rescanEvery, Run: r.Rescan})
 	if r.cfg.KEK != nil && r.cfg.SessionKeyRotation > 0 {
 		loops = append(loops, Loop{Name: "rotate-keys", Interval: max(min(r.cfg.SessionKeyRotation/8, time.Minute), time.Second), Run: r.RotateKeys})
 	}

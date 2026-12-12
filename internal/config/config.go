@@ -177,6 +177,11 @@ type Node struct {
 	PolicyHookAddr   string `key:"policy_hook_addr" help:"custom policy hook gRPC target, e.g. unix:///run/gitdb-hook.sock"`
 	PolicyHookCAFile string `key:"policy_hook_ca_file" help:"CA for the policy hook's TLS certificate; unset dials in plaintext"`
 
+	// SecretFindingKeyFile holds the secret that keys finding fingerprints (design §11.9), a
+	// Restricted platform key. Every node needs the same one, or fingerprints don't match.
+	SecretFindingKeyFile string `key:"secret_finding_key_file" secret:"true" help:"key file for secret-finding fingerprints (HMAC); unset uses a random per-process key"`
+	SecretScanDisabled   bool   `key:"secret_scan_disabled" help:"turn the built-in secret scan off"`
+
 	SecretScanBudget   Duration `key:"secret_scan_budget" design:"secret_scan_budget"`
 	SecretScanMaxBlob  Size     `key:"secret_scan_max_blob" design:"secret_scan_max_blob"`
 	SecretScanMaxPaths int      `key:"secret_scan_max_paths" design:"secret_scan_max_paths"`

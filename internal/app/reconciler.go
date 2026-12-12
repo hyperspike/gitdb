@@ -14,6 +14,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/reconciler"
+	"github.com/hyperspike/gitdb/internal/scan"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -62,12 +63,20 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	} else {
 		log.WarnContext(ctx, "platform_kek_file is not set: router session keys are not rotated")
 	}
+	// The rule set the nodes scan with is compiled into this binary too; a rolling upgrade
+	// that changes it re-baselines every repo once.
+	var rules string
+	if engine, err := scan.Default(); err == nil {
+		rules = engine.Version()
+	} else {
+		log.Warn("secret scan rules unavailable; no baselines", "err", err)
+	}
 	rec := reconciler.New(reconciler.Config{
 		Store: store.ReconcilerStore{Pool: pool}, Nodes: reg, Clock: d.Clock, Log: log, Registerer: d.Registry,
 		Quorum: cfg.WriteQuorum, ReplicationFactor: cfg.ReplicationFactor, ReplaceConcurrency: cfg.ReplaceConcurrency,
 		HealAfter: cfg.HealAfter.D(), TxnTTL: cfg.TxnTTL.D(),
 		HeartbeatTTL: cfg.HeartbeatTTL.D(), DeadAfter: cfg.DeadAfter.D(),
-		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(),
+		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(), RulesVersion: rules,
 	})
 	leader := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_reconciler_leader",
 		Help: "1 while this reconciler holds the advisory lock and runs the loops."})

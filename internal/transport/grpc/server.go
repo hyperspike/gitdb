@@ -172,6 +172,15 @@ func (s *controlServer) CreateRepo(ctx context.Context, r *nodev1.CreateRepoRequ
 	return &nodev1.CreateRepoResponse{AppliedGeneration: int64(g)}, nil
 }
 
+func (s *controlServer) ScanRepo(ctx context.Context, r *nodev1.ScanRepoRequest) (*nodev1.ScanRepoResponse, error) {
+	res, err := s.h.ScanRepo(ctx, transport.ScanRequest{Repo: transport.RepoID(r.GetRepoId()), Generation: transport.Generation(r.GetGeneration()),
+		Tips: r.GetTips(), Exclude: r.GetExclude(), Full: r.GetFull()})
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.ScanRepoResponse{Findings: findingsToPB(res.Findings), RulesVersion: res.RulesVersion, BlobsScanned: int64(res.Scanned)}, nil
+}
+
 func (s *controlServer) RunMaintenance(ctx context.Context, r *nodev1.RunMaintenanceRequest) (*nodev1.RunMaintenanceResponse, error) {
 	g, err := s.h.RunMaintenance(ctx, transport.RepoID(r.GetRepoId()), maintenanceTaskFromPB(r.GetTask()), transport.Generation(r.GetGeneration()))
 	if err != nil {

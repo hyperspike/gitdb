@@ -271,7 +271,7 @@ func (c *Cluster) startNode(id transport.NodeID, first bool) {
 
 	var cfg config.Node
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN(n.login), "GITDB_NODE_ID="+string(id), "GITDB_DATA_DIR="+n.dataDir,
-		"GITDB_INSTANCE="+string(id))
+		"GITDB_INSTANCE="+string(id), "GITDB_SECRET_FINDING_KEY_FILE="+c.kekFile)
 	var handler transport.NodeServer // nil runs the real node
 	if n.stub != nil {
 		handler = n.stub

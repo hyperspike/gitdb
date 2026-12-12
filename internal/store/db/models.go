@@ -178,6 +178,18 @@ type RouterKey struct {
 	NotAfter      pgtype.Timestamptz
 }
 
+type SecretBypassApproval struct {
+	ID         string
+	OrgID      int64
+	RepoID     int64
+	ApprovedBy int64
+	Note       *string
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	UsedTxid   pgtype.UUID
+	UsedAt     pgtype.Timestamptz
+}
+
 type SecretFinding struct {
 	ID           int64
 	OrgID        int64
@@ -191,8 +203,38 @@ type SecretFinding struct {
 	Path         *string
 	State        string
 	BypassReason *string
-	PrincipalID  int64
+	PrincipalID  *int64
 	CreatedAt    pgtype.Timestamptz
+	Category     string
+	Line         *int32
+	CredentialID *int64
+	ResolvedBy   *int64
+	ResolvedAt   pgtype.Timestamptz
+}
+
+type SecretScanBaseline struct {
+	RepoID       int64
+	OrgID        int64
+	RulesVersion string
+	QueuedAt     pgtype.Timestamptz
+}
+
+type SecretScanQueue struct {
+	ID           int64
+	OrgID        int64
+	RepoID       int64
+	Reason       string
+	Generation   int64
+	Tips         [][]byte
+	Exclude      [][]byte
+	Txid         pgtype.UUID
+	PrincipalID  *int64
+	RulesVersion *string
+	Attempts     int32
+	NextAt       pgtype.Timestamptz
+	LastError    *string
+	CreatedAt    pgtype.Timestamptz
+	DoneAt       pgtype.Timestamptz
 }
 
 type SshRevocation struct {
@@ -221,6 +263,8 @@ type TrustPolicy struct {
 	PrincipalID int64
 	Scope       []byte
 	DisabledAt  pgtype.Timestamptz
+	Description *string
+	CreatedAt   pgtype.Timestamptz
 }
 
 type TrustedIssuer struct {
@@ -232,6 +276,8 @@ type TrustedIssuer struct {
 	PrincipalPattern *string
 	OwnerOrgID       *int64
 	Login            bool
+	AutoProvision    bool
+	DisabledAt       pgtype.Timestamptz
 }
 
 type Txn struct {

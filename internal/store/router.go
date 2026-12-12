@@ -57,7 +57,7 @@ func (s RouterStore) ResolveRepo(ctx context.Context, path string) (router.Repo,
 	return router.Repo{
 		ID: transport.RepoID(r.ID), Org: r.OrgID, Path: r.Path, ObjectFormat: r.ObjectFormat,
 		Generation: transport.Generation(r.Generation), Head: r.Head, ReadOnly: r.ReadOnly,
-		PublicRead: r.PublicRead, Tier: r.Tier,
+		PublicRead: r.PublicRead, Tier: r.Tier, ProtectionLevel: r.ProtectionLevel,
 	}, nil
 }
 
@@ -240,6 +240,9 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 		}
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("store: txn %s is not promoted", req.Tx)
+		}
+		if err := commitSecrets(ctx, tx, req, gen); err != nil {
+			return err
 		}
 		res.Generation = transport.Generation(gen)
 		return failpoint.Inject(ctx, failpoint.RouterCommitLostBefore)

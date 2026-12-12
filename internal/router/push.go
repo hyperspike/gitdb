@@ -248,7 +248,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 
 	// Step 5: policy hooks on the first prepared replica, one retry on another.
 	hres, ok := r.runHooks(ctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
-		ProtectionLevel: "standard", PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path}, prepared)
+		ProtectionLevel: repo.ProtectionLevel, PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path}, prepared)
 	if !ok {
 		r.m.pushes.WithLabelValues("hooks_unavailable").Inc()
 		return failAll(msgRetry)
@@ -283,6 +283,34 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		}
 	}
 
+	// The secret scan's verdict for this repo's protection level (design §11.6, §11.9).
+	block, secrets, err := r.secretVerdict(ctx, repo, req.Options, hres)
+	if err != nil {
+		r.cfg.Log.ErrorContext(ctx, "push: secret verdict", "err", err)
+		return failAll(msgInternal)
+	}
+	if block != "" {
+		r.m.pushes.WithLabelValues("secret_blocked").Inc()
+		var blocked []Finding
+		for _, f := range secrets.Findings {
+			if f.State == FindingBlocked {
+				blocked = append(blocked, f)
+			}
+		}
+		if len(blocked) > 0 {
+			if err := r.cfg.Store.RecordBlockedFindings(ctx, repo, tx, p.ID, blocked); err != nil {
+				r.cfg.Log.WarnContext(ctx, "push: record blocked findings", "err", err)
+			}
+		}
+		return failAll(block)
+	}
+	for _, c := range live {
+		if !isZeroID(c.New) {
+			secrets.Tips = append(secrets.Tips, c.New)
+		}
+	}
+	secrets.Exclude = known
+
 	// Step 6: promote; Q must report PROMOTED.
 	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePromote)); err != nil {
 		return failAll(msgRetry)
@@ -308,7 +336,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforeCommit)); err != nil {
 		return failAll(msgRetry)
 	}
-	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic}
+	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic, Secrets: secrets}
 	for _, c := range live {
 		creq.Commands = append(creq.Commands, CommitCommand{Name: c.Name, Old: nilIfZero(c.Old), New: nilIfZero(c.New)})
 	}
@@ -324,6 +352,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		return failAll(msgForbidden)
 	case errors.Is(err, ErrReadOnly):
 		return failAll(msgReadOnly)
+	case errors.Is(err, ErrBypassApprovalUsed):
+		return failAll("gitdb: the bypass approval was used by another push")
 	case err != nil:
 		// Includes ErrNoOrgContext (F33): internal, never "stale".
 		r.cfg.Log.ErrorContext(ctx, "push: commit", "err", err)

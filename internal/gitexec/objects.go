@@ -171,3 +171,30 @@ func (r *Runner) NewObjects(ctx context.Context, repo string, q *Quarantine, tip
 	}
 	return objs, sc.Err()
 }
+
+// CommitWithObject returns the newest commit reachable from tips but not exclude whose diff
+// adds or removes oid (git log --find-object), or "" when none does. exclude nil means what
+// any ref reaches, as for NewObjects. The secret scan uses it to attribute hits only.
+func (r *Runner) CommitWithObject(ctx context.Context, repo string, q *Quarantine, oid string, tips, exclude []string) (string, error) {
+	if len(tips) == 0 {
+		return "", nil
+	}
+	var in strings.Builder
+	for _, t := range tips {
+		in.WriteString(t + "\n")
+	}
+	args := []string{"log", "--format=%H", "-n", "1", "--find-object=" + oid, "--stdin"}
+	if exclude == nil {
+		args = append(args, "--not", "--all", "--alternate-refs")
+	} else {
+		in.WriteString("--not\n")
+		for _, x := range exclude {
+			in.WriteString(x + "\n")
+		}
+	}
+	out, err := r.Output(ctx, Cmd{Dir: repo, Env: q.env(), Class: Bulk, Stdin: strings.NewReader(in.String()), Args: args})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
