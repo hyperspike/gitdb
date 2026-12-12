@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **Not started** · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (M1.N1 done) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -19,6 +19,20 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-ove
 - Typed helpers for every command the design uses: `index-pack`, `rev-list`, `update-ref --stdin`, `upload-pack`, `for-each-ref`, `cat-file --batch-check`.
 - At startup: check `git --version` ≥ 2.45 and that reftable is supported.
 - Test: in a repo whose config sets `core.fsyncMethod=writeout-only` and `core.fsync=none`, `git config --show-origin core.fsync` and `core.fsyncMethod`, run through `gitexec`, report `all` and `fsync` from `command line:`.
+
+*As built:* `gitexec.New` checks the version and probes `git init --ref-format=reftable`. `Runner.Run` builds the environment from scratch:
+- PATH is the only variable from the node's environment;
+- HOME and XDG_CONFIG_HOME point at a private directory, and `GIT_CONFIG_NOSYSTEM=1` and `LC_ALL=C` are set;
+- the pinned `GIT_CONFIG_*` keys are always added;
+- callers may add only the quarantine variables and `GIT_PROTOCOL`;
+- `-c`, `-c<kv>` and `--config-env` of any `core.fsync*` key are refused.
+
+Each git runs in its own process group, so a timeout kills its children too. Stdin goes through a pipe `gitexec` owns, so a caller's reader that never returns can't hang `Run` once git is dead (os/exec waits for its own stdin copier). Stderr is kept up to 64 KiB. The cgroup per class is entered at fork with `CgroupFD`, so the process is never briefly outside it; without one, Bulk and Maintenance run under `nice`/`ionice`. Helpers: `Init`, `ConfigSet`/`ConfigGet`, `IndexPack`, `CheckConnectivity`, `UpdateRefs` (start/prepare/commit), `ForEachRef`, `Missing` (cat-file batch-check), `UploadPack`. `TestQuarantineRoundTrip` covers:
+- a thin pack, with its base found through the alternate;
+- the repo's `objects/` left untouched by index-pack;
+- objects invisible to the repo until promoted;
+- an atomic multi-ref update, and a stale update that fails as a whole;
+- an incomplete pack, which is refused. `--strict` already catches a pack missing its tree; the rev-list check catches tips the pack lacks.
 
 #### M1.N2 Repo creation and layout
 

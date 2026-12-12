@@ -1,0 +1,175 @@
+package gitexec
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+// Ref is one ref and the object it points at, as hex.
+type Ref struct {
+	Name, OID string
+}
+
+// RefUpdate is one command of an update-ref transaction. An empty Old means the ref must not
+// exist; an empty New deletes it.
+type RefUpdate struct {
+	Name, Old, New string
+}
+
+// Quarantine directs object writes to Dir while reading existing objects from Alternates
+// (design §5.1 step 4).
+type Quarantine struct {
+	Dir        string
+	Alternates []string
+}
+
+func (q *Quarantine) env() []string {
+	if q == nil {
+		return nil
+	}
+	env := []string{"GIT_OBJECT_DIRECTORY=" + q.Dir}
+	if len(q.Alternates) > 0 {
+		env = append(env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strings.Join(q.Alternates, ":"))
+	}
+	return env
+}
+
+// Init creates a bare reftable repo at dir.
+func (r *Runner) Init(ctx context.Context, dir, objectFormat string) error {
+	return r.Run(ctx, Cmd{Args: []string{"init", "-q", "--bare", "--ref-format=reftable", "--object-format=" + objectFormat, dir}})
+}
+
+// ConfigSet sets a repo config key.
+func (r *Runner) ConfigSet(ctx context.Context, repo, key, value string) error {
+	return r.Run(ctx, Cmd{Dir: repo, Args: []string{"config", key, value}})
+}
+
+// ConfigGet reads a config key as git sees it from repo (with origin when showOrigin).
+func (r *Runner) ConfigGet(ctx context.Context, repo, key string, showOrigin bool) (string, error) {
+	args := []string{"config"}
+	if showOrigin {
+		args = append(args, "--show-origin")
+	}
+	out, err := r.Output(ctx, Cmd{Dir: repo, Args: append(args, "--get", key)})
+	return strings.TrimSpace(string(out)), err
+}
+
+// IndexPack reads a pack from in into the quarantine with --strict --fix-thin and returns
+// the pack's checksum (the name index-pack gives it).
+func (r *Runner) IndexPack(ctx context.Context, repo string, q *Quarantine, in io.Reader, maxInput int64) (string, error) {
+	args := []string{"index-pack", "--strict", "--fix-thin", "--stdin"}
+	if maxInput > 0 {
+		args = append(args, "--max-input-size="+strconv.FormatInt(maxInput, 10))
+	}
+	out, err := r.Output(ctx, Cmd{Dir: repo, Env: q.env(), Args: args, Stdin: in, Class: Bulk})
+	if err != nil {
+		return "", err
+	}
+	// "pack\t<hash>\n" (or "keep\t<hash>\n").
+	f := strings.Fields(string(out))
+	if len(f) != 2 {
+		return "", fmt.Errorf("gitexec: unexpected index-pack output %q", out)
+	}
+	return f[1], nil
+}
+
+// CheckConnectivity verifies every object reachable from tips exists, stopping at objects
+// reachable from the repo's existing refs. It is git receive-pack's own check (design §5.1).
+func (r *Runner) CheckConnectivity(ctx context.Context, repo string, q *Quarantine, tips []string) error {
+	if len(tips) == 0 {
+		return nil
+	}
+	in := strings.Join(tips, "\n") + "\n"
+	return r.Run(ctx, Cmd{Dir: repo, Env: q.env(), Class: Bulk, Stdin: strings.NewReader(in),
+		Args: []string{"rev-list", "--objects", "--stdin", "--not", "--all", "--alternate-refs", "--quiet"}})
+}
+
+// UpdateRefs applies updates in one transaction (start/prepare/commit). With reftable this is
+// atomic: either every ref moves or none does.
+func (r *Runner) UpdateRefs(ctx context.Context, repo string, updates []RefUpdate, zero string) error {
+	var b strings.Builder
+	b.WriteString("start\n")
+	for _, u := range updates {
+		switch {
+		case u.New == "" || u.New == zero:
+			fmt.Fprintf(&b, "delete %s %s\n", u.Name, orZero(u.Old, zero))
+		case u.Old == "" || u.Old == zero:
+			fmt.Fprintf(&b, "create %s %s\n", u.Name, u.New)
+		default:
+			fmt.Fprintf(&b, "update %s %s %s\n", u.Name, u.New, u.Old)
+		}
+	}
+	b.WriteString("prepare\ncommit\n")
+	return r.Run(ctx, Cmd{Dir: repo, Stdin: strings.NewReader(b.String()), Args: []string{"update-ref", "--stdin"}})
+}
+
+func orZero(s, zero string) string {
+	if s == "" {
+		return zero
+	}
+	return s
+}
+
+// ForEachRef lists every ref.
+func (r *Runner) ForEachRef(ctx context.Context, repo string) ([]Ref, error) {
+	out, err := r.Output(ctx, Cmd{Dir: repo, Args: []string{"for-each-ref", "--format=%(objectname) %(refname)"}})
+	if err != nil {
+		return nil, err
+	}
+	var refs []Ref
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		oid, name, ok := strings.Cut(sc.Text(), " ")
+		if !ok {
+			return nil, fmt.Errorf("gitexec: unexpected for-each-ref line %q", sc.Text())
+		}
+		refs = append(refs, Ref{Name: name, OID: oid})
+	}
+	return refs, sc.Err()
+}
+
+// Missing returns which of oids the repo (or the quarantine) doesn't have.
+func (r *Runner) Missing(ctx context.Context, repo string, q *Quarantine, oids []string) ([]string, error) {
+	if len(oids) == 0 {
+		return nil, nil
+	}
+	out, err := r.Output(ctx, Cmd{Dir: repo, Env: q.env(), Stdin: strings.NewReader(strings.Join(oids, "\n") + "\n"),
+		Args: []string{"cat-file", "--batch-check=%(objectname)"}})
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		if oid, ok := strings.CutSuffix(sc.Text(), " missing"); ok {
+			missing = append(missing, oid)
+		}
+	}
+	return missing, sc.Err()
+}
+
+// UploadPack runs git upload-pack --stateless-rpc for one HTTP request (design §6). With
+// advertise it writes the ref advertisement (v0) or capabilities (v2) instead.
+func (r *Runner) UploadPack(ctx context.Context, repo, gitProtocol string, advertise bool, in io.Reader, out io.Writer) error {
+	args := []string{"upload-pack", "--stateless-rpc", "--strict"}
+	if advertise {
+		args = append(args, "--advertise-refs")
+	}
+	var env []string
+	if gitProtocol != "" {
+		env = append(env, "GIT_PROTOCOL="+gitProtocol)
+	}
+	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Args: append(args, ".")})
+}
+
+// IsExit reports whether err is a git process that exited with code.
+func IsExit(err error, code int) bool {
+	var e *Error
+	return errors.As(err, &e) && e.ExitCode == code
+}
