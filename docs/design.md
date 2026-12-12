@@ -540,20 +540,24 @@ type NodeClient interface {
     // Control plane: small, idempotent, fenced by txid or generation.
     Promote(ctx context.Context, repo RepoID, tx TxID) error
     Abort(ctx context.Context, repo RepoID, tx TxID) error
-    Apply(ctx context.Context, repo RepoID, gen Generation) error
-    Heal(ctx context.Context, repo RepoID, target Generation, sibling NodeID) error
-    RunHooks(ctx context.Context, repo RepoID, tx TxID) (HookResult, error)
+    Apply(ctx context.Context, repo RepoID, gen Generation) (Generation, error)
+    Heal(ctx context.Context, repo RepoID, target Generation, sibling NodeID) (Generation, error)
+    RunHooks(ctx context.Context, req HookRequest) (HookResult, error)
+    CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) error
+    RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) error
 
     // Bulk plane: raw byte streams, so the transport never re-frames packs.
-    Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error) // write pack, then Close() returns PREPARED
-    UploadPack(ctx context.Context, repo RepoID) (io.ReadWriteCloser, error)
-    InternalFetch(ctx context.Context, repo RepoID) (io.ReadWriteCloser, error)
+    Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error) // write pack, then CloseAndVerify returns PREPARED
+    UploadPack(ctx context.Context, hdr UploadPackHeader) (io.ReadWriteCloser, error)
+    InternalFetch(ctx context.Context, hdr InternalFetchHeader) (io.ReadWriteCloser, error)
 }
 
 type PackWriter interface {
-    io.Writer
+    io.Writer                  // sends a copy
+    WriteChunk(c Chunk) error  // sends a pooled, ref-counted chunk without copying it
     // CloseAndVerify ends the stream and waits for the node's verdict.
     CloseAndVerify() (Prepared, error)
+    Abort()
 }
 ```
 

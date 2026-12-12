@@ -1,0 +1,315 @@
+package grpc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+
+	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// ClientOptions configures the connections to every node.
+type ClientOptions struct {
+	// TLS is the client's mTLS credentials; nil dials without TLS (tests and the in-process
+	// cluster only).
+	TLS credentials.TransportCredentials
+	// ControlTimeout bounds every control RPC whose context has no earlier deadline
+	// (control_rpc_timeout, design §13).
+	ControlTimeout time.Duration
+	// Flow-control windows of the bulk connections (bulk_stream_window, bulk_conn_window).
+	BulkStreamWindow, BulkConnWindow int32
+	// Extra dial options for both connections, e.g. telemetry interceptors.
+	DialOptions []grpc.DialOption
+}
+
+// Dialer returns a transport.Dialer that opens two ClientConns per node: control and bulk,
+// to the node's two listeners (design §10.1–§10.2), so control RPCs never queue behind bulk
+// bytes.
+func Dialer(o ClientOptions) transport.Dialer {
+	return func(a transport.NodeAddr) (transport.NodeClient, error) { return Dial(a, o) }
+}
+
+// Dial connects to one node.
+func Dial(a transport.NodeAddr, o ClientOptions) (*Client, error) {
+	creds := o.TLS
+	if creds == nil {
+		creds = insecure.NewCredentials()
+	}
+	base := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, o.DialOptions...)
+	ctrl, err := grpc.NewClient(a.ControlAddr, base...)
+	if err != nil {
+		return nil, fmt.Errorf("dial %s control: %w", a.ID, err)
+	}
+	bulkOpts := append(base,
+		grpc.WithInitialWindowSize(o.BulkStreamWindow),
+		grpc.WithInitialConnWindowSize(o.BulkConnWindow),
+		grpc.WithDefaultCallOptions(grpc.ForceCodecV2(newBulkCodec())),
+	)
+	bulk, err := grpc.NewClient(a.BulkAddr, bulkOpts...)
+	if err != nil {
+		_ = ctrl.Close()
+		return nil, fmt.Errorf("dial %s bulk: %w", a.ID, err)
+	}
+	return &Client{
+		id: a.ID, ctrlConn: ctrl, bulkConn: bulk, timeout: o.ControlTimeout,
+		ctrl: nodev1.NewControlServiceClient(ctrl), bulk: nodev1.NewBulkServiceClient(bulk),
+	}, nil
+}
+
+// Client is the gRPC transport.NodeClient.
+type Client struct {
+	id                 transport.NodeID
+	ctrlConn, bulkConn *grpc.ClientConn
+	ctrl               nodev1.ControlServiceClient
+	bulk               nodev1.BulkServiceClient
+	timeout            time.Duration
+}
+
+var _ transport.NodeClient = (*Client)(nil)
+
+// ID implements transport.NodeClient.
+func (c *Client) ID() transport.NodeID { return c.id }
+
+// Close implements transport.NodeClient.
+func (c *Client) Close() error { return errors.Join(c.ctrlConn.Close(), c.bulkConn.Close()) }
+
+func (c *Client) ctx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.timeout <= 0 {
+		return ctx, func() {}
+	}
+	if d, ok := ctx.Deadline(); ok && time.Until(d) <= c.timeout {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, c.timeout)
+}
+
+// wrap maps gRPC errors to transport errors: unreachable or timed-out nodes are
+// transport.ErrUnavailable, so callers never inspect gRPC codes.
+func (c *Client) wrap(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded:
+		return fmt.Errorf("%s %s: %w: %w", c.id, op, transport.ErrUnavailable, err)
+	case codes.Canceled:
+		return fmt.Errorf("%s %s: %w: %w", c.id, op, context.Canceled, err)
+	}
+	return fmt.Errorf("%s %s: %w", c.id, op, err)
+}
+
+// Promote implements transport.NodeClient.
+func (c *Client) Promote(ctx context.Context, repo transport.RepoID, tx transport.TxID) error {
+	ctx, cancel := c.ctx(ctx)
+	defer cancel()
+	r, err := c.ctrl.Promote(ctx, &nodev1.PromoteRequest{RepoId: int64(repo), Txid: tx[:]})
+	if err != nil {
+		return c.wrap("promote", err)
+	}
+	if r.State != nodev1.TxnState_TXN_STATE_PROMOTED {
+		return fmt.Errorf("%s promote %s: node reports %s", c.id, tx, r.State)
+	}
+	return nil
+}
+
+// Abort implements transport.NodeClient. Aborting an unknown transaction succeeds.
+func (c *Client) Abort(ctx context.Context, repo transport.RepoID, tx transport.TxID) error {
+	ctx, cancel := c.ctx(ctx)
+	defer cancel()
+	_, err := c.ctrl.Abort(ctx, &nodev1.AbortRequest{RepoId: int64(repo), Txid: tx[:]})
+	return c.wrap("abort", err)
+}
+
+// Apply implements transport.NodeClient.
+func (c *Client) Apply(ctx context.Context, repo transport.RepoID, gen transport.Generation) (transport.Generation, error) {
+	ctx, cancel := c.ctx(ctx)
+	defer cancel()
+	r, err := c.ctrl.Apply(ctx, &nodev1.ApplyRequest{RepoId: int64(repo), Generation: int64(gen)})
+	if err != nil {
+		return 0, c.wrap("apply", err)
+	}
+	return transport.Generation(r.AppliedGeneration), nil
+}
+
+// Heal implements transport.NodeClient.
+func (c *Client) Heal(ctx context.Context, repo transport.RepoID, target transport.Generation, sibling transport.NodeID) (transport.Generation, error) {
+	ctx, cancel := c.ctx(ctx)
+	defer cancel()
+	r, err := c.ctrl.Heal(ctx, &nodev1.HealRequest{RepoId: int64(repo), TargetGeneration: int64(target), SiblingHint: string(sibling)})
+	if err != nil {
+		return 0, c.wrap("heal", err)
+	}
+	return transport.Generation(r.AppliedGeneration), nil
+}
+
+// RunHooks implements transport.NodeClient.
+func (c *Client) RunHooks(ctx context.Context, req transport.HookRequest) (transport.HookResult, error) {
+	ctx, cancel := c.ctx(ctx)
+	defer cancel()
+	r, err := c.ctrl.RunHooks(ctx, hookRequestToPB(req))
+	if err != nil {
+		return transport.HookResult{}, c.wrap("run hooks", err)
+	}
+	return hookResultFromPB(r), nil
+}
+
+// CreateRepo implements transport.NodeClient.
+func (c *Client) CreateRepo(ctx context.Context, repo transport.RepoID, objectFormat string, pool int64) error {
+	ctx, cancel := c.ctx(ctx)
+	defer cancel()
+	_, err := c.ctrl.CreateRepo(ctx, &nodev1.CreateRepoRequest{RepoId: int64(repo), ObjectFormat: objectFormatToPB(objectFormat), PoolId: pool})
+	return c.wrap("create repo", err)
+}
+
+// RunMaintenance implements transport.NodeClient. Maintenance can take far longer than a
+// control RPC, so only the caller's deadline applies.
+func (c *Client) RunMaintenance(ctx context.Context, repo transport.RepoID, task transport.MaintenanceTask, gen transport.Generation) error {
+	_, err := c.ctrl.RunMaintenance(ctx, &nodev1.RunMaintenanceRequest{
+		RepoId: int64(repo), Task: maintenanceTaskToPB(task), Generation: int64(gen)})
+	return c.wrap("run maintenance", err)
+}
+
+// Prepare implements transport.NodeClient.
+func (c *Client) Prepare(ctx context.Context, hdr transport.PrepareHeader) (transport.PackWriter, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	stream, err := c.bulk.Prepare(ctx)
+	if err != nil {
+		cancel()
+		return nil, c.wrap("prepare", err)
+	}
+	first := &nodev1.PrepareRequest{Frame: &nodev1.PrepareRequest_Header{Header: prepareHeaderToPB(hdr)}}
+	if err := stream.SendMsg(first); err != nil {
+		cancel()
+		return nil, c.wrap("prepare", err)
+	}
+	return &packWriter{c: c, stream: stream, cancel: cancel}, nil
+}
+
+type packWriter struct {
+	c      *Client
+	stream grpc.ClientStreamingClient[nodev1.PrepareRequest, nodev1.PrepareResponse]
+	cancel context.CancelFunc
+}
+
+func (w *packWriter) Write(p []byte) (int, error) {
+	// The codec references data until it is written, so send a copy: io.Writer callers may
+	// reuse p as soon as Write returns.
+	if err := w.stream.SendMsg(&outFrame{field: 2, data: append([]byte(nil), p...)}); err != nil {
+		return 0, w.sendErr(err)
+	}
+	return len(p), nil
+}
+
+func (w *packWriter) WriteChunk(ch transport.Chunk) error {
+	ch.Retain() // released by the codec once gRPC has written the bytes
+	if err := w.stream.SendMsg(&outFrame{field: 2, data: ch.Bytes(), chunk: ch}); err != nil {
+		return w.sendErr(err)
+	}
+	return nil
+}
+
+// sendErr returns the stream's real status: SendMsg reports io.EOF when the server ended the
+// stream, and the reason comes from RecvMsg.
+func (w *packWriter) sendErr(err error) error {
+	if errors.Is(err, io.EOF) {
+		_, err = w.stream.CloseAndRecv()
+	}
+	return w.c.wrap("prepare", err)
+}
+
+func (w *packWriter) CloseAndVerify() (transport.Prepared, error) {
+	defer w.cancel()
+	r, err := w.stream.CloseAndRecv()
+	if err != nil {
+		return transport.Prepared{}, w.c.wrap("prepare", err)
+	}
+	return transport.Prepared{SHA256: r.InputSha256, Size: r.Size}, nil
+}
+
+func (w *packWriter) Abort() { w.cancel() }
+
+// UploadPack implements transport.NodeClient.
+func (c *Client) UploadPack(ctx context.Context, hdr transport.UploadPackHeader) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	s, err := c.bulk.UploadPack(ctx)
+	if err == nil {
+		err = s.SendMsg(&nodev1.UploadPackRequest{Frame: &nodev1.UploadPackRequest_Header{Header: &nodev1.UploadPackHeader{
+			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, MinGeneration: int64(hdr.MinGeneration)}}})
+	}
+	if err != nil {
+		cancel()
+		return nil, c.wrap("upload-pack", err)
+	}
+	return &pipe{c: c, op: "upload-pack", s: s, cancel: cancel}, nil
+}
+
+// InternalFetch implements transport.NodeClient.
+func (c *Client) InternalFetch(ctx context.Context, hdr transport.InternalFetchHeader) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	s, err := c.bulk.InternalFetch(ctx)
+	if err == nil {
+		err = s.SendMsg(&nodev1.InternalFetchRequest{Frame: &nodev1.InternalFetchRequest_Header{Header: &nodev1.InternalFetchHeader{
+			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, Requester: string(hdr.Requester)}}})
+	}
+	if err != nil {
+		cancel()
+		return nil, c.wrap("internal-fetch", err)
+	}
+	return &pipe{c: c, op: "internal-fetch", s: s, cancel: cancel}, nil
+}
+
+// pipe adapts a bidirectional bulk stream to io.ReadWriteCloser. Close ends the sending side;
+// keep reading until io.EOF to get the node's result. Cancel the context to abandon it.
+type pipe struct {
+	c      *Client
+	op     string
+	s      grpc.ClientStream
+	cancel context.CancelFunc
+	in     inFrame
+	rest   []byte
+	once   sync.Once
+}
+
+func (p *pipe) Write(b []byte) (int, error) {
+	if err := p.s.SendMsg(&outFrame{field: 2, data: append([]byte(nil), b...)}); err != nil {
+		if errors.Is(err, io.EOF) {
+			return 0, io.ErrClosedPipe
+		}
+		return 0, p.c.wrap(p.op, err)
+	}
+	return len(b), nil
+}
+
+func (p *pipe) Read(b []byte) (int, error) {
+	for len(p.rest) == 0 {
+		p.in.free()
+		p.in = inFrame{field: 1}
+		if err := p.s.RecvMsg(&p.in); err != nil {
+			p.cancel()
+			if errors.Is(err, io.EOF) {
+				return 0, io.EOF
+			}
+			return 0, p.c.wrap(p.op, err)
+		}
+		p.rest = p.in.data
+	}
+	n := copy(b, p.rest)
+	p.rest = p.rest[n:]
+	return n, nil
+}
+
+func (p *pipe) Close() error {
+	var err error
+	p.once.Do(func() { err = p.s.CloseSend() })
+	return err
+}

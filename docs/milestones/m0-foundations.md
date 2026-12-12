@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.5, M0.8, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.6, M0.8, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -89,6 +89,8 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - Server-side helpers in `internal/node` for the two listeners. In M0 they serve stub handlers that record calls.
 
 **Done when** a testcluster test round-trips every RPC against the stubs, and a 1 GiB `Prepare` stream reaches 3 stub nodes with matching hashes.
+
+*As built:* the gRPC servers live in `internal/transport/grpc` (`NewServer` serves a `transport.NodeServer` on the two listeners), because depguard keeps gRPC out of `internal/node`. `internal/node.Stub` is the recording stub. `PackWriter.WriteChunk(transport.Chunk)` is the zero-copy path. The bulk codec hands gRPC the chunk wrapped in a `mem.Buffer` whose pool `Put` releases the codec's reference once the bytes are written. Unreachable and timed-out nodes surface as `transport.ErrUnavailable`. Control calls get `control_rpc_timeout` unless the caller's deadline is sooner. `RunMaintenance` gets only the caller's deadline. mTLS is TLS 1.3 with required client certificates. The tests generate their certs in Go, so `make test` needs no openssl. Both done-when checks pass today as direct loopback tests (every RPC over mTLS; 1 GiB to 3 nodes, about 0.7 s on an M-series laptop, with every chunk reference released). They move onto testcluster in M0.10.
 
 ### M0.7 Tee
 

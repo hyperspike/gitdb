@@ -1,0 +1,186 @@
+package transport
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"io"
+)
+
+// NodeID names a storage node (nodes.id).
+type NodeID string
+
+// RepoID is repos.id.
+type RepoID int64
+
+// Generation is a repo's committed generation (repos.generation).
+type Generation int64
+
+// TxID is a push transaction id (txns.id), a UUID.
+type TxID [16]byte
+
+func (t TxID) String() string { return hex.EncodeToString(t[:]) }
+
+// Command is one ref update. A nil Old or New is git's zero OID: create or delete.
+type Command struct {
+	Name     string
+	Old, New []byte
+}
+
+// PrepareHeader starts a Prepare stream (design §5.1 step 4).
+type PrepareHeader struct {
+	Repo         RepoID
+	Tx           TxID
+	Commands     []Command
+	ObjectFormat string // "sha1" or "sha256"
+	MaxInputSize int64
+}
+
+// Prepared is a node's PREPARED reply: the hash and size of the bytes it received.
+type Prepared struct {
+	SHA256 []byte
+	Size   int64
+}
+
+// TxnState is a transaction's state on one node.
+type TxnState int
+
+// Transaction states on a node.
+const (
+	TxnUnknown TxnState = iota + 1 // no quarantine: never prepared, aborted or swept
+	TxnPrepared
+	TxnPromoted
+	TxnAborted
+)
+
+// HookRequest asks the hook runner to check a prepared quarantine (design §5.1 step 5).
+type HookRequest struct {
+	Repo            RepoID
+	Tx              TxID
+	Commands        []Command
+	BlockForce      []string // refs whose rules block non-fast-forward updates
+	ProtectionLevel string   // standard, restricted, regulated
+	KnownTips       [][]byte
+}
+
+// HookResult is the hook runner's verdict. No rejections means every command passed.
+type HookResult struct {
+	Rejections  []HookRejection
+	Findings    []SecretFinding
+	ScanSkipped bool
+}
+
+// HookRejection rejects one ref, or the whole push when Ref is empty.
+type HookRejection struct {
+	Ref, Reason, Message string
+}
+
+// SecretFinding is a secret-scan hit (design §11.9). Never carries the secret.
+type SecretFinding struct {
+	RuleID      string
+	Fingerprint []byte
+	BlobOID     []byte
+	CommitOID   []byte
+	Path        string
+}
+
+// MaintenanceTask is one maintenance job (design §8).
+type MaintenanceTask int
+
+// Maintenance tasks.
+const (
+	MaintGeometricRepack MaintenanceTask = iota + 1
+	MaintFullRepack
+	MaintCommitGraph
+	MaintPrune
+	MaintPackRefs
+)
+
+// UploadPackHeader starts an UploadPack stream (design §6).
+type UploadPackHeader struct {
+	Repo          RepoID
+	GitProtocol   string // the client's GIT_PROTOCOL, e.g. "version=2"
+	MinGeneration Generation
+}
+
+// InternalFetchHeader starts an InternalFetch stream (design §7).
+type InternalFetchHeader struct {
+	Repo        RepoID
+	GitProtocol string
+	Requester   NodeID
+}
+
+// NodeClient is everything callers need from a storage node (design §10.2). Implementations:
+// grpc (v1), and the faulty decorator for tests. Router, reconciler and node code depend on
+// this, never on gRPC types.
+//
+// Control-plane calls are small, idempotent and fenced by txid or generation: a duplicate
+// returns the same result. Bulk-plane calls are raw byte streams.
+type NodeClient interface {
+	ID() NodeID
+
+	Promote(ctx context.Context, repo RepoID, tx TxID) error
+	Abort(ctx context.Context, repo RepoID, tx TxID) error
+	Apply(ctx context.Context, repo RepoID, gen Generation) (Generation, error)
+	Heal(ctx context.Context, repo RepoID, target Generation, sibling NodeID) (Generation, error)
+	RunHooks(ctx context.Context, req HookRequest) (HookResult, error)
+	CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) error
+	RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) error
+
+	// Prepare opens a pack stream. Write or WriteChunk the pack, then CloseAndVerify.
+	Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error)
+	UploadPack(ctx context.Context, hdr UploadPackHeader) (io.ReadWriteCloser, error)
+	InternalFetch(ctx context.Context, hdr InternalFetchHeader) (io.ReadWriteCloser, error)
+
+	// Close releases the client's connections.
+	Close() error
+}
+
+// Chunk is a reference-counted, pooled buffer (implemented by internal/tee). A transport that
+// takes a reference releases it once the bytes have been sent, so a chunk is never copied per
+// replica.
+type Chunk interface {
+	Bytes() []byte
+	Retain()
+	Release()
+}
+
+// PackWriter streams a pack to one node.
+type PackWriter interface {
+	// Write sends a copy of p.
+	io.Writer
+	// WriteChunk sends c without copying. It takes its own reference and releases it when the
+	// bytes have left the process (or the stream fails); the caller keeps its reference.
+	WriteChunk(c Chunk) error
+	// CloseAndVerify ends the stream and waits for the node's verdict.
+	CloseAndVerify() (Prepared, error)
+	// Abort cancels the stream; the node discards the quarantine.
+	Abort()
+}
+
+// NodeServer is what a storage node implements; transport/grpc serves it on the node's two
+// listeners. Control methods return the node's resulting state so that duplicates succeed.
+type NodeServer interface {
+	Promote(ctx context.Context, repo RepoID, tx TxID) (TxnState, error)
+	Abort(ctx context.Context, repo RepoID, tx TxID) (TxnState, error)
+	Apply(ctx context.Context, repo RepoID, gen Generation) (Generation, error)
+	Heal(ctx context.Context, repo RepoID, target Generation, sibling NodeID) (Generation, error)
+	RunHooks(ctx context.Context, req HookRequest) (HookResult, error)
+	CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) (Generation, error)
+	RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) (Generation, error)
+
+	// Prepare consumes the pack from body and returns PREPARED.
+	Prepare(ctx context.Context, hdr PrepareHeader, body io.Reader) (Prepared, error)
+	// UploadPack and InternalFetch serve a git protocol exchange over rw.
+	UploadPack(ctx context.Context, hdr UploadPackHeader, rw io.ReadWriter) error
+	InternalFetch(ctx context.Context, hdr InternalFetchHeader, rw io.ReadWriter) error
+}
+
+// Errors common to every transport. Callers test with errors.Is.
+var (
+	// ErrUnavailable means the node could not be reached or didn't answer in time. Retry on
+	// another node, or later.
+	ErrUnavailable = errors.New("transport: node unavailable")
+	// ErrUnknownNode means the registry has no client for the node.
+	ErrUnknownNode = errors.New("transport: unknown node")
+)

@@ -1,0 +1,290 @@
+package grpc
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+
+	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// ServerOptions configures a node's two gRPC servers.
+type ServerOptions struct {
+	// TLS is the node's mTLS server credentials; nil serves without TLS (tests only).
+	TLS credentials.TransportCredentials
+	// Flow-control windows of the bulk server.
+	BulkStreamWindow, BulkConnWindow int32
+	// Extra options for both servers, e.g. telemetry interceptors.
+	Options []grpc.ServerOption
+}
+
+// Server is a node's control and bulk gRPC servers, each on its own listener (design §10.1):
+// splitting only the client connections isn't enough, because a shared server process is the
+// next place a control RPC can queue behind bulk work.
+type Server struct {
+	Control *grpc.Server
+	Bulk    *grpc.Server
+}
+
+// NewServer serves h.
+func NewServer(h transport.NodeServer, o ServerOptions) *Server {
+	base := append([]grpc.ServerOption(nil), o.Options...)
+	if o.TLS != nil {
+		base = append(base, grpc.Creds(o.TLS))
+	}
+	ctrl := grpc.NewServer(base...)
+	nodev1.RegisterControlServiceServer(ctrl, &controlServer{h: h})
+
+	bulkOpts := append(base, grpc.ForceServerCodecV2(newBulkCodec()))
+	if o.BulkStreamWindow > 0 {
+		bulkOpts = append(bulkOpts, grpc.InitialWindowSize(o.BulkStreamWindow))
+	}
+	if o.BulkConnWindow > 0 {
+		bulkOpts = append(bulkOpts, grpc.InitialConnWindowSize(o.BulkConnWindow))
+	}
+	bulk := grpc.NewServer(bulkOpts...)
+	nodev1.RegisterBulkServiceServer(bulk, &bulkServer{h: h})
+	return &Server{Control: ctrl, Bulk: bulk}
+}
+
+// Serve serves both listeners until one fails or both are stopped.
+func (s *Server) Serve(control, bulk net.Listener) error {
+	errc := make(chan error, 2)
+	go func() { errc <- s.Control.Serve(control) }()
+	go func() { errc <- s.Bulk.Serve(bulk) }()
+	err := <-errc
+	s.Stop()
+	return errors.Join(err, <-errc)
+}
+
+// GracefulStop stops accepting RPCs and waits for running ones.
+func (s *Server) GracefulStop() {
+	s.Control.GracefulStop()
+	s.Bulk.GracefulStop()
+}
+
+// Stop closes every connection now.
+func (s *Server) Stop() {
+	s.Control.Stop()
+	s.Bulk.Stop()
+}
+
+// toStatus maps a handler error to a gRPC status, so that transport errors survive the hop.
+func toStatus(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, transport.ErrUnavailable):
+		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error())
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, err.Error())
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return status.Error(codes.Unknown, err.Error())
+}
+
+func badTxID() error { return status.Error(codes.InvalidArgument, "txid must be 16 bytes") }
+
+type controlServer struct {
+	nodev1.UnimplementedControlServiceServer
+	h transport.NodeServer
+}
+
+func (s *controlServer) Promote(ctx context.Context, r *nodev1.PromoteRequest) (*nodev1.PromoteResponse, error) {
+	tx, ok := txidFromPB(r.GetTxid())
+	if !ok {
+		return nil, badTxID()
+	}
+	st, err := s.h.Promote(ctx, transport.RepoID(r.GetRepoId()), tx)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.PromoteResponse{State: txnStateToPB(st)}, nil
+}
+
+func (s *controlServer) Abort(ctx context.Context, r *nodev1.AbortRequest) (*nodev1.AbortResponse, error) {
+	tx, ok := txidFromPB(r.GetTxid())
+	if !ok {
+		return nil, badTxID()
+	}
+	st, err := s.h.Abort(ctx, transport.RepoID(r.GetRepoId()), tx)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.AbortResponse{State: txnStateToPB(st)}, nil
+}
+
+func (s *controlServer) Apply(ctx context.Context, r *nodev1.ApplyRequest) (*nodev1.ApplyResponse, error) {
+	g, err := s.h.Apply(ctx, transport.RepoID(r.GetRepoId()), transport.Generation(r.GetGeneration()))
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.ApplyResponse{AppliedGeneration: int64(g)}, nil
+}
+
+func (s *controlServer) Heal(ctx context.Context, r *nodev1.HealRequest) (*nodev1.HealResponse, error) {
+	g, err := s.h.Heal(ctx, transport.RepoID(r.GetRepoId()), transport.Generation(r.GetTargetGeneration()), transport.NodeID(r.GetSiblingHint()))
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.HealResponse{AppliedGeneration: int64(g)}, nil
+}
+
+func (s *controlServer) RunHooks(ctx context.Context, r *nodev1.RunHooksRequest) (*nodev1.RunHooksResponse, error) {
+	tx, ok := txidFromPB(r.GetTxid())
+	if !ok {
+		return nil, badTxID()
+	}
+	res, err := s.h.RunHooks(ctx, transport.HookRequest{
+		Repo: transport.RepoID(r.GetRepoId()), Tx: tx, Commands: commandsFromPB(r.GetCommands()),
+		BlockForce: r.GetBlockForce(), ProtectionLevel: protectionFromPB(r.GetProtectionLevel()), KnownTips: r.GetKnownTips(),
+	})
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return hookResultToPB(res), nil
+}
+
+func (s *controlServer) CreateRepo(ctx context.Context, r *nodev1.CreateRepoRequest) (*nodev1.CreateRepoResponse, error) {
+	g, err := s.h.CreateRepo(ctx, transport.RepoID(r.GetRepoId()), objectFormatFromPB(r.GetObjectFormat()), r.GetPoolId())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.CreateRepoResponse{AppliedGeneration: int64(g)}, nil
+}
+
+func (s *controlServer) RunMaintenance(ctx context.Context, r *nodev1.RunMaintenanceRequest) (*nodev1.RunMaintenanceResponse, error) {
+	g, err := s.h.RunMaintenance(ctx, transport.RepoID(r.GetRepoId()), maintenanceTaskFromPB(r.GetTask()), transport.Generation(r.GetGeneration()))
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.RunMaintenanceResponse{AppliedGeneration: int64(g)}, nil
+}
+
+type bulkServer struct {
+	nodev1.UnimplementedBulkServiceServer
+	h transport.NodeServer
+}
+
+// frameReader reads the data frames of a stream as an io.Reader.
+type frameReader struct {
+	s    grpc.ServerStream
+	in   inFrame
+	rest []byte
+	eof  bool
+}
+
+func (r *frameReader) Read(b []byte) (int, error) {
+	for len(r.rest) == 0 {
+		if r.eof {
+			return 0, io.EOF
+		}
+		r.in.free()
+		r.in = inFrame{field: 2}
+		if err := r.s.RecvMsg(&r.in); err != nil {
+			if errors.Is(err, io.EOF) {
+				r.eof = true
+				return 0, io.EOF
+			}
+			return 0, err
+		}
+		if !r.in.isData {
+			return 0, status.Error(codes.InvalidArgument, "bulk stream: header after data")
+		}
+		r.rest = r.in.data
+	}
+	n := copy(b, r.rest)
+	r.rest = r.rest[n:]
+	return n, nil
+}
+
+func (r *frameReader) close() { r.in.free() }
+
+// frameWriter sends response data frames (field 1).
+type frameWriter struct{ s grpc.ServerStream }
+
+func (w frameWriter) Write(b []byte) (int, error) {
+	if err := w.s.SendMsg(&outFrame{field: 1, data: append([]byte(nil), b...)}); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+type readWriter struct {
+	io.Reader
+	io.Writer
+}
+
+func (s *bulkServer) Prepare(stream grpc.ClientStreamingServer[nodev1.PrepareRequest, nodev1.PrepareResponse]) error {
+	first := &nodev1.PrepareRequest{}
+	in := inFrame{field: 2, header: first}
+	if err := stream.RecvMsg(&in); err != nil {
+		return err
+	}
+	h := first.GetHeader()
+	if in.isData || h == nil {
+		in.free()
+		return status.Error(codes.InvalidArgument, errHeaderExpected.Error())
+	}
+	tx, ok := txidFromPB(h.GetTxid())
+	if !ok {
+		return badTxID()
+	}
+	body := &frameReader{s: stream}
+	defer body.close()
+	p, err := s.h.Prepare(stream.Context(), transport.PrepareHeader{
+		Repo: transport.RepoID(h.GetRepoId()), Tx: tx, Commands: commandsFromPB(h.GetCommands()),
+		ObjectFormat: objectFormatFromPB(h.GetObjectFormat()), MaxInputSize: h.GetMaxInputSize(),
+	}, body)
+	if err != nil {
+		return toStatus(err)
+	}
+	return stream.SendAndClose(&nodev1.PrepareResponse{InputSha256: p.SHA256, Size: p.Size})
+}
+
+func (s *bulkServer) UploadPack(stream grpc.BidiStreamingServer[nodev1.UploadPackRequest, nodev1.UploadPackResponse]) error {
+	first := &nodev1.UploadPackRequest{}
+	in := inFrame{field: 2, header: first}
+	if err := stream.RecvMsg(&in); err != nil {
+		return err
+	}
+	h := first.GetHeader()
+	if in.isData || h == nil {
+		in.free()
+		return status.Error(codes.InvalidArgument, errHeaderExpected.Error())
+	}
+	body := &frameReader{s: stream}
+	defer body.close()
+	return toStatus(s.h.UploadPack(stream.Context(), transport.UploadPackHeader{
+		Repo: transport.RepoID(h.GetRepoId()), GitProtocol: h.GetGitProtocol(), MinGeneration: transport.Generation(h.GetMinGeneration()),
+	}, readWriter{body, frameWriter{stream}}))
+}
+
+func (s *bulkServer) InternalFetch(stream grpc.BidiStreamingServer[nodev1.InternalFetchRequest, nodev1.InternalFetchResponse]) error {
+	first := &nodev1.InternalFetchRequest{}
+	in := inFrame{field: 2, header: first}
+	if err := stream.RecvMsg(&in); err != nil {
+		return err
+	}
+	h := first.GetHeader()
+	if in.isData || h == nil {
+		in.free()
+		return status.Error(codes.InvalidArgument, errHeaderExpected.Error())
+	}
+	body := &frameReader{s: stream}
+	defer body.close()
+	return toStatus(s.h.InternalFetch(stream.Context(), transport.InternalFetchHeader{
+		Repo: transport.RepoID(h.GetRepoId()), GitProtocol: h.GetGitProtocol(), Requester: transport.NodeID(h.GetRequester()),
+	}, readWriter{body, frameWriter{stream}}))
+}
