@@ -27,7 +27,7 @@ export TESTCONTAINERS_RYUK_DISABLED=true   # if Ryuk can't reach the socket
 | `make lint` | golangci-lint, the GitDB analyzers, buf lint/breaking, sqlc vet |
 | `make test` | unit tests with `-race` |
 | `make test-integration` | adds PostgreSQL (testcontainers), failpoints and the in-process test cluster |
-| `make dev` | builds the images and starts the compose cluster (PostgreSQL, 3 nodes, router, reconciler, toxiproxy, MinIO), then prints the endpoints |
+| `make dev` | builds the images and starts the compose cluster (PostgreSQL, 3 nodes, router, reconciler, toxiproxy, an S3 store), then prints the endpoints |
 | `make dev-down` | stops it; `make dev-down V=1` also deletes its volumes |
 | `scripts/ci.sh` | what CI runs |
 

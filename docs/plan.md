@@ -170,8 +170,8 @@ Every failure mode in design §12 has a test before the milestone that ships the
 | F16 | Reconciler leader dies | M2 | K the leader; a second instance takes the lock |
 | F17 | Backup upload dies midway | M4 | FP crash during upload; the bundle is ignored and expires |
 | F18–F20, F22 | Archival and rehydration | v2 | — |
-| F21 | Object storage unavailable | M4 | PX blackhole to MinIO; hot path unaffected, RPO alert fires |
-| F23 | Compromised node tries to delete backups | M4 | node credentials and object lock against MinIO |
+| F21 | Object storage unavailable | M4 | PX blackhole to the object store; hot path unaffected, RPO alert fires |
+| F23 | Compromised node tries to delete backups | M4 | node credentials and object lock against the compose object store (versitygw) |
 | F24 | Bad force-push replicated everywhere | M4 | restore as a forward push; generation never rewinds |
 | F25 | Tee buffer budget exhausted | M1 | unit (budget accounting) plus integration (admission wait, retryable error) |
 | F26 | Router crashes | M2 | K the router under load; clients retry |
@@ -316,7 +316,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M1 | Identity model | **Settled** (design §11) |
 | M2 | Multi-host Linux hardware for the transport benchmark: at least 2 router hosts, 3 node hosts with NVMe, 1 PG host, 10 GbE or faster | To arrange |
 | M3 | Open question 1: how custom hooks are packaged (plug-in RPCs or scripts) and sandboxed | Open |
-| M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (MinIO in compose until then) |
+| M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (versitygw in compose until then) |
 | M4 | Open question 7: retention defaults (audit 1y, access logs 90d, PG backups 30d) | Open |
 | M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Open |
 | after v1 | Open questions 2 (ref advertisement from PG), 3 (scaling past 100k repos), 4 (SHA-256) | Deferred |

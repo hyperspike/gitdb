@@ -4,7 +4,7 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m4--production-readine
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
-**Gates:** open question 5 (object storage provider) must be settled before M4.B1. Open question 6 (deployment target) must be settled before M4.D1 and M4.K1. Until then, the work uses MinIO in compose and builds both front-door variants only as far as compose allows.
+**Gates:** open question 5 (object storage provider) must be settled before M4.B1. Open question 6 (deployment target) must be settled before M4.D1 and M4.K1. Until then, the work uses the compose object store (versitygw) and builds both front-door variants only as far as compose allows.
 
 ---
 
@@ -52,7 +52,7 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m4--production-readine
 
 #### M4.B4 Fault rows
 
-F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 (MinIO blackholed: the hot path is unaffected and the RPO alert fires), F23 (node credentials can't delete, and object lock holds) and F24.
+F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 (object store blackholed: the hot path is unaffected and the RPO alert fires), F23 (node credentials can't delete, and object lock holds) and F24.
 
 ### Front door and deployment
 
@@ -153,5 +153,5 @@ Also after M4: the `regulated` protection level (design §11.11: placement label
 
 ## Risks for this milestone
 
-- **Open questions 5 and 6 decided late.** M4.B1 and M4.D1 can start against MinIO and compose, but the exit criteria need the real target.
+- **Open questions 5 and 6 decided late.** M4.B1 and M4.D1 can start against versitygw and compose, but the exit criteria need the real target.
 - **PITR leaving replicas ahead of PG.** That's a scenario the design handles only through healing forward. Rehearse it in compose well before the game day.

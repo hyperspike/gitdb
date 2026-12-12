@@ -185,14 +185,14 @@ Exit-criteria tests: `TestControlAndBulkThroughTee` (a no-op control RPC and 1 G
   - 3 nodes, each with its own named volume and XFS where the host allows it (ext4 otherwise, with a warning).
   - 1 router and 1 reconciler.
   - toxiproxy in front of each node's two listeners and in front of PG.
-  - MinIO, idle until M4.
+  - S3-compatible object storage (MinIO in the original plan; versitygw as built), idle until M4.
 - One multi-stage `Dockerfile` producing the router, node and reconciler images. The node image installs git ≥ 2.45 and runs as a non-root user.
 - `make dev`: build, start, migrate, wait until healthy, and print the endpoints.
 
 *As built:* `make dev` runs `scripts/dev.sh`. It generates the dev certificates, then runs `docker compose up --build --wait`. One-shot `migrate` (gitdb-admin) and `bootstrap` (psql: dev passwords and the `node_nodeN` logins) services run before the cluster starts. Every internal link goes through toxiproxy (API on :8474): PostgreSQL, and each node's control and bulk listeners. Nodes advertise their proxy addresses. Images are built with `GO_TAGS=failpoints`, so `/failpoints/` is live on each service's metrics port. Other details:
 - The node image is Alpine 3.24 with git 2.54. It runs as uid 10001.
 - Named volumes are ext4 under Docker Desktop. The node logs a warning when `data_dir` isn't on XFS (`node.FSType`).
-- Upstream MinIO images are no longer published, so the cluster uses `chainguard/minio`.
+- Object storage is versitygw (`versity/versitygw`), not MinIO, whose upstream images are no longer published. It was picked over RustFS and SeaweedFS after probing each for design §9.1's needs (2026-12-12): versioning, compliance object lock (a locked version can't be deleted), SHA-256 checksums, multipart, and a PutObject-only credential under `repos/`. SeaweedFS's write permission also allows delete. RustFS couldn't be checked for scoped credentials without a MinIO admin client.
 
 `make dev-down [V=1]` stops the cluster.
 

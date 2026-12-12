@@ -19,7 +19,7 @@ GitDB dev cluster is up.
   node1..3      metrics/health http://127.0.0.1:1910{1,2,3}/readyz
   postgres      postgres://postgres:dev@127.0.0.1:5432/gitdb
   toxiproxy     http://127.0.0.1:8474/proxies
-  minio         http://127.0.0.1:9001 (gitdb / gitdb-dev-secret; idle until M4)
+  s3            http://127.0.0.1:9000 (versitygw; gitdbadmin / gitdb-dev-secret; idle until M4)
 
   invariants    docker compose -f deploy/compose/docker-compose.yml run --rm migrate check \
                   --dsn postgres://postgres:dev@postgres:5432/gitdb?sslmode=disable
