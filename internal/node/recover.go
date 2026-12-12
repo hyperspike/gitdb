@@ -46,6 +46,11 @@ func (n *Node) recoverLocked(ctx context.Context, repo transport.RepoID) error {
 	} else if err != nil {
 		return err
 	}
+	if k, err := clearStaleLocks(repoDir); err != nil {
+		return err
+	} else if k > 0 {
+		n.cfg.Log.WarnContext(ctx, "restart recovery: removed ref locks left by a crash", "repo", int64(repo), "locks", k)
+	}
 	applied, err := n.cfg.Store.Applied(ctx, repo)
 	if errors.Is(err, transport.ErrRepoNotFound) {
 		return nil // no replica row: an orphan directory, not ours to touch
@@ -139,4 +144,28 @@ func (n *Node) Recover(ctx context.Context) error {
 	}
 	n.cfg.Log.InfoContext(ctx, "restart recovery done", "repos", checked, "failed", failed)
 	return nil
+}
+
+// clearStaleLocks removes the lock files a git process killed mid-write leaves behind: the
+// reftable stack's (tables.list.lock, and a table's lock during compaction), HEAD's and the
+// config's. Without this, every later ref update fails with "cannot lock references". It is
+// safe only where recovery calls it: under the repo lock, once per process, when every git
+// process that could hold such a lock died with the previous one.
+func clearStaleLocks(repoDir string) (int, error) {
+	locks, err := filepath.Glob(filepath.Join(repoDir, "reftable", "*.lock"))
+	if err != nil {
+		return 0, err
+	}
+	locks = append(locks, filepath.Join(repoDir, "HEAD.lock"), filepath.Join(repoDir, "config.lock"))
+	removed := 0
+	for _, l := range locks {
+		err := os.Remove(l)
+		switch {
+		case err == nil:
+			removed++
+		case !errors.Is(err, os.ErrNotExist):
+			return removed, err
+		}
+	}
+	return removed, nil
 }

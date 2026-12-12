@@ -92,6 +92,27 @@ func parseLsRemote(out string) Refs {
 	return r
 }
 
+// pushedAll reports whether git's --porcelain output marks every ref in cmds as updated
+// (flags ' ', '+', '-', '*'). git can exit 0 when the connection dropped after the pack was
+// sent; it then reports no ref, and the push is Unknown.
+func pushedAll(out string, cmds []Command) bool {
+	done := map[string]bool{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if len(line) < 2 || line[1] != '\t' || !strings.ContainsRune(" +-*", rune(line[0])) {
+			continue
+		}
+		spec, _, _ := strings.Cut(line[2:], "\t")
+		_, dst, _ := strings.Cut(spec, ":")
+		done[dst] = true
+	}
+	for _, c := range cmds {
+		if !done[c.Ref] {
+			return false
+		}
+	}
+	return true
+}
+
 // classify turns a failed git push's output into an outcome.
 func classify(out string) Outcome {
 	switch {
@@ -111,9 +132,19 @@ func classify(out string) Outcome {
 // the push, and porcupine rejects any read of an older state. Reads go through both routers. LIN_OPS (default 1000) and LIN_CLIENTS (default 16) size
 // it; the M1 exit run uses LIN_OPS=10000.
 func TestLinearizable(t *testing.T) {
-	ops, clients := envInt("LIN_OPS", 1000), envInt("LIN_CLIENTS", 16)
-	const repos, refsPerRepo = 2, 4
 	c := testcluster.New(t, testcluster.Options{Nodes: 3, Routers: 2})
+	counts := workload(t, c, envInt("LIN_OPS", 1000), envInt("LIN_CLIENTS", 16), nil)
+	if counts["push-applied"] == 0 || counts["push-rejected"] == 0 || counts["read"] == 0 {
+		t.Errorf("workload didn't exercise every outcome: %v", counts)
+	}
+}
+
+// workload runs the clients against c until ops operations are done, with nemesis (if any)
+// running alongside until they finish, and checks the history. Reads that fail are not
+// operations: they returned nothing.
+func workload(t *testing.T, c *testcluster.Cluster, ops, clients int, nemesis func(ctx context.Context)) map[string]int {
+	t.Helper()
+	const repos, refsPerRepo = 2, 4
 	var urls []string
 	for i := range repos {
 		path := fmt.Sprintf("lin/r%d", i)
@@ -142,6 +173,16 @@ func TestLinearizable(t *testing.T) {
 		counts[kind]++
 		mu.Unlock()
 	}
+	record0 := func(kind string) {
+		mu.Lock()
+		counts[kind]++
+		mu.Unlock()
+	}
+	nctx, stopNemesis := context.WithCancel(ctx)
+	var nwg sync.WaitGroup
+	if nemesis != nil {
+		nwg.Go(func() { nemesis(nctx) })
+	}
 	var wg sync.WaitGroup
 	for id := range clients {
 		// #nosec G404 -- workload choices, not secrets
@@ -157,8 +198,13 @@ func TestLinearizable(t *testing.T) {
 					out, err := cl.run(ctx, "", "ls-remote", u)
 					ret := time.Since(start).Nanoseconds()
 					if err != nil {
-						t.Errorf("client %d ls-remote: %v\n%s", cl.id, err, out)
-						return
+						if nemesis == nil {
+							t.Errorf("client %d ls-remote: %v\n%s", cl.id, err, out)
+							return
+						}
+						record0("read-failed")
+						delete(cl.view, repo)
+						continue
 					}
 					refs := parseLsRemote(out)
 					cl.view[repo] = refs
@@ -195,7 +241,9 @@ func TestLinearizable(t *testing.T) {
 				out, err := cl.run(ctx, "", args...)
 				ret := time.Since(start).Nanoseconds()
 				outcome := Applied
-				if err != nil {
+				if err == nil && !pushedAll(out, cmds) {
+					outcome = Unknown
+				} else if err != nil {
 					var ge *gitexec.Error
 					if !errors.As(err, &ge) {
 						t.Errorf("client %d push: %v", cl.id, err)
@@ -216,6 +264,8 @@ func TestLinearizable(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	stopNemesis()
+	nwg.Wait()
 	elapsed := time.Since(start)
 	t.Logf("%d operations by %d clients in %v (%.0f ops/s): %v", len(history), clients, elapsed.Round(time.Millisecond),
 		float64(len(history))/elapsed.Seconds(), counts)
@@ -233,7 +283,5 @@ func TestLinearizable(t *testing.T) {
 	default:
 		t.Fatalf("linearizability check timed out")
 	}
-	if counts["push-applied"] == 0 || counts["push-rejected"] == 0 || counts["read"] == 0 {
-		t.Errorf("workload didn't exercise every outcome: %v", counts)
-	}
+	return counts
 }

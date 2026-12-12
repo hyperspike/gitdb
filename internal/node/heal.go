@@ -39,6 +39,10 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 	if err := n.inject(ctx, false); err != nil {
 		return 0, err
 	}
+	// A heal can be the first use of a repo after a restart: clear what a crash left first.
+	if err := n.recoverOnce(ctx, repo); err != nil {
+		return 0, err
+	}
 	unlock := n.locks.lock(repo)
 	defer unlock()
 	applied, err := n.cfg.Store.Applied(ctx, repo)

@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1–C5, L1–L4, P1, F1 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1–C5, L1–L4, P1, F1, F2 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -137,6 +137,21 @@ One test for each, as listed in [plan.md §4.6](../plan.md#46-fault-matrix): F4,
 #### M2.F2 Linearizability with faults
 
 - The M1 workload, with a nemesis that injects faults on a schedule: kill and restart a node or router, partition one node, fail over PG, add latency to one link. Histories still have to pass. Ambiguous pushes are recorded as "maybe applied".
+
+*As built (F2):* `test/linearizability/nemesis_integration_test.go` runs the M1 workload with a reconciler, while a nemesis injects one fault at a time for 0.5–2s:
+- node kill and restart;
+- node partitioned from the routers;
+- 200–1000ms of latency on one node's Apply;
+- a router crash at a random write-path point;
+- a lost COMMIT acknowledgement (F12's in-process stand-in for PG failover).
+
+A goroutine advances the fake clock so heals and breakers run. Pushes are classified from `--porcelain` output, and a push git exits 0 on without reporting its refs counts as Unknown. After the workload, every replica must be current and every txn closed within a minute. Then the cluster's I1 and I2 check runs.
+
+The first runs found two bugs:
+1. **Not linearizable.** A router that died after COMMIT had sent no response byte. curl resent the POST, the resend was rejected as stale, and the client recorded "rejected" for a push that had landed. Real clients would see the same. Fix: the router writes and flushes its status line before the commit point (`router/http.go`), so a later crash is an error the client sees (F7).
+2. **Never converged.** A node killed during `update-ref` left `reftable/tables.list.lock`, and every later heal of that repo failed with `cannot lock references`. Fix: restart recovery removes stale ref locks, and Heal runs recovery first (design F8).
+
+Since the fixes, 8 runs of 600 operations and one of 3,000 operations (39 faults, 61 Unknown pushes) all pass. Run it with `LIN_OPS=N go test -tags 'integration failpoints' -run TestLinearizableNemesis ./test/linearizability/`.
 
 #### M2.F3 Soak
 

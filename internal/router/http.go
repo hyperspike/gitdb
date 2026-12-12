@@ -173,7 +173,15 @@ func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Re
 		return
 	}
 	// Progress goes out while the pack is still arriving.
-	_ = http.NewResponseController(w).EnableFullDuplex()
+	rc := http.NewResponseController(w)
+	_ = rc.EnableFullDuplex()
+	// Send the status line now, before the commit point. curl silently resends a request
+	// whose reused connection closed before any response byte. If this router then died after
+	// the commit, the resend would be a second push, rejected as stale, and the client would
+	// be told "rejected" for a push that landed. Once a byte has gone out, a dropped connection
+	// is an error the client sees (F7), never a silent resend.
+	w.WriteHeader(http.StatusOK)
+	_ = rc.Flush()
 	pw := pktline.NewWriter(w)
 	sideband := req.Caps.Has("side-band-64k")
 	var prog *progress
