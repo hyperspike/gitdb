@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1 and B2 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -35,6 +35,44 @@ Status: **In progress** — B1 code-complete 2026-12-12 against compose versityg
 - Restore tests: every day, sample `restore_test_sample` of repos, restore each into a scratch repo, run `git fsck`, compare the tips with `backups.generation`'s refs (from `ref_log`), and set `verified_at`. Failures alert.
 - **Crypto-shred test:** destroy an org's KEK, then check that restore fails and that no bundle can be decrypted, while other orgs' restores still work.
 - Restoring a repo whose three replicas are all gone: recreate the replicas from the bundle chain, then heal. This is the measured RTO in the game day.
+
+*As built (B2):* **Restore is a push the reconciler runs.**
+- `gitdb-admin restore <org/repo|id> [--generation G | --time T] [--prune-newer-refs] [--dry-run] [--no-wait]` runs as `gitdb_reconciler`. It resolves the target: a time maps to the last `ref_log` generation committed by then. It then picks the latest backup at or before the target and replays `ref_log` to that backup's generation for the refs.
+- It prints every create, update and delete. If refs created after the backup would be deleted, it refuses without `--prune-newer-refs`. Otherwise it queues a `restore_jobs` row and waits for the outcome.
+- Migration `0017_restore` adds:
+  - `restore_jobs`, with one pending or running restore per repo;
+  - a `system` principal kind, and `system:restore` with id −1;
+  - `auth_method 'restore'`;
+  - write access on `refs` for the reconciler.
+- The reconciler's `restore` loop (every 5s) leases a job and builds the chain by walking `base_generation` back to a full bundle. It unwraps each DEK with the row's wrapping (current after any KEK rotation) and presigns a one-hour GET URL per bundle, so nodes need no read credentials (§9.1).
+- It then follows a router's push step by step:
+  1. a `txns` row (`router_id = 'reconciler'`);
+  2. `Restore` (a new node RPC) on every current replica;
+  3. Promote, with Q needed at each step;
+  4. a commit that compare-and-swaps every ref at once, bumps the generation, writes `ref_log` and `audit_log` (`repo.restore`, ids only), and drops the repo's secret-scan baseline so the restored history is scanned again;
+  5. Apply.
+- On a failure before commit, it aborts the quarantines and the txn. A ref that moved meanwhile (`ErrRefsMoved`), an unavailable node or no quorum retries the job up to 3 times. Anything else fails it with the error on the row.
+- **Node.** `Restore` downloads each bundle over the URL, decrypts it with the DEK under the bundle's AAD (another repo's bundle fails), reads the bundle header and indexes the pack into the txn's quarantine. There is one pack per bundle; `txRecord.Packs` holds the extra ones, and Promote moves all of them, tolerating a repeat after a partial move. The node then checks the connectivity of the last bundle's refs and returns them. The reconciler requires them to equal `ref_log` at the backup, or nothing commits.
+- `Verify` instead unpacks into a scratch repo under `incoming/`, sets the refs, runs `git fsck --connectivity-only` and removes the scratch repo.
+- **Restore tests.** The `restore-test` loop (hourly) picks the latest backup of each repo not verified in the last 24h: 1% of repos with backups, at least 20, oldest-verified first. It verifies each on a live replica, compares the refs with `ref_log`, and stamps `verified_at`.
+- **Metrics:** `gitdb_restores_total{result}` and `gitdb_restore_tests_total{result}`; a failure is the alert.
+- **Tests.**
+  - `TestBackup` (node) now also covers: verify from served URLs, refusal of the wrong AAD, and a staged restore after a bad force-push that is promoted, committed and applied, plus a repeated `Restore` call.
+  - `TestS3` covers presigned GETs.
+  - `TestRestore` (testcluster) covers:
+    - a bad force-push plus a tag delete plus a branch created after the backup;
+    - the reconciler refusing without prune;
+    - with prune, generation 6 under `system:restore`, a clone showing the backup's refs, and the invariant checker clean;
+    - a second request refused while one is pending;
+    - the restore test stamping `verified_at`;
+    - **crypto-shred:** acme's KEK destroyed, then acme's restore fails on the KEK while another org's restore succeeds.
+  - `gitdb-admin restore` was run against compose (plan, nothing to do, `--time` before any push, unknown repo).
+- **Also fixed:** the I2 checker re-reads a mismatch twice, 250ms apart, before reporting it. A node moves its refs before recording `applied_generation`, which gave a false violation under load. `TestInvariantsOverRPC` now waits for every replica to apply.
+- **Open:**
+  - restoring a repo whose replicas are all lost (the game-day RTO);
+  - restoring a deleted repo into a new row;
+  - a restore that lands between backup points (it restores the backup point at or before the target).
+- Runbook: [docs/ops/backup-restore.md](../ops/backup-restore.md).
 
 #### M4.B3 PostgreSQL backups
 

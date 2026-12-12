@@ -32,6 +32,17 @@ type Backup struct {
 	Cipher         string
 	VerifiedAt     pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+	Tips           [][]byte
+	KekRef         string
+}
+
+type BackupJob struct {
+	RepoID    int64
+	OrgID     int64
+	StartedAt pgtype.Timestamptz
+	Failures  int32
+	RetryAt   pgtype.Timestamptz
+	LastError *string
 }
 
 type Credential struct {
@@ -89,6 +100,14 @@ type Org struct {
 	ErasedAt               pgtype.Timestamptz
 	CreatedAt              pgtype.Timestamptz
 	PersonalPrincipalID    *int64
+}
+
+type OrgKek struct {
+	OrgID       int64
+	KekRef      string
+	CreatedAt   pgtype.Timestamptz
+	RotatedAt   pgtype.Timestamptz
+	DestroyedAt pgtype.Timestamptz
 }
 
 type OrgMember struct {
@@ -181,6 +200,22 @@ type Repo struct {
 	DeletedAt          pgtype.Timestamptz
 	ForkedFrom         *int64
 	WriteQuorum        *int16
+}
+
+type RestoreJob struct {
+	ID               int64
+	RepoID           int64
+	OrgID            int64
+	BackupGeneration int64
+	PruneNewerRefs   bool
+	RequestedBy      string
+	State            string
+	StartedAt        pgtype.Timestamptz
+	Attempts         int32
+	ResultGeneration *int64
+	Error            *string
+	CreatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
 }
 
 type RouterKey struct {

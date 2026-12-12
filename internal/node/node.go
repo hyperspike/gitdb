@@ -261,6 +261,10 @@ type txRecord struct {
 	SHA256 string             `json:"sha256"`
 	Size   int64              `json:"size"`
 	Pack   string             `json:"pack,omitempty"` // pack-<hash>, empty for a push without objects
+	// Packs are a restore's further packs, one per bundle after the first (M4.B2).
+	Packs []string `json:"packs,omitempty"`
+	// Restore is a restore txn's refs, from its last bundle.
+	Restore []transport.BundleRef `json:"restore,omitempty"`
 }
 
 func (n *Node) readTx(tx transport.TxID) (*txRecord, error) {
@@ -419,10 +423,18 @@ func (n *Node) Promote(ctx context.Context, repo transport.RepoID, tx transport.
 	}
 	if rec.Pack != "" {
 		src, dst := filepath.Join(n.txDir(tx), "pack"), filepath.Join(repoDir, "objects", "pack")
-		for _, ext := range []string{".pack", ".rev", ".idx"} {
-			err := os.Rename(filepath.Join(src, rec.Pack+ext), filepath.Join(dst, rec.Pack+ext))
-			if err != nil && (ext != ".rev" || !errors.Is(err, os.ErrNotExist)) {
-				return 0, fmt.Errorf("node: promote %s: %w", tx, err)
+		// A repeat after a crash mid-promote finds some packs moved already.
+		for _, pack := range append([]string{rec.Pack}, rec.Packs...) {
+			for _, ext := range []string{".pack", ".rev", ".idx"} {
+				err := os.Rename(filepath.Join(src, pack+ext), filepath.Join(dst, pack+ext))
+				if errors.Is(err, os.ErrNotExist) {
+					if _, serr := os.Stat(filepath.Join(dst, pack+ext)); serr == nil || ext == ".rev" {
+						err = nil
+					}
+				}
+				if err != nil {
+					return 0, fmt.Errorf("node: promote %s: %w", tx, err)
+				}
 			}
 		}
 		if err := syncDir(dst); err != nil {

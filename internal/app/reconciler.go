@@ -72,14 +72,17 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	} else {
 		log.Warn("secret scan rules unavailable; no baselines", "err", err)
 	}
-	var orgKEKs keys.OrgKEKs
+	var (
+		orgKEKs keys.OrgKEKs
+		objects objstore.Store
+	)
 	if cfg.KEKStore != "" {
 		if orgKEKs, err = keys.ParseOrgKEKs(ctx, cfg.KEKStore, cfg.KEKTokenFile); err != nil {
 			return fmt.Errorf("kek_store: %w", err)
 		}
 		// Compose and tests: make the bucket. A production bucket exists already (made by the
 		// operator with versioning and object lock, design §9.1), so a refusal is only logged.
-		if objects, err := openObjects(cfg.ObjectStore); err != nil {
+		if objects, err = openObjects(cfg.ObjectStore); err != nil {
 			return err
 		} else if s3, ok := objects.(*objstore.S3); ok {
 			if err := s3.EnsureBucket(ctx); err != nil {
@@ -96,7 +99,7 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 		HeartbeatTTL: cfg.HeartbeatTTL.D(), DeadAfter: cfg.DeadAfter.D(),
 		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(), RulesVersion: rules,
 		OrgKEKs: orgKEKs, BackupInterval: cfg.BackupInterval.D(), BackupFullInterval: cfg.BackupFullInterval.D(),
-		KEKRotation: cfg.KEKRotation.D(),
+		KEKRotation: cfg.KEKRotation.D(), Objects: objects,
 	})
 	leader := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_reconciler_leader",
 		Help: "1 while this reconciler holds the advisory lock and runs the loops."})

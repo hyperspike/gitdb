@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hyperspike/gitdb/internal/reflog"
 )
@@ -163,7 +164,9 @@ func short(h string) string {
 }
 
 // LocalRefs is I2: a healthy replica's local refs are exactly PostgreSQL's refs at its
-// applied_generation (design §3). A replica that applies while being read is read again.
+// applied_generation (design §3). A replica that applies while being read is read again, and
+// so is a mismatch: a node moves its local refs before it records the new applied_generation,
+// so for a moment its refs are ahead of what PostgreSQL says it applied.
 var LocalRefs = Check{Name: "I2-local-refs", Run: func(ctx context.Context, env Env) ([]Violation, error) {
 	if env.Nodes == nil {
 		return nil, nil
@@ -207,6 +210,14 @@ var LocalRefs = Check{Name: "I2-local-refs", Run: func(ctx context.Context, env 
 			if d := diffRefs(want, local); d != "" {
 				v = &Violation{Check: "I2-local-refs", Repo: rep.repo, Node: rep.node,
 					Evidence: fmt.Sprintf("at applied_generation %d: %s", after, d)}
+				if attempt < 2 {
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(250 * time.Millisecond):
+					}
+					continue
+				}
 			}
 			break
 		}

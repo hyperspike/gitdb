@@ -41,6 +41,14 @@ commands:
   node undrain <id>  make a draining node active again
   node dead <id>     mark a node dead now, so its replicas are replaced without waiting for
                      dead_after; a dead node can't be brought back
+  restore <org/repo|id>  restore a repo from its backups, as a forward push (run as
+                     gitdb_reconciler; the reconciler does the work and needs kek_store and
+                     object_store). Shows the plan, then waits for the result.
+                     flags: --generation <G> | --time <RFC 3339>  (default: the latest backup)
+                            --prune-newer-refs  also delete refs created after the backup
+                            --dry-run  only show the plan
+                            --no-wait  queue it and exit
+                            --timeout <duration>  how long to wait (default 1h)
 
 The database is given by --dsn or GITDB_ADMIN_DSN.
 `
@@ -68,6 +76,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(args) >= 1 && args[0] == "bootstrap" {
 		return bootstrap(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "restore" {
+		return restore(ctx, args[1:], out)
 	}
 	if len(args) >= 1 && args[0] == "node" {
 		return nodeCmd(ctx, args[1:], out)

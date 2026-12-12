@@ -1,0 +1,38 @@
+# Backups and restore
+
+**What is backed up.** Every repo whose refs changed gets an encrypted git bundle in the object store at most once per `backup_interval` (1h). The first bundle is full, and so is one every `backup_full_interval` (7d) or after 24 incrementals. The others are incrementals on top of the previous bundle. Bundles live under `repos/<id>/backups/`, each with a `.manifest.json` that is uploaded last. Manifests name no refs. Each bundle has its own data key, wrapped by its org's KEK (design §9.2, §11.8). PostgreSQL holds the bookkeeping: `backups` (wrapped keys, tips), `backup_jobs` (leases, failures) and `org_keks`.
+
+**Settings.** Backups need both of these. Without either, they are off and the reconciler logs a warning at start.
+
+| Service | Settings |
+|---|---|
+| node | `object_store.endpoint`, `object_store.region`, `object_store.bucket`, `object_store.access_key`, `object_store.secret_key_file` (credentials that can only put under `repos/` and `pools/`) |
+| reconciler | the same `object_store.*` (read and delete credentials), `kek_store` (`file:<dir>`, `transit:<url>[#mount]` or `kms:<region>[#alias-prefix]`), and `kek_token_file` for Transit |
+
+`kek_rotation` (90d) rotates each org's KEK and re-wraps its `backups` rows.
+
+**Watching it.**
+
+- `gitdb_backup_oldest_unbacked_seconds` is the age of the oldest pushed change that is in no backup. This is the RPO alert: page when it passes about twice `backup_interval`.
+- `gitdb_backup_overdue_repos` counts repos in that state.
+- `gitdb_backups_total{kind,result}` counts bundles, and `gitdb_backup_bytes_total` their bytes.
+- A failing repo backs off up to an hour. `backup_jobs.last_error` says why.
+- When the KEK store is down (F32), backups wait and pushes carry on.
+- `gitdb_restore_tests_total{result="failed"}` must stay at zero. Every day the reconciler restores the latest backup of 1% of repos (at least 20) into a scratch repo on a node. There it runs `git fsck --connectivity-only`, compares the refs with `ref_log` at the backup's generation, and stamps `backups.verified_at`.
+
+**Restoring a repo.** A restore is a push. The backup's refs are committed as a new generation, so clients and replicas move forward to them (I4). `ref_log` records it under the `system:restore` principal with `auth_method = 'restore'`, and `audit_log` gets a `repo.restore` row. The reconciler does the work: it unwraps each bundle's key and gives nodes short-lived download URLs. `gitdb-admin` only plans the restore and queues it:
+
+```sh
+export GITDB_ADMIN_DSN='postgres://gitdb_reconciler@…'
+gitdb-admin restore acme/api --dry-run                       # the latest backup
+gitdb-admin restore acme/api --generation 4180               # the latest backup at or before 4180
+gitdb-admin restore acme/api --time 2026-12-12T09:00:00Z     # … at or before that time
+```
+
+The plan lists every ref it will create, update or delete. Refs created after the backup would be deleted, so the tool stops and lists them; rerun with `--prune-newer-refs` to go ahead. Pushes may land while a restore runs. In that case the restore's compare-and-swap fails, and the reconciler retries up to three times before it gives up. Only one restore of a repo can be queued at a time. `--no-wait` queues it and exits; `restore_jobs` holds the outcome.
+
+Restores land on backup points only. Pushes after the last backup are not in any bundle, though `ref_log` still says which refs they moved.
+
+**Crypto-shredding.** Destroying an org's KEK makes every bundle of that org unreadable for good: restores and restore tests of its repos fail with a KEK error, and other orgs are untouched. Org erasure (M4.B5) does this. Never destroy a KEK by hand for any other reason.
+
+**Not yet.** Restoring a repo whose replicas are all lost (rebuilding replicas from the chain) and restoring a deleted repo into a new row are still open. Write-only node credentials and object lock depend on the object-store provider (open question 5).

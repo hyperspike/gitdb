@@ -145,7 +145,8 @@ func TestTenantIsolationRouter(t *testing.T) {
 }
 
 // M1.T6, the other roles: nodes can't read or write tenant data beyond what Apply needs,
-// the reconciler can't write refs, and backup can't write anything.
+// the reconciler can't touch grants (it writes refs only to restore, M4.B2), and backup can't
+// write anything.
 func TestTenantIsolationOtherRoles(t *testing.T) {
 	db := srv.NewDB(t)
 	s := seedData(t, db)
@@ -166,8 +167,8 @@ func TestTenantIsolationOtherRoles(t *testing.T) {
 		{"node", node, sub(fencedWrites["refs"][1])},
 		{"node", node, `UPDATE repos SET generation = generation + 1`},
 		{"node", node, sub(fencedWrites["ref_log"][1])},
-		{"reconciler", rec, sub(fencedWrites["refs"][1])},
-		{"reconciler", rec, `UPDATE refs SET target = target`},
+		{"reconciler", rec, `INSERT INTO grants (principal_id, org_id, role) VALUES (1, 1, 'admin')`},
+		{"reconciler", rec, `UPDATE grants SET role = 'admin'`},
 		{"backup", backup, sub(fencedWrites["refs"][1])},
 		{"backup", backup, `UPDATE repos SET read_only = true`},
 		{"backup", backup, `DELETE FROM ref_log`},

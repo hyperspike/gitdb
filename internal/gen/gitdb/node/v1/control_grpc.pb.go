@@ -30,6 +30,7 @@ const (
 	ControlService_SyncPool_FullMethodName       = "/gitdb.node.v1.ControlService/SyncPool"
 	ControlService_LeavePool_FullMethodName      = "/gitdb.node.v1.ControlService/LeavePool"
 	ControlService_Backup_FullMethodName         = "/gitdb.node.v1.ControlService/Backup"
+	ControlService_Restore_FullMethodName        = "/gitdb.node.v1.ControlService/Restore"
 )
 
 // ControlServiceClient is the client API for ControlService service.
@@ -72,6 +73,10 @@ type ControlServiceClient interface {
 	// backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
 	// to object storage (design §9.2).
 	Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error)
+	// Restore downloads and decrypts a backup chain and indexes it into a transaction's
+	// quarantine for Promote, or (verify) into a scratch repo that is checked and removed
+	// (design §9.2).
+	Restore(ctx context.Context, in *RestoreRequest, opts ...grpc.CallOption) (*RestoreResponse, error)
 }
 
 type controlServiceClient struct {
@@ -192,6 +197,16 @@ func (c *controlServiceClient) Backup(ctx context.Context, in *BackupRequest, op
 	return out, nil
 }
 
+func (c *controlServiceClient) Restore(ctx context.Context, in *RestoreRequest, opts ...grpc.CallOption) (*RestoreResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestoreResponse)
+	err := c.cc.Invoke(ctx, ControlService_Restore_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControlServiceServer is the server API for ControlService service.
 // All implementations must embed UnimplementedControlServiceServer
 // for forward compatibility.
@@ -232,6 +247,10 @@ type ControlServiceServer interface {
 	// backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
 	// to object storage (design §9.2).
 	Backup(context.Context, *BackupRequest) (*BackupResponse, error)
+	// Restore downloads and decrypts a backup chain and indexes it into a transaction's
+	// quarantine for Promote, or (verify) into a scratch repo that is checked and removed
+	// (design §9.2).
+	Restore(context.Context, *RestoreRequest) (*RestoreResponse, error)
 	mustEmbedUnimplementedControlServiceServer()
 }
 
@@ -274,6 +293,9 @@ func (UnimplementedControlServiceServer) LeavePool(context.Context, *LeavePoolRe
 }
 func (UnimplementedControlServiceServer) Backup(context.Context, *BackupRequest) (*BackupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Backup not implemented")
+}
+func (UnimplementedControlServiceServer) Restore(context.Context, *RestoreRequest) (*RestoreResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Restore not implemented")
 }
 func (UnimplementedControlServiceServer) mustEmbedUnimplementedControlServiceServer() {}
 func (UnimplementedControlServiceServer) testEmbeddedByValue()                        {}
@@ -494,6 +516,24 @@ func _ControlService_Backup_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ControlService_Restore_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).Restore(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_Restore_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).Restore(ctx, req.(*RestoreRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ControlService_ServiceDesc is the grpc.ServiceDesc for ControlService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -544,6 +584,10 @@ var ControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Backup",
 			Handler:    _ControlService_Backup_Handler,
+		},
+		{
+			MethodName: "Restore",
+			Handler:    _ControlService_Restore_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

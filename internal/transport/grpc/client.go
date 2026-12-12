@@ -252,6 +252,23 @@ func (c *Client) Backup(ctx context.Context, req transport.BackupRequest) (trans
 	return transport.BackupResult{Key: r.GetKey(), Tips: r.GetTips(), Refs: int(r.GetRefs()), SHA256: r.GetSha256(), Bytes: r.GetBytes()}, nil
 }
 
+// Restore implements transport.NodeClient. No default deadline: the chain may be large.
+func (c *Client) Restore(ctx context.Context, req transport.RestoreRequest) (transport.RestoreResult, error) {
+	pb := &nodev1.RestoreRequest{RepoId: int64(req.Repo), Txid: req.Tx[:], ObjectFormat: objectFormatToPB(req.ObjectFormat), Verify: req.Verify}
+	for _, b := range req.Bundles {
+		pb.Bundles = append(pb.Bundles, &nodev1.RestoreBundle{Url: b.URL, Dek: b.DEK, Aad: b.AAD})
+	}
+	r, err := c.ctrl.Restore(ctx, pb)
+	if err != nil {
+		return transport.RestoreResult{}, c.wrap("restore", err)
+	}
+	var res transport.RestoreResult
+	for _, ref := range r.GetRefs() {
+		res.Refs = append(res.Refs, transport.BundleRef{Name: ref.GetName(), Target: ref.GetTarget()})
+	}
+	return res, nil
+}
+
 // Prepare implements transport.NodeClient.
 func (c *Client) Prepare(ctx context.Context, hdr transport.PrepareHeader) (transport.PackWriter, error) {
 	ctx, cancel := context.WithCancel(ctx)

@@ -27,6 +27,7 @@ const (
 	SyncPool       Method = "SyncPool"
 	LeavePool      Method = "LeavePool"
 	Backup         Method = "Backup"
+	Restore        Method = "Restore"
 	Prepare        Method = "Prepare"
 	UploadPack     Method = "UploadPack"
 	InternalFetch  Method = "InternalFetch"
@@ -301,6 +302,10 @@ func (cl *client) ScanRepo(ctx context.Context, req transport.ScanRequest) (tran
 
 func (cl *client) SyncPool(ctx context.Context, req transport.PoolSync) (int, error) {
 	return control(ctx, cl, SyncPool, func() (int, error) { return cl.c.SyncPool(ctx, req) })
+}
+
+func (cl *client) Restore(ctx context.Context, req transport.RestoreRequest) (transport.RestoreResult, error) {
+	return control(ctx, cl, Restore, func() (transport.RestoreResult, error) { return cl.c.Restore(ctx, req) })
 }
 
 func (cl *client) Backup(ctx context.Context, req transport.BackupRequest) (transport.BackupResult, error) {

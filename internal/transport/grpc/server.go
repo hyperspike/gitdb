@@ -203,6 +203,27 @@ func (s *controlServer) Backup(ctx context.Context, r *nodev1.BackupRequest) (*n
 		Sha256: res.SHA256, Bytes: res.Bytes}, nil
 }
 
+func (s *controlServer) Restore(ctx context.Context, r *nodev1.RestoreRequest) (*nodev1.RestoreResponse, error) {
+	tx, ok := txidFromPB(r.GetTxid())
+	if !ok {
+		return nil, badTxID()
+	}
+	req := transport.RestoreRequest{Repo: transport.RepoID(r.GetRepoId()), Tx: tx,
+		ObjectFormat: objectFormatFromPB(r.GetObjectFormat()), Verify: r.GetVerify()}
+	for _, b := range r.GetBundles() {
+		req.Bundles = append(req.Bundles, transport.RestoreBundle{URL: b.GetUrl(), DEK: b.GetDek(), AAD: b.GetAad()})
+	}
+	res, err := s.h.Restore(ctx, req)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	out := &nodev1.RestoreResponse{}
+	for _, ref := range res.Refs {
+		out.Refs = append(out.Refs, &nodev1.BundleRef{Name: ref.Name, Target: ref.Target})
+	}
+	return out, nil
+}
+
 func (s *controlServer) ScanRepo(ctx context.Context, r *nodev1.ScanRepoRequest) (*nodev1.ScanRepoResponse, error) {
 	res, err := s.h.ScanRepo(ctx, transport.ScanRequest{Repo: transport.RepoID(r.GetRepoId()), Generation: transport.Generation(r.GetGeneration()),
 		Tips: r.GetTips(), Exclude: r.GetExclude(), Full: r.GetFull()})

@@ -144,6 +144,35 @@ type BackupResult struct {
 	Bytes  int64
 }
 
+// RestoreBundle is one bundle of a backup chain: a short-lived URL to download it from (nodes
+// hold no read credentials, design §9.1) and the key and associated data to decrypt it with.
+type RestoreBundle struct {
+	URL      string
+	DEK, AAD []byte
+}
+
+// RestoreRequest asks a replica to download and decrypt a backup chain, full bundle first
+// (design §9.2). Without Verify it indexes the packs into Tx's quarantine, as Prepare does,
+// for Promote; with Verify it builds a scratch repo, runs fsck and removes it again.
+type RestoreRequest struct {
+	Repo         RepoID
+	Tx           TxID
+	ObjectFormat string
+	Bundles      []RestoreBundle
+	Verify       bool
+}
+
+// BundleRef is a ref in a bundle header.
+type BundleRef struct {
+	Name   string
+	Target string // hex
+}
+
+// RestoreResult is the refs of the chain's last bundle: the repo's refs at the backup.
+type RestoreResult struct {
+	Refs []BundleRef
+}
+
 // MaintenanceTask is one maintenance job (design §8).
 type MaintenanceTask int
 
@@ -197,6 +226,7 @@ type NodeClient interface {
 	SyncPool(ctx context.Context, req PoolSync) (int, error)
 	LeavePool(ctx context.Context, repo RepoID) error
 	Backup(ctx context.Context, req BackupRequest) (BackupResult, error)
+	Restore(ctx context.Context, req RestoreRequest) (RestoreResult, error)
 
 	// Prepare opens a pack stream. Write or WriteChunk the pack, then CloseAndVerify.
 	Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error)
@@ -247,6 +277,8 @@ type NodeServer interface {
 	LeavePool(ctx context.Context, repo RepoID) error
 	// Backup writes an encrypted bundle and its manifest to object storage (design §9.2).
 	Backup(ctx context.Context, req BackupRequest) (BackupResult, error)
+	// Restore downloads, decrypts and indexes a backup chain (design §9.2).
+	Restore(ctx context.Context, req RestoreRequest) (RestoreResult, error)
 
 	// Prepare consumes the pack from body and returns PREPARED.
 	Prepare(ctx context.Context, hdr PrepareHeader, body io.Reader) (Prepared, error)

@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/hyperspike/gitdb/internal/keys"
+	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -43,6 +44,7 @@ type Store interface {
 	MaintStore
 	PoolStore
 	BackupStore
+	RestoreStore
 }
 
 // Placement is a new healing replica.
@@ -118,6 +120,9 @@ type Config struct {
 	OrgKEKs                                           keys.OrgKEKs
 	BackupInterval, BackupFullInterval, BackupTimeout time.Duration
 	KEKRotation                                       time.Duration
+	// Objects is the bucket (read credentials), for restores and restore tests; nodes get
+	// presigned URLs from it (M4.B2).
+	Objects objstore.Store
 }
 
 // Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
@@ -147,6 +152,8 @@ type metrics struct {
 	backupAge     prometheus.Gauge
 	backupOverdue prometheus.Gauge
 	kekRotations  prometheus.Counter
+	restores      *prometheus.CounterVec
+	restoreTests  *prometheus.CounterVec
 }
 
 // New returns a Reconciler.
@@ -216,9 +223,14 @@ func New(cfg Config) *Reconciler {
 			Help: "Repos with a change older than twice backup_interval that is in no backup."}),
 		kekRotations: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_kek_rotations_total",
 			Help: "Org KEK rotations, each followed by re-wrapping the org's backups rows (design §11.8)."}),
+		restores: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_restores_total",
+			Help: "Repo restores from backup the reconciler ran, by result (design §9.2)."}, []string{"result"}),
+		restoreTests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_restore_tests_total",
+			Help: "Daily restore tests of sampled backups, by result; a failure is the alert (design §9.2)."}, []string{"result"}),
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed,
-		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations} {
+		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations,
+		m.restores, m.restoreTests} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}
@@ -250,6 +262,10 @@ func (r *Reconciler) Loops() []Loop {
 	if r.cfg.OrgKEKs != nil {
 		loops = append(loops, Loop{Name: "backup", Interval: time.Minute, Run: r.Backups},
 			Loop{Name: "rotate-keks", Interval: time.Hour, Run: r.RotateKEKs})
+		if r.cfg.Objects != nil {
+			loops = append(loops, Loop{Name: "restore", Interval: 5 * time.Second, Run: r.Restores},
+				Loop{Name: "restore-test", Interval: time.Hour, Run: r.RestoreTests})
+		}
 	}
 	if r.cfg.KEK != nil && r.cfg.SessionKeyRotation > 0 {
 		loops = append(loops, Loop{Name: "rotate-keys", Interval: max(min(r.cfg.SessionKeyRotation/8, time.Minute), time.Second), Run: r.RotateKeys})

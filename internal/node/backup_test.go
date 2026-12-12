@@ -7,8 +7,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,7 +47,11 @@ func TestBackup(t *testing.T) {
 				cmds[i].Old = raw(t, x.Old)
 			}
 		}
-		if _, err := n.Prepare(ctx, transport.PrepareHeader{Repo: 7, Tx: tx, Commands: cmds}, bytes.NewReader(c.pack(tip, base))); err != nil {
+		var body []byte
+		if tip != "" {
+			body = c.pack(tip, base)
+		}
+		if _, err := n.Prepare(ctx, transport.PrepareHeader{Repo: 7, Tx: tx, Commands: cmds}, bytes.NewReader(body)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := n.Promote(ctx, 7, tx); err != nil {
@@ -150,4 +157,76 @@ func TestBackup(t *testing.T) {
 		t.Fatalf("after the incremental: %s", got)
 	}
 	g(repo, "fsck", "--strict")
+
+	// M4.B2: Restore. The chain served from presigned-style URLs, decrypted with the DEKs the
+	// reconciler would unwrap.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc, err := objs.Get(r.Context(), strings.TrimPrefix(r.URL.Path, "/"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer func() { _ = rc.Close() }()
+		_, _ = io.Copy(w, rc)
+	}))
+	defer srv.Close()
+	bundle := func(res transport.BackupResult, g transport.Generation, kind string) transport.RestoreBundle {
+		t.Helper()
+		k, _ := kek.For(ctx, 3, false)
+		r, _ := objs.Get(ctx, res.Key)
+		h, err := keys.ReadHeader(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aad := keys.BundleAAD(3, 7, int64(g), kind)
+		dek, err := keys.UnwrapDEK(ctx, k, h.WrappedDEK, h.KEKVersion, aad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return transport.RestoreBundle{URL: srv.URL + "/" + res.Key, DEK: dek, AAD: aad}
+	}
+	chain := []transport.RestoreBundle{bundle(full, 1, "full"), bundle(incr, 2, "incremental")}
+	wantRefs := []transport.BundleRef{{Name: "refs/heads/main", Target: c2}, {Name: "refs/tags/v1", Target: c1}}
+
+	// The restore test: a scratch repo, checked and removed.
+	res, err := n.Restore(ctx, transport.RestoreRequest{Repo: 7, Tx: transport.TxID{0xa0}, ObjectFormat: "sha1", Bundles: chain, Verify: true})
+	if err != nil || !slices.Equal(res.Refs, wantRefs) {
+		t.Fatalf("verify: %+v %v", res.Refs, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(n.incoming, "verify-*")); len(left) != 0 {
+		t.Fatalf("verify left %v", left)
+	}
+	// The wrong associated data (another repo's bundle) is refused.
+	bad := slices.Clone(chain)
+	bad[0].AAD = keys.BundleAAD(3, 8, 1, "full")
+	if _, err := n.Restore(ctx, transport.RestoreRequest{Repo: 7, Tx: transport.TxID{0xa1}, Bundles: bad, Verify: true}); !errors.Is(err, transport.ErrRejected) {
+		t.Fatalf("restore with the wrong AAD: %v", err)
+	}
+
+	// A bad force-push (main back to c1, v1 deleted), then a restore as a forward push.
+	push("", "", reflog.Update{Name: "refs/heads/main", Old: c2, New: c1}, reflog.Update{Name: "refs/tags/v1", Old: c1})
+	tx := transport.TxID{0xa2}
+	res, err = n.Restore(ctx, transport.RestoreRequest{Repo: 7, Tx: tx, ObjectFormat: "sha1", Bundles: chain})
+	if err != nil || !slices.Equal(res.Refs, wantRefs) {
+		t.Fatalf("restore: %+v %v", res.Refs, err)
+	}
+	if again, err := n.Restore(ctx, transport.RestoreRequest{Repo: 7, Tx: tx, Bundles: chain}); err != nil || !slices.Equal(again.Refs, wantRefs) {
+		t.Fatalf("repeated restore: %+v %v", again.Refs, err)
+	}
+	if _, err := n.Promote(ctx, 7, tx); err != nil {
+		t.Fatal(err)
+	}
+	gen++
+	st.commit(gen, reflog.Update{Name: "refs/heads/main", Old: c1, New: c2}, reflog.Update{Name: "refs/tags/v1", New: c1})
+	if _, err := n.Apply(ctx, 7, gen); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := n.cfg.Git.ForEachRef(ctx, n.RepoDir(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0] != (gitexec.Ref{Name: "refs/heads/main", OID: c2}) || refs[1] != (gitexec.Ref{Name: "refs/tags/v1", OID: c1}) {
+		t.Fatalf("refs after the restore: %+v", refs)
+	}
+	g(n.RepoDir(7), "fsck", "--connectivity-only")
 }

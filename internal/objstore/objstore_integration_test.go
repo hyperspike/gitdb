@@ -9,9 +9,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/objstore/s3test"
@@ -66,6 +69,24 @@ func TestS3(t *testing.T) {
 	}
 	if _, err := st.Get(ctx, keys[0]); !errors.Is(err, objstore.ErrNotFound) {
 		t.Fatalf("get after delete: %v", err)
+	}
+
+	// A presigned URL reads the object without credentials.
+	if _, _, err := st.Put(ctx, "repos/3/signed", strings.NewReader("hello")); err != nil {
+		t.Fatal(err)
+	}
+	u, err := st.PresignGet(ctx, "repos/3/signed", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(u) // #nosec G107 -- the test's own presigned URL
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "hello" {
+		t.Fatalf("presigned GET: %s %q", resp.Status, body)
 	}
 
 	// A source that fails after two parts: the multipart upload is aborted, no object.

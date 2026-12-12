@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -33,6 +34,12 @@ type Store interface {
 	List(ctx context.Context, prefix string) ([]string, error)
 	// Delete removes key. With versioning and object lock the data stays until retention ends.
 	Delete(ctx context.Context, key string) error
+}
+
+// Presigner makes short-lived GET URLs, so a node can download a bundle without holding read
+// credentials (design §9.1).
+type Presigner interface {
+	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
 // ErrNotFound means the key doesn't exist.
@@ -175,6 +182,16 @@ func (s *S3) List(ctx context.Context, prefix string) ([]string, error) {
 func (s *S3) Delete(ctx context.Context, key string) error {
 	_, err := s.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key})
 	return wrap(key, err)
+}
+
+// PresignGet implements Presigner.
+func (s *S3) PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	req, err := s3.NewPresignClient(s.c).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key},
+		s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("objstore: presign %s: %w", key, err)
+	}
+	return req.URL, nil
 }
 
 // EnsureBucket creates the bucket if it doesn't exist (compose and tests; production buckets

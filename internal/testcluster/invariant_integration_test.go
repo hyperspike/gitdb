@@ -31,6 +31,12 @@ func TestInvariantsOverRPC(t *testing.T) {
 	g.run(src, "push", "-q", u, "main")
 	g.commit(src, "a", "2")
 	g.run(src, "push", "-q", u, "main", "main:refs/heads/dev")
+	// A push answers after the first Apply; the checker reads each replica's refs at its
+	// applied generation, so let the others finish rather than race them.
+	eventually(t, "every replica to apply", func() bool {
+		return c.count(t, `SELECT count(*) FROM replicas rp JOIN repos r ON r.id = rp.repo_id
+			WHERE rp.applied_generation <> r.generation`) == 0
+	})
 
 	remote := invariant.Remote{Nodes: clusterClients{c}, Git: g.git, Scratch: t.TempDir()}
 	env := invariant.Env{DB: c.DB.Super, Nodes: remote, Repo: int64(repo)}

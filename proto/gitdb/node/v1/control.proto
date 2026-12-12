@@ -40,6 +40,10 @@ service ControlService {
   // backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
   // to object storage (design §9.2).
   rpc Backup(BackupRequest) returns (BackupResponse);
+  // Restore downloads and decrypts a backup chain and indexes it into a transaction's
+  // quarantine for Promote, or (verify) into a scratch repo that is checked and removed
+  // (design §9.2).
+  rpc Restore(RestoreRequest) returns (RestoreResponse);
 }
 
 message PromoteRequest {
@@ -238,4 +242,28 @@ message BackupResponse {
   int32 refs = 3;
   bytes sha256 = 4;
   int64 bytes = 5;
+}
+
+message RestoreBundle {
+  // A short-lived URL (nodes hold no read credentials) and the key to decrypt with.
+  string url = 1;
+  bytes dek = 2;
+  bytes aad = 3;
+}
+
+message RestoreRequest {
+  int64 repo_id = 1;
+  bytes txid = 2;
+  ObjectFormat object_format = 3;
+  repeated RestoreBundle bundles = 4;
+  bool verify = 5;
+}
+
+message BundleRef {
+  string name = 1;
+  string target = 2;
+}
+
+message RestoreResponse {
+  repeated BundleRef refs = 1;
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -80,4 +81,45 @@ func (r *Runner) Unbundle(ctx context.Context, repo string, in io.Reader) (strin
 		return "", err
 	}
 	return strings.TrimSpace(strings.TrimPrefix(string(out), "pack\t")), nil
+}
+
+// ReadBundleHeader reads a v2 or v3 bundle header from r, leaving r at the pack. It returns
+// the prerequisites and the refs.
+func ReadBundleHeader(r *bufio.Reader) (prereqs []string, refs []Ref, err error) {
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return nil, nil, fmt.Errorf("gitexec: bundle header: %w", err)
+	}
+	if line != "# v2 git bundle\n" && line != "# v3 git bundle\n" {
+		return nil, nil, fmt.Errorf("gitexec: not a git bundle (%.40q)", line)
+	}
+	for n := 0; ; n++ {
+		if n > 1<<20 {
+			return nil, nil, errors.New("gitexec: bundle header too long")
+		}
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return nil, nil, fmt.Errorf("gitexec: bundle header: %w", err)
+		}
+		line = strings.TrimSuffix(line, "\n")
+		switch {
+		case line == "":
+			return prereqs, refs, nil
+		case strings.HasPrefix(line, "@"): // v3 capability
+		case strings.HasPrefix(line, "-"):
+			oid, _, _ := strings.Cut(line[1:], " ")
+			prereqs = append(prereqs, oid)
+		default:
+			oid, name, ok := strings.Cut(line, " ")
+			if !ok {
+				return nil, nil, fmt.Errorf("gitexec: bad bundle header line %.80q", line)
+			}
+			refs = append(refs, Ref{Name: name, OID: oid})
+		}
+	}
+}
+
+// FsckConnectivity runs git fsck --connectivity-only on repo: every ref's history is complete.
+func (r *Runner) FsckConnectivity(ctx context.Context, repo string) error {
+	return r.Run(ctx, Cmd{Dir: repo, Class: Maintenance, Args: []string{"fsck", "--connectivity-only", "--no-dangling", "--no-progress"}})
 }
