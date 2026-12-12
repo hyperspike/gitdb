@@ -36,6 +36,11 @@ const usage = `usage: gitdb <command> [args]
   service-account create <org> <name>
   token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin] [--description <text>]
   token revoke <id>
+  ssh-key add <public-key-file|-> [--for <principal>] [--repo <id>]... [--max-role read|write|admin] [--description <text>]
+  ssh-key list [--for <principal>]
+  ssh-key remove <id>
+  issuer add --ssh-ca <public-key-file> [--org <org>] [--principal-pattern <glob>]
+  ssh-cert revoke --issuer <id> [--key-id <id>] [--serial <n>]
   grant add <org> --principal <name> --role read|write|admin [--repo <name>]
   grant remove <org> <id>
 `
@@ -43,6 +48,7 @@ const usage = `usage: gitdb <command> [args]
 // Env is what the CLI needs from its surroundings, so tests can run it in-process.
 type Env struct {
 	Stdout, Stderr io.Writer
+	Stdin          io.Reader // for "-" arguments; nil reads nothing
 	Getenv         func(string) string
 	ConfigPath     string // default ~/.config/gitdb/config.yaml
 	HTTP           *http.Client
@@ -207,6 +213,77 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return ErrUsage
 		}
 		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/tokens/"+url.PathEscape(args[0]), nil))
+	case "ssh-key add":
+		fs := newFlags("ssh-key add")
+		forP := fs.String("for", "", "principal to add the key for (default: you)")
+		maxRole := fs.String("max-role", "", "cap the key's role")
+		desc := fs.String("description", "", "what the key is for")
+		var repos repoList
+		fs.Var(&repos, "repo", "limit the key to this repo id (repeatable); one repo makes a deploy key")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		key, err := c.readFileArg(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		body := map[string]any{"principal": *forP, "public_key": key, "description": *desc}
+		if *maxRole != "" || len(repos) > 0 {
+			body["scope"] = map[string]any{"max_role": *maxRole, "repos": []int64(repos)}
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/ssh-keys", body))
+	case "ssh-key list":
+		fs := newFlags("ssh-key list")
+		forP := fs.String("for", "", "whose keys (default: yours)")
+		if err := parse(fs, args, 0); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/ssh-keys?principal="+url.QueryEscape(*forP), nil))
+	case "ssh-key remove":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/ssh-keys/"+url.PathEscape(args[0]), nil))
+	case "issuer add":
+		fs := newFlags("issuer add")
+		caFile := fs.String("ssh-ca", "", "the SSH CA's public key file")
+		org := fs.String("org", "", "trust the CA for this org only (default: site-wide)")
+		pattern := fs.String("principal-pattern", "", "glob the certified user names must match")
+		if err := parse(fs, args, 0); err != nil {
+			return err
+		}
+		if *caFile == "" {
+			return ErrUsage
+		}
+		key, err := c.readFileArg(*caFile)
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers",
+			map[string]any{"kind": "ssh_ca", "public_key": key, "org": *org, "principal_pattern": *pattern}))
+	case "ssh-cert revoke":
+		fs := newFlags("ssh-cert revoke")
+		issuer := fs.String("issuer", "", "the CA's issuer id")
+		keyID := fs.String("key-id", "", "revoke certificates with this key ID")
+		serial := fs.String("serial", "", "revoke certificates with this serial")
+		if err := parse(fs, args, 0); err != nil {
+			return err
+		}
+		if *issuer == "" || *keyID == "" && *serial == "" {
+			return ErrUsage
+		}
+		body := map[string]any{}
+		if *keyID != "" {
+			body["key_id"] = *keyID
+		}
+		if *serial != "" {
+			var n uint64
+			if _, err := fmt.Sscan(*serial, &n); err != nil {
+				return fmt.Errorf("bad serial %q", *serial)
+			}
+			body["serial"] = n
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers/"+url.PathEscape(*issuer)+"/revocations", body))
 	case "grant add":
 		fs := newFlags("grant add")
 		principal := fs.String("principal", "", "user login or org/service-account")
@@ -409,4 +486,24 @@ func (c *client) print(raw json.RawMessage, err error) error {
 	}
 	_, err = fmt.Fprintln(c.env.Stdout, string(b))
 	return err
+}
+
+// readFileArg reads a small file argument, or stdin for "-".
+func (c *client) readFileArg(name string) (string, error) {
+	var r io.Reader
+	if name == "-" {
+		if c.env.Stdin == nil {
+			return "", errors.New("nothing on stdin")
+		}
+		r = c.env.Stdin
+	} else {
+		f, err := os.Open(name) // #nosec G304 -- the user names the file
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = f.Close() }()
+		r = f
+	}
+	b, err := io.ReadAll(io.LimitReader(r, 64<<10))
+	return strings.TrimSpace(string(b)), err
 }

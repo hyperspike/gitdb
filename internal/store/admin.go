@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
@@ -228,4 +230,51 @@ func (s AdminStore) SetProtection(ctx context.Context, actor *auth.Principal, or
 		return tx.QueryRow(ctx, `SELECT gitdb.admin_set_protection($1, $2, $3, $4)`, actor.ID, cred(actor), repo, level).Scan(&res)
 	})
 	return res, err
+}
+
+// AddSSHKey implements adminapi.Store.
+func (s AdminStore) AddSSHKey(ctx context.Context, actor *auth.Principal, principal int64, lookup, publicKey []byte, scope json.RawMessage, desc string) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_add_ssh_key($1, $2, $3, $4, $5, $6, $7)`,
+		actor.ID, cred(actor), principal, lookup, publicKey, string(scope), desc)
+}
+
+// ListSSHKeys implements adminapi.Store.
+func (s AdminStore) ListSSHKeys(ctx context.Context, actor *auth.Principal, principal int64) ([]adminapi.SSHKey, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, public_key, scope, coalesce(description, ''), created_at, last_used_at
+		FROM gitdb.admin_list_ssh_keys($1, $2, $3)`, actor.ID, cred(actor), principal)
+	if err != nil {
+		return nil, adminErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.SSHKey, error) {
+		var (
+			k     adminapi.SSHKey
+			blob  []byte
+			scope []byte
+		)
+		if err := r.Scan(&k.ID, &blob, &scope, &k.Description, &k.CreatedAt, &k.LastUsedAt); err != nil {
+			return k, err
+		}
+		k.Scope = scope
+		if pk, err := ssh.ParsePublicKey(blob); err == nil {
+			k.PublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pk)))
+			k.Fingerprint = ssh.FingerprintSHA256(pk)
+		}
+		return k, nil
+	})
+	return out, adminErr(err)
+}
+
+// AddSSHCA implements adminapi.Store.
+func (s AdminStore) AddSSHCA(ctx context.Context, actor *auth.Principal, fingerprint string, key []byte, pattern string, org *int64) (int64, error) {
+	var pat *string
+	if pattern != "" {
+		pat = &pattern
+	}
+	return s.scalar(ctx, `SELECT gitdb.admin_add_ssh_ca($1, $2, $3, $4, $5, $6)`, actor.ID, cred(actor), fingerprint, key, pat, org)
+}
+
+// RevokeSSHCert implements adminapi.Store.
+func (s AdminStore) RevokeSSHCert(ctx context.Context, actor *auth.Principal, issuer int64, keyID *string, serial *int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_revoke_ssh_cert($1, $2, $3, $4, $5)`, actor.ID, cred(actor), issuer, keyID, serial)
+	return adminErr(err)
 }

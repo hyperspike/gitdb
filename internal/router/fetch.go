@@ -102,37 +102,54 @@ func (r *Router) track(node transport.NodeID, d int) {
 // the read moves to another replica (M2.L2); that failure also counts towards the node's
 // circuit breaker.
 func (r *Router) uploadPack(ctx context.Context, repo Repo, gitProtocol string, advertise bool, in io.Reader, out io.Writer) error {
+	_, err := r.uploadPackAny(ctx, repo, transport.UploadPackHeader{GitProtocol: gitProtocol, AdvertiseRefs: advertise}, in, out)
+	return err
+}
+
+// uploadPackAny runs one upload-pack exchange on a replica it picks, moving to another if the
+// first can't be opened, and returns the replica and generation it used. hdr's Repo and
+// MinGeneration are filled in.
+func (r *Router) uploadPackAny(ctx context.Context, repo Repo, hdr transport.UploadPackHeader, in io.Reader, out io.Writer) (pinned, error) {
 	skip := map[transport.NodeID]bool{}
 	for {
 		node, gen, err := r.pickReplica(ctx, repo, skip)
 		if err != nil {
 			if len(skip) > 0 && errors.Is(err, errNoReplica) {
-				return fmt.Errorf("%w: every replica failed", transport.ErrUnavailable)
+				return pinned{}, fmt.Errorf("%w: every replica failed", transport.ErrUnavailable)
 			}
-			return err
+			return pinned{}, err
 		}
-		err = r.uploadPackOn(ctx, node, gen, repo, gitProtocol, advertise, in, out)
+		hdr.Repo, hdr.MinGeneration = repo.ID, gen
+		err = r.uploadPackOn(ctx, node, hdr, in, out)
 		if errors.Is(err, errOpen) && countsAgainstNode(err) && ctx.Err() == nil {
 			r.cfg.Log.WarnContext(ctx, "read failed to open on a replica; trying another", "node", node, "err", err)
 			skip[node] = true
 			continue
 		}
-		return err
+		return pinned{node: node, gen: gen}, err
 	}
+}
+
+// pinned is the replica an SSH session reads from for its whole life (M3.S1).
+type pinned struct {
+	node transport.NodeID
+	gen  transport.Generation
 }
 
 // errOpen marks a failure before any byte of the response was written.
 var errOpen = errors.New("router: upload-pack did not open")
 
-func (r *Router) uploadPackOn(ctx context.Context, node transport.NodeID, gen transport.Generation, repo Repo,
-	gitProtocol string, advertise bool, in io.Reader, out io.Writer) error {
+// With hdr.Stateful the input is a live connection that stays open after git upload-pack is
+// done with it, so the exchange ends with the output and the input copy is abandoned; the
+// caller's closing of in ends it.
+func (r *Router) uploadPackOn(ctx context.Context, node transport.NodeID, hdr transport.UploadPackHeader, in io.Reader, out io.Writer) error {
 	cl, err := r.cfg.Nodes.Get(node)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errOpen, err)
 	}
 	r.track(node, 1)
 	defer r.track(node, -1)
-	rw, err := cl.UploadPack(ctx, transport.UploadPackHeader{Repo: repo.ID, GitProtocol: gitProtocol, MinGeneration: gen, AdvertiseRefs: advertise})
+	rw, err := cl.UploadPack(ctx, hdr)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errOpen, err)
 	}
@@ -145,6 +162,10 @@ func (r *Router) uploadPackOn(ctx context.Context, node transport.NodeID, gen tr
 		errc <- errors.Join(err, rw.Close())
 	}()
 	_, cerr := io.Copy(out, rw)
+	if hdr.Stateful {
+		_ = rw.Close()
+		return cerr
+	}
 	if werr := <-errc; cerr == nil {
 		cerr = werr
 	}

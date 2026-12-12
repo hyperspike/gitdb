@@ -104,6 +104,10 @@ type UploadPackHeader struct {
 	// AdvertiseRefs serves the advertisement only (upload-pack --advertise-refs), for the
 	// smart-HTTP info/refs request.
 	AdvertiseRefs bool
+	// Stateful runs one upload-pack for the whole stream rather than one --stateless-rpc
+	// exchange: protocol v0 over SSH, where negotiation happens on one connection (M3.S1).
+	// Protocol v2 is never stateful; the router splits it into stateless exchanges.
+	Stateful bool
 }
 
 // InternalFetchHeader starts an InternalFetch stream (design §7).

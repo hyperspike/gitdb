@@ -1,0 +1,182 @@
+package adminapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"path"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+)
+
+// SSHKey is a registered SSH key as the API shows it.
+type SSHKey struct {
+	ID          int64           `json:"id"`
+	PublicKey   string          `json:"public_key"`
+	Fingerprint string          `json:"fingerprint"`
+	Scope       json.RawMessage `json:"scope"`
+	Description string          `json:"description,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	LastUsedAt  *time.Time      `json:"last_used_at,omitempty"`
+}
+
+// SSHStore is the Store's SSH part (M3.S2).
+type SSHStore interface {
+	AddSSHKey(ctx context.Context, actor *auth.Principal, principal int64, lookup, publicKey []byte, scope json.RawMessage, desc string) (int64, error)
+	ListSSHKeys(ctx context.Context, actor *auth.Principal, principal int64) ([]SSHKey, error)
+	AddSSHCA(ctx context.Context, actor *auth.Principal, fingerprint string, key []byte, pattern string, org *int64) (int64, error)
+	RevokeSSHCert(ctx context.Context, actor *auth.Principal, issuer int64, keyID *string, serial *int64) error
+}
+
+// parseKey reads an authorized_keys line; certificates aren't keys to register.
+func parseKey(s string) (ssh.PublicKey, error) {
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(s)))
+	if err != nil {
+		return nil, bad("bad public_key: want one authorized_keys line")
+	}
+	if _, ok := k.(*ssh.Certificate); ok {
+		return nil, bad("public_key is a certificate; register its CA instead")
+	}
+	switch k.Type() {
+	case ssh.KeyAlgoED25519, ssh.KeyAlgoSKED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
+		ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoRSA:
+	default:
+		return nil, bad("unsupported key type %s", k.Type())
+	}
+	if ck, ok := k.(ssh.CryptoPublicKey); ok && k.Type() == ssh.KeyAlgoRSA {
+		if rk, ok := ck.CryptoPublicKey().(interface{ Size() int }); ok && rk.Size()*8 < 2048 {
+			return nil, bad("RSA keys must be at least 2048 bits")
+		}
+	}
+	return k, nil
+}
+
+func (a *API) principalOrSelf(r *request, name string) (int64, error) {
+	if name == "" {
+		return r.actor.ID, nil
+	}
+	return a.cfg.Store.PrincipalID(r.ctx, r.actor, name)
+}
+
+func (a *API) addSSHKey(r *request) (any, error) {
+	var in struct {
+		Principal   string      `json:"principal"` // name; empty means the caller
+		PublicKey   string      `json:"public_key"`
+		Scope       *tokenScope `json:"scope"`
+		Description string      `json:"description"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	k, err := parseKey(in.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	principal, err := a.principalOrSelf(r, in.Principal)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := scopeJSON(in.Scope)
+	if err != nil {
+		return nil, err
+	}
+	fp := sha256.Sum256(k.Marshal())
+	id, err := a.cfg.Store.AddSSHKey(r.ctx, r.actor, principal, fp[:], k.Marshal(), scope, in.Description)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "fingerprint": ssh.FingerprintSHA256(k)}, nil
+}
+
+func (a *API) listSSHKeys(r *request) (any, error) {
+	principal, err := a.principalOrSelf(r, r.URL.Query().Get("principal"))
+	if err != nil {
+		return nil, err
+	}
+	keys, err := a.cfg.Store.ListSSHKeys(r.ctx, r.actor, principal)
+	if err != nil {
+		return nil, err
+	}
+	if keys == nil {
+		keys = []SSHKey{}
+	}
+	return keys, nil
+}
+
+func (a *API) addIssuer(r *request) (any, error) {
+	var in struct {
+		Kind             string `json:"kind"`
+		PublicKey        string `json:"public_key"`
+		PrincipalPattern string `json:"principal_pattern"`
+		Org              string `json:"org"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Kind != "ssh_ca" {
+		return nil, bad("kind must be ssh_ca")
+	}
+	k, err := parseKey(in.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	if in.PrincipalPattern != "" {
+		if _, err := path.Match(in.PrincipalPattern, ""); err != nil {
+			return nil, bad("bad principal_pattern %q", in.PrincipalPattern)
+		}
+	}
+	var org *int64
+	if in.Org != "" {
+		o, err := a.cfg.Store.OrgByName(r.ctx, in.Org)
+		if err != nil {
+			return nil, err
+		}
+		org = &o.ID
+	}
+	fp := ssh.FingerprintSHA256(k)
+	id, err := a.cfg.Store.AddSSHCA(r.ctx, r.actor, fp, k.Marshal(), in.PrincipalPattern, org)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "fingerprint": fp}, nil
+}
+
+func (a *API) revokeSSHCert(r *request) (any, error) {
+	issuer, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		KeyID  *string `json:"key_id"`
+		Serial *uint64 `json:"serial"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if (in.KeyID == nil || *in.KeyID == "") && in.Serial == nil {
+		return nil, bad("give key_id, serial or both")
+	}
+	var serial *int64
+	if in.Serial != nil {
+		s := int64(*in.Serial) // #nosec G115 -- stored as its bit pattern, as auth does
+		serial = &s
+	}
+	if in.KeyID != nil && *in.KeyID == "" {
+		in.KeyID = nil
+	}
+	return nil, a.cfg.Store.RevokeSSHCert(r.ctx, r.actor, issuer, in.KeyID, serial)
+}
+
+func scopeJSON(s *tokenScope) (json.RawMessage, error) {
+	if s == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	if s.MaxRole != "" && auth.ParseRole(s.MaxRole) == auth.NoAccess {
+		return nil, bad("bad scope max_role %q", s.MaxRole)
+	}
+	return json.Marshal(s)
+}

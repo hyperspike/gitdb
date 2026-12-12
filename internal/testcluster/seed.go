@@ -50,17 +50,7 @@ func (c *Cluster) Token(user, org, role string) string {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	var pid int64
-	if err := c.DB.Super.QueryRow(ctx, `INSERT INTO principals (kind, name) VALUES ('user', $1)
-		ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, user).Scan(&pid); err != nil {
-		c.t.Fatal(err)
-	}
-	if role != "" {
-		if _, err := c.DB.Super.Exec(ctx, `INSERT INTO grants (principal_id, org_id, role)
-			SELECT $1, id, $3 FROM orgs WHERE name = $2`, pid, org, role); err != nil {
-			c.t.Fatal(err)
-		}
-	}
+	pid := c.User(user, org, role)
 	if _, err := c.DB.Super.Exec(ctx, `INSERT INTO credentials (principal_id, kind, lookup, expires_at) VALUES ($1, 'token', $2, $3)`,
 		pid, lookup, time.Now().Add(24*time.Hour)); err != nil {
 		c.t.Fatal(err)

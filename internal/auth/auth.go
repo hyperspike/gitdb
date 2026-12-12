@@ -50,15 +50,24 @@ type Principal struct {
 	ID           int64
 	Kind         string // user or service
 	CredentialID int64  // 0 when there is no credentials row
-	Method       string // ref_log.auth_method: token, ssh_key, ...
+	Method       string // ref_log.auth_method: token, ssh_key, ssh_cert, ...
 	Scope        Scope
 	ExpiresAt    time.Time
+	// OrgLimit, when set, confines the principal to one org's repos: an SSH certificate from
+	// an org's own CA authenticates the user for that org only (design §11.5).
+	OrgLimit int64
 }
 
 // Store is what auth reads from PostgreSQL.
 type Store interface {
-	// LookupCredential returns the live credential with this lookup key, or ok=false.
+	// LookupCredential returns the live credential with this lookup key, or ok=false. Method
+	// is set to the credential's kind ("token" or "ssh_key").
 	LookupCredential(ctx context.Context, lookup []byte) (p Principal, ok bool, err error)
+	// LookupSSHCA returns the trusted SSH CA with this key fingerprint, or ok=false.
+	LookupSSHCA(ctx context.Context, fingerprint string) (ca SSHCA, ok bool, err error)
+	// LookupCertUser returns the active user named name and whether a certificate with this
+	// key ID or serial from the issuer is revoked; ok=false when there is no such user.
+	LookupCertUser(ctx context.Context, issuer int64, name, keyID string, serial int64) (principal int64, revoked, ok bool, err error)
 	// TouchCredential records use (at most hourly; the database enforces it too).
 	TouchCredential(ctx context.Context, credentialID int64) error
 	// EffectiveRole runs gitdb_effective_role under the repo's org context.
@@ -89,6 +98,7 @@ type Authenticator struct {
 
 	mu      sync.Mutex
 	cache   map[string]authEntry
+	cas     map[string]caEntry
 	touched map[int64]time.Time
 }
 
@@ -99,7 +109,7 @@ type authEntry struct {
 
 // NewAuthenticator returns an Authenticator caching for ttl (authz_cache_ttl).
 func NewAuthenticator(s Store, ttl time.Duration, clock clockwork.Clock) *Authenticator {
-	return &Authenticator{store: s, ttl: ttl, clock: clock, cache: map[string]authEntry{}, touched: map[int64]time.Time{}}
+	return &Authenticator{store: s, ttl: ttl, clock: clock, cache: map[string]authEntry{}, cas: map[string]caEntry{}, touched: map[int64]time.Time{}}
 }
 
 // Authenticate checks a token. A malformed token never reaches the database.
@@ -114,25 +124,45 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 	e, hit := a.cache[key]
 	a.mu.Unlock()
 	if !hit || now.After(e.exp) {
-		p, ok, err := a.store.LookupCredential(ctx, lookup)
-		if err != nil {
+		var err error
+		if e, err = a.lookup(ctx, lookup, "token", now); err != nil {
 			return nil, err
 		}
-		if ok {
-			p.Method = "token"
-			e = authEntry{p: &p, exp: now.Add(a.ttl)}
-		} else {
-			e = authEntry{exp: now.Add(a.ttl)}
-		}
-		a.mu.Lock()
-		a.prune(now)
-		a.cache[key] = e
-		a.mu.Unlock()
+		a.store1(key, e, now)
 	}
+	return a.use(ctx, e, now)
+}
+
+// lookup reads a credential of kind (token or ssh_key) into a cache entry. A credential of the
+// other kind is treated as unknown, so an SSH key's fingerprint can't stand in for a token.
+func (a *Authenticator) lookup(ctx context.Context, lookup []byte, kind string, now time.Time) (authEntry, error) {
+	p, ok, err := a.store.LookupCredential(ctx, lookup)
+	if err != nil {
+		return authEntry{}, err
+	}
+	if !ok || (p.Method != "" && p.Method != kind) {
+		return authEntry{exp: now.Add(a.ttl)}, nil
+	}
+	p.Method = kind
+	return authEntry{p: &p, exp: now.Add(a.ttl)}, nil
+}
+
+func (a *Authenticator) store1(key string, e authEntry, now time.Time) {
+	a.mu.Lock()
+	a.prune(now)
+	a.cache[key] = e
+	a.mu.Unlock()
+}
+
+// use returns a copy of a cached principal, or ErrUnauthenticated for a cached miss or an
+// expired credential.
+func (a *Authenticator) use(ctx context.Context, e authEntry, now time.Time) (*Principal, error) {
 	if e.p == nil || (!e.p.ExpiresAt.IsZero() && now.After(e.p.ExpiresAt)) {
 		return nil, ErrUnauthenticated
 	}
-	a.touch(ctx, e.p.CredentialID, now)
+	if e.p.CredentialID != 0 {
+		a.touch(ctx, e.p.CredentialID, now)
+	}
 	p := *e.p
 	return &p, nil
 }
@@ -192,6 +222,9 @@ func (z *Authorizer) Role(ctx context.Context, org, repo int64, publicRead bool,
 		if publicRead {
 			return Read, nil
 		}
+		return NoAccess, nil
+	}
+	if p.OrgLimit != 0 && p.OrgLimit != org {
 		return NoAccess, nil
 	}
 	key := [3]int64{p.ID, p.CredentialID, repo}

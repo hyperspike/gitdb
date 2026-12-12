@@ -297,7 +297,7 @@ func (s *bulkServer) UploadPack(stream grpc.BidiStreamingServer[nodev1.UploadPac
 	body := &frameReader{s: stream}
 	defer body.close()
 	return toStatus(s.h.UploadPack(stream.Context(), transport.UploadPackHeader{
-		Repo: transport.RepoID(h.GetRepoId()), GitProtocol: h.GetGitProtocol(), MinGeneration: transport.Generation(h.GetMinGeneration()), AdvertiseRefs: h.GetAdvertiseRefs(),
+		Repo: transport.RepoID(h.GetRepoId()), GitProtocol: h.GetGitProtocol(), MinGeneration: transport.Generation(h.GetMinGeneration()), AdvertiseRefs: h.GetAdvertiseRefs(), Stateful: h.GetStateful(),
 	}, readWriter{body, frameWriter{stream}}))
 }
 

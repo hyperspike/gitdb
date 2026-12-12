@@ -53,6 +53,9 @@ message UploadPackHeader {
   int64 min_generation = 3;
   // Serve only the ref advertisement (smart-HTTP info/refs).
   bool advertise_refs = 4;
+  // Run one stateful upload-pack for the whole stream (protocol v0 over SSH), instead of a
+  // stateless-rpc exchange.
+  bool stateful = 5;
 }
 
 message UploadPackRequest {

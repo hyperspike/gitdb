@@ -46,4 +46,8 @@ done
 if [ ! -f platform.kek ]; then
 	printf 'v1 %s\n' "$(openssl rand -base64 32)" > platform.kek
 fi
+# SSH host keys shared by every router (design §10.3, M3.S1).
+for t in ed25519 ecdsa; do
+	[ -f "ssh_host_${t}_key" ] || ssh-keygen -q -t "$t" -N '' -C gitdb-dev -f "ssh_host_${t}_key"
+done
 echo "dev certificates in $out"

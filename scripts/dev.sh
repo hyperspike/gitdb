@@ -7,14 +7,14 @@ compose=(docker compose -f deploy/compose/docker-compose.yml)
 
 scripts/dev-certs.sh deploy/compose/certs >/dev/null
 # The services run as uid 10001 and read these through a bind mount. Dev keys only.
-chmod a+r deploy/compose/certs/*.pem
+chmod a+r deploy/compose/certs/*.pem deploy/compose/certs/ssh_host_*
 
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 
 cat <<'TXT'
 
 GitDB dev cluster is up.
-  router        metrics/health http://127.0.0.1:19090/readyz   (git over HTTPS :8443; SSH :2222 from M3)
+  router        metrics/health http://127.0.0.1:19090/readyz   (git over HTTPS :8443, SSH :2222)
   reconciler    metrics/health http://127.0.0.1:19091/readyz
   node1..3      metrics/health http://127.0.0.1:1910{1,2,3}/readyz
   postgres      postgres://postgres:dev@127.0.0.1:5432,127.0.0.1:5433/gitdb?target_session_attrs=read-write

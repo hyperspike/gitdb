@@ -33,9 +33,7 @@ func (s AuthStore) LookupCredential(ctx context.Context, lookup []byte) (auth.Pr
 	if err != nil {
 		return auth.Principal{}, false, err
 	}
-	if credKind != "token" {
-		return auth.Principal{}, false, nil
-	}
+	p.Method = credKind
 	if err := json.Unmarshal(scope, &p.Scope); err != nil {
 		return auth.Principal{}, false, err
 	}
@@ -43,6 +41,47 @@ func (s AuthStore) LookupCredential(ctx context.Context, lookup []byte) (auth.Pr
 		p.ExpiresAt = *expires
 	}
 	return p, true, nil
+}
+
+// LookupSSHCA implements auth.Store.
+func (s AuthStore) LookupSSHCA(ctx context.Context, fingerprint string) (auth.SSHCA, bool, error) {
+	var (
+		ca      auth.SSHCA
+		pattern *string
+		org     *int64
+	)
+	err := s.Pool.QueryRow(ctx, `SELECT issuer_id, ca_public_key, principal_pattern, owner_org_id
+		FROM gitdb.lookup_ssh_ca($1)`, fingerprint).Scan(&ca.IssuerID, &ca.Key, &pattern, &org)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.SSHCA{}, false, nil
+	}
+	if err != nil {
+		return auth.SSHCA{}, false, err
+	}
+	if pattern != nil {
+		ca.PrincipalPattern = *pattern
+	}
+	if org != nil {
+		ca.OrgID = *org
+	}
+	return ca, true, nil
+}
+
+// LookupCertUser implements auth.Store.
+func (s AuthStore) LookupCertUser(ctx context.Context, issuer int64, name, keyID string, serial int64) (int64, bool, bool, error) {
+	var (
+		id      int64
+		revoked bool
+	)
+	err := s.Pool.QueryRow(ctx, `SELECT principal_id, revoked FROM gitdb.lookup_ssh_cert_user($1, $2, $3, $4)`,
+		issuer, name, keyID, serial).Scan(&id, &revoked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, false, nil
+	}
+	if err != nil {
+		return 0, false, false, err
+	}
+	return id, revoked, true, nil
 }
 
 // TouchCredential implements auth.Store.

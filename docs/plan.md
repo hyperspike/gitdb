@@ -274,7 +274,7 @@ Detail: [milestones/m3-protocol-identity-maintenance.md](milestones/m3-protocol-
 - **SSH:** the `x/crypto/ssh` server, registered keys, deploy keys, SSH certificates from trusted CAs, `principal_pattern`, `ssh_revocations`, shared host keys and the `hostkeys-00` announcement.
 - **OIDC:** `gitdb login` (device flow), `git-credential-gitdb`, session tokens, team sync from IdP groups, federated JWTs with trust policies, JWKS caching.
 - **Access control:** ref rules at admission and the force-push check on the hook runner (design §11.3), rate limiting, `audit_log`, authz caching with LISTEN/NOTIFY.
-- **Custom hooks:** whichever way open question 1 is settled (§6).
+- **Custom hooks:** a `PolicyHook` gRPC service the operator runs (open question 1, settled as plug-in RPC).
 - **Maintenance** (design §8.1) and **fork networks** (§8.2), including the I5 prune guard.
 - Compatibility suite (§4.7) over SSH.
 
@@ -315,7 +315,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 |---|---|---|
 | M1 | Identity model | **Settled** (design §11) |
 | M2 | Multi-host Linux hardware for the transport benchmark: at least 2 router hosts, 3 node hosts with NVMe, 1 PG host, 10 GbE or faster | To arrange |
-| M3 | Open question 1: how custom hooks are packaged (plug-in RPCs or scripts) and sandboxed | Open |
+| M3 | Open question 1: how custom hooks are packaged (plug-in RPCs or scripts) and sandboxed | **Settled** 2026-12-12: plug-in RPC (design §14, M3.H2) |
 | M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (versitygw in compose until then) |
 | M4 | Open question 7: retention defaults (audit 1y, access logs 90d, PG backups 30d) | Open |
 | M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Open |

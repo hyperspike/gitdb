@@ -278,7 +278,7 @@ func (c *Client) UploadPack(ctx context.Context, hdr transport.UploadPackHeader)
 	s, err := c.bulk.UploadPack(ctx)
 	if err == nil {
 		err = s.SendMsg(&nodev1.UploadPackRequest{Frame: &nodev1.UploadPackRequest_Header{Header: &nodev1.UploadPackHeader{
-			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, MinGeneration: int64(hdr.MinGeneration), AdvertiseRefs: hdr.AdvertiseRefs}}})
+			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, MinGeneration: int64(hdr.MinGeneration), AdvertiseRefs: hdr.AdvertiseRefs, Stateful: hdr.Stateful}}})
 	}
 	if err != nil {
 		cancel()

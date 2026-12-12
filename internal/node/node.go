@@ -516,7 +516,8 @@ func (n *Node) RunMaintenance(context.Context, transport.RepoID, transport.Maint
 	return 0, errors.ErrUnsupported
 }
 
-// UploadPack implements transport.NodeServer (design §6): one stateless-rpc exchange.
+// UploadPack implements transport.NodeServer (design §6): one stateless-rpc exchange, or with
+// hdr.Stateful a whole protocol v0 session over SSH.
 func (n *Node) UploadPack(ctx context.Context, hdr transport.UploadPackHeader, rw io.ReadWriter) error {
 	if err := n.inject(ctx, true); err != nil {
 		return err
@@ -539,6 +540,14 @@ func (n *Node) UploadPack(ctx context.Context, hdr transport.UploadPackHeader, r
 	}
 	n.activeUploads.Add(1)
 	defer n.activeUploads.Add(-1)
+	if hdr.Stateful {
+		// v0 over SSH. upload-pack checks every want against the refs it advertised on this
+		// same connection, so F5's reachability check isn't needed; v2 never comes here.
+		if strings.Contains(hdr.GitProtocol, "version=2") || hdr.AdvertiseRefs {
+			return fmt.Errorf("%w: a stateful upload-pack serves protocol v0 only", transport.ErrRejected)
+		}
+		return n.cfg.Git.StatefulUploadPack(ctx, repoDir, hdr.GitProtocol, rw, rw)
+	}
 	var in io.Reader = rw
 	if hdr.AdvertiseRefs {
 		in = nil

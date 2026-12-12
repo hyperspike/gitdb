@@ -73,6 +73,7 @@ type Store interface {
 	ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]Repo, error)
 	RepoByPath(ctx context.Context, org int64, path string) (Repo, error)
 	SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error)
+	SSHStore
 }
 
 // Nodes creates repos on storage nodes; *transport.Registry satisfies it.
@@ -119,6 +120,11 @@ func New(cfg Config) *API {
 	h("POST /api/v1/users", a.createUser)
 	h("POST /api/v1/tokens", a.createToken)
 	h("DELETE /api/v1/tokens/{id}", a.revokeToken)
+	h("POST /api/v1/ssh-keys", a.addSSHKey)
+	h("GET /api/v1/ssh-keys", a.listSSHKeys)
+	h("DELETE /api/v1/ssh-keys/{id}", a.revokeToken) // a key is a credential: revoked the same way
+	h("POST /api/v1/issuers", a.addIssuer)
+	h("POST /api/v1/issuers/{id}/revocations", a.revokeSSHCert)
 	h("GET /api/v1/orgs/{org}/repos", a.listRepos)
 	h("POST /api/v1/orgs/{org}/repos", a.createRepo)
 	h("DELETE /api/v1/orgs/{org}/repos/{repo}", a.deleteRepo)
@@ -364,16 +370,9 @@ func (a *API) createToken(r *request) (any, error) {
 	} else if r.actor.Kind == "service" {
 		kind = auth.Service
 	}
-	scope := json.RawMessage(`{}`)
-	if in.Scope != nil {
-		if in.Scope.MaxRole != "" && auth.ParseRole(in.Scope.MaxRole) == auth.NoAccess {
-			return nil, bad("bad scope max_role %q", in.Scope.MaxRole)
-		}
-		b, err := json.Marshal(in.Scope)
-		if err != nil {
-			return nil, err
-		}
-		scope = b
+	scope, err := scopeJSON(in.Scope)
+	if err != nil {
+		return nil, err
 	}
 	tok, lookup, err := auth.NewToken(kind)
 	if err != nil {

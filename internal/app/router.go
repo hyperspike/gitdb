@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,6 +20,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/router"
+	"github.com/hyperspike/gitdb/internal/sshserver"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/store/db"
 	"github.com/hyperspike/gitdb/internal/tee"
@@ -38,6 +41,8 @@ type RouterDeps struct {
 	OnRing func(*keys.Ring)
 	// Git is the git front door's listener; nil listens on https_listen.
 	Git net.Listener
+	// SSH is the SSH front door's listener; nil listens on ssh_listen.
+	SSH net.Listener
 }
 
 // RouterDialer is the production dialer for a router or reconciler.
@@ -112,6 +117,19 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	if err != nil {
 		return err
 	}
+	sshSrv, err := newSSH(cfg, d, rt)
+	if err != nil {
+		return err
+	}
+	sshLis := d.SSH
+	if sshSrv != nil && sshLis == nil {
+		if sshLis, err = net.Listen("tcp", cfg.SSHListen); err != nil {
+			return fmt.Errorf("listen ssh: %w", err)
+		}
+	}
+	if sshSrv == nil && sshLis != nil {
+		_ = sshLis.Close()
+	}
 	var ring *keys.Ring
 	var kek keys.KEK
 	if cfg.PlatformKEKFile != "" {
@@ -132,11 +150,11 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 			return fmt.Errorf("listen git: %w", err)
 		}
 	}
-	gitSrv := &http.Server{Handler: rt, ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
+	gitSrv := &http.Server{Handler: rt.handler, ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	if cfg.HTTPSCertFile != "" {
 		cert, err := tls.LoadX509KeyPair(cfg.HTTPSCertFile, cfg.HTTPSKeyFile)
 		if err != nil {
-			_ = gitLis.Close()
+			closeListeners(gitLis, sshLis)
 			return fmt.Errorf("git TLS: %w", err)
 		}
 		gitSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
@@ -148,12 +166,17 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	h := &health{}
 	g, gctx := errgroup.WithContext(ctx)
 	if err := common(gctx, g, "gitdb-router", instance, cfg.Common, d.Deps, h); err != nil {
-		_ = gitLis.Close()
+		closeListeners(gitLis, sshLis)
 		return err
 	}
 	g.Go(func() error {
 		return serveUntil(gctx, func() error { return gitSrv.Serve(gitLis) }, func(c context.Context) error { return gitSrv.Shutdown(c) })
 	})
+	if sshSrv != nil {
+		g.Go(func() error {
+			return serveUntil(gctx, func() error { return sshSrv.Serve(sshLis) }, sshSrv.Shutdown)
+		})
+	}
 	g.Go(func() error {
 		t := d.Clock.NewTicker(registryRefresh(cfg.HeartbeatTTL.D()))
 		defer t.Stop()
@@ -191,16 +214,62 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	return err
 }
 
-// newRouter returns the HTTPS front door's handler: the admin API under /api/v1/ and git
-// smart HTTP everywhere else, sharing one authenticator and its cache.
-func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.Pool, reg *transport.Registry) (http.Handler, error) {
+// frontDoor is what the router serves: handler is the HTTPS front door (the admin API under
+// /api/v1/ and git smart HTTP everywhere else); git and authn are shared with SSH, so both
+// front doors use one authenticator and its cache.
+type frontDoor struct {
+	handler http.Handler
+	git     *router.Router
+	authn   *auth.Authenticator
+}
+
+// newSSH returns the SSH front door, or nil when no host keys are configured.
+func newSSH(cfg config.Router, d RouterDeps, fd frontDoor) (*sshserver.Server, error) {
+	if cfg.SSHHostKeyFiles == "" || (cfg.SSHListen == "" && d.SSH == nil) {
+		if cfg.SSHListen != "" {
+			d.Log.Warn("ssh_host_key_files is not set: not serving SSH")
+		}
+		return nil, nil
+	}
+	hostKeys, err := sshserver.LoadHostKeys(splitList(cfg.SSHHostKeyFiles))
+	if err != nil {
+		return nil, err
+	}
+	announce, err := sshserver.LoadHostKeys(splitList(cfg.SSHAnnounceKeyFiles))
+	if err != nil {
+		return nil, err
+	}
+	return sshserver.New(sshserver.Config{
+		HostKeys: hostKeys, Announce: announce, Auth: fd.authn, Handler: sshHandler{fd.git},
+		Log: d.Log, Clock: d.Clock, ClockSkew: cfg.ClockSkew.D(), Registerer: d.Registry,
+	})
+}
+
+func splitList(s string) []string {
+	var out []string
+	for f := range strings.SplitSeq(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// sshHandler adapts the router to sshserver.Handler.
+type sshHandler struct{ r *router.Router }
+
+func (h sshHandler) ServeGit(ctx context.Context, req sshserver.Request, rw io.ReadWriter, stderr io.Writer) int {
+	return h.r.ServeSSH(ctx, req.Service, req.Path, req.GitProtocol, req.Principal, rw, stderr)
+}
+
+func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.Pool, reg *transport.Registry) (frontDoor, error) {
 	budget := tee.NewBudget(int64(cfg.TeeBufferBudget))
 	t, err := tee.New(tee.Config{
 		ChunkSize: int(cfg.BulkChunkSize), ReplicaBuffer: int64(cfg.TeeReplicaBuffer),
 		DropAfter: cfg.TeeDropAfter.D(), AdmissionWait: cfg.AdmissionWait.D(),
 	}, budget)
 	if err != nil {
-		return nil, err
+		return frontDoor{}, err
 	}
 	as := store.AuthStore{Pool: pool}
 	authn := auth.NewAuthenticator(as, cfg.AuthzCacheTTL.D(), d.Clock)
@@ -220,7 +289,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(),
 	}))
 	mux.Handle("/", git)
-	return mux, nil
+	return frontDoor{handler: mux, git: git, authn: authn}, nil
 }
 
 // refreshRing reloads router_keys into ring (M2.C5). On failure the ring keeps its keys: they
@@ -234,4 +303,12 @@ func refreshRing(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool, kek 
 		return
 	}
 	ring.Set(ks)
+}
+
+func closeListeners(ls ...net.Listener) {
+	for _, l := range ls {
+		if l != nil {
+			_ = l.Close()
+		}
+	}
 }

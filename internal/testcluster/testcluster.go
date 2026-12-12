@@ -75,6 +75,8 @@ type Cluster struct {
 	// routerCrashes counts crash failpoints fired in each router (by instance name).
 	routerCrashes map[string]int
 	kekFile       string
+	hostKeyFile   string
+	sshAddrs      []string
 }
 
 type proc struct {
@@ -110,6 +112,8 @@ func New(t testing.TB, o Options) *Cluster {
 	if err := keys.GenerateFileKEK(c.kekFile); err != nil {
 		t.Fatal(err)
 	}
+	c.hostKeyFile = filepath.Join(t.TempDir(), "ssh_host_ed25519_key")
+	writeSSHKey(t, c.hostKeyFile)
 	c.recordHistory()
 	failpoint.Reset()
 	failpoint.SetCrashHook(func(scope, _ string) { go c.crash(transport.NodeID(scope)) })
@@ -300,11 +304,11 @@ func (c *Cluster) startRouter() {
 	i := len(c.routers)
 	var cfg config.Router
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1),
-		"GITDB_PLATFORM_KEK_FILE="+c.kekFile)
+		"GITDB_PLATFORM_KEK_FILE="+c.kekFile, "GITDB_SSH_HOST_KEY_FILES="+c.hostKeyFile)
 	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))
 	var reg *transport.Registry
 	var ring *keys.Ring
-	gitLis, httpLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
+	gitLis, httpLis, sshLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunRouter(ctx, cfg, app.RouterDeps{
 			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: httpLis, Ready: ready},
@@ -312,6 +316,7 @@ func (c *Cluster) startRouter() {
 			OnRegistry: func(r *transport.Registry) { reg = r },
 			OnRing:     func(r *keys.Ring) { ring = r },
 			Git:        gitLis,
+			SSH:        sshLis,
 		})
 	})
 	c.mu.Lock()
@@ -319,6 +324,7 @@ func (c *Cluster) startRouter() {
 	c.registries = append(c.registries, reg)
 	c.rings = append(c.rings, ring)
 	c.gitURLs = append(c.gitURLs, "http://"+gitLis.Addr().String())
+	c.sshAddrs = append(c.sshAddrs, sshLis.Addr().String())
 	c.metricsURLs = append(c.metricsURLs, "http://"+httpLis.Addr().String()+"/metrics")
 	c.mu.Unlock()
 }

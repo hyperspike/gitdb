@@ -706,7 +706,7 @@ A credential's **scope** can only narrow what its principal may do: a repo list,
 - At admission (§5.1 step 2), from the commands alone, before any pack bytes are teed: which refs may be created, updated or deleted, the credential's ref patterns, and whether deletion is blocked.
 - On the hook runner (§5.1 step 5), for the checks that need the object graph: blocking non-fast-forward updates (force pushes) on matching refs. That's `git merge-base --is-ancestor old new` against the quarantine.
 
-Custom policy (file-size limits, secret scanning, and so on) stays a hook, and how hooks are packaged is still open question 1.
+Custom policy (file-size limits and the like) stays a hook. Hooks are plug-in RPCs: the operator runs a `PolicyHook` gRPC service, which the hook runner calls with the commands and a reader over the quarantine's objects (§14, item 1).
 
 ### 11.4 On the hot path
 
@@ -856,7 +856,7 @@ CREATE TABLE secret_findings (                    -- §11.9
 );
 ```
 
-An org admin can trust an issuer or CA only for their own org (`owner_org_id`). The policies it maps to can only name that org's service accounts, and a CA scoped to an org can only certify that org's users. Site-wide issuers, such as the IdP used for `gitdb login`, are managed by site admins.
+An org admin can trust an issuer or CA only for their own org (`owner_org_id`). The policies it maps to can only name that org's service accounts, and a CA scoped to an org can only certify that org's users: users don't belong to an org, so a certificate from an org's CA reaches only that org's repos. Site-wide issuers, such as the IdP used for `gitdb login`, are managed by site admins.
 
 ### 11.6 Data classification
 
@@ -1096,7 +1096,7 @@ Key metrics: push latency by phase (prepare, promote, commit, apply), replicas b
 
 ## 14. Open questions
 
-1. **Custom policy hooks:** identity, access, ref rules and secret scanning are settled (§11). What remains is how custom hooks are packaged: plug-in RPCs or scripts on the hook runner, and how they're sandboxed.
+1. **Custom policy hooks** — *settled 2026-12-12: plug-in RPC.* The hook runner calls a `PolicyHook` gRPC service run by the operator, passing the commands, push options, pusher and an object reader over the quarantine. Hooks can be written in any language, nodes stay identical, and sandboxing is the operator's concern rather than Linux-specific code in GitDB. Existing `pre-receive` scripts port through a small adapter that runs them inside the operator's service with the upstream environment. Scripts on the node were the alternative, rejected because every node would need the scripts deployed and GitDB would own a sandbox.
 2. **Advertise refs on reads from PG?** Serving `ls-refs` from PostgreSQL and passing only `fetch` through to git would remove read freshness from the replicas entirely. It costs a custom upload-pack front-end, and `upload-pack` would need to accept wants it can't reach from its own refs.
 3. **Scaling past ~100k repos:** `ref_log` and `refs` partitioning, and moving reads of `replicas` to cache plus LISTEN/NOTIFY. If a single reconciler leader becomes the bottleneck first, shard it with a gossip ring (§10.4). That's cheaper than consensus. Going beyond that is the point where per-repo Raft with a shared WAL becomes worth its cost.
 4. **SHA-256 repos and interop** with SHA-1 clients.

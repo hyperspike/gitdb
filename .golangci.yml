@@ -42,6 +42,9 @@ linters:
           files:
             - $all
             - "!**/internal/gitexec/**"
+            # SSH tests drive the OpenSSH client, which is not git.
+            - "!**/internal/sshserver/server_test.go"
+            - "!**/internal/testcluster/ssh_integration_test.go"
           deny:
             - pkg: os/exec
               desc: run git through internal/gitexec

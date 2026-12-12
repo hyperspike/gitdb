@@ -21,20 +21,29 @@ var segment = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 func parseGitPath(p string) (repoPath, endpoint string, ok bool) {
 	for _, ep := range []string{"/info/refs", "/git-upload-pack", "/git-receive-pack"} {
 		if base, found := strings.CutSuffix(p, ep); found {
-			base = strings.TrimSuffix(strings.Trim(base, "/"), ".git")
-			parts := strings.Split(strings.ToLower(base), "/")
-			if len(parts) != 2 {
+			repoPath, ok := normalizeRepoPath(base)
+			if !ok {
 				return "", "", false
 			}
-			for _, s := range parts {
-				if !segment.MatchString(s) || strings.Contains(s, "..") || strings.HasSuffix(s, ".git") {
-					return "", "", false
-				}
-			}
-			return parts[0] + "/" + parts[1], strings.TrimPrefix(ep, "/"), true
+			return repoPath, strings.TrimPrefix(ep, "/"), true
 		}
 	}
 	return "", "", false
+}
+
+// normalizeRepoPath turns "/org/name[.git]" (any case, slashes either side) into "org/name".
+func normalizeRepoPath(base string) (string, bool) {
+	base = strings.TrimSuffix(strings.Trim(base, "/"), ".git")
+	parts := strings.Split(strings.ToLower(base), "/")
+	if len(parts) != 2 {
+		return "", false
+	}
+	for _, s := range parts {
+		if !segment.MatchString(s) || strings.Contains(s, "..") || strings.HasSuffix(s, ".git") {
+			return "", false
+		}
+	}
+	return parts[0] + "/" + parts[1], true
 }
 
 // ServeHTTP serves git's smart HTTP protocol (M1.R2).

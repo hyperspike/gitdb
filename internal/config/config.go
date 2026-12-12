@@ -95,8 +95,13 @@ type Common struct {
 type Router struct {
 	Common `key:""`
 
-	SSHListen   string `key:"ssh_listen" default:":2222"`
-	HTTPSListen string `key:"https_listen" default:":8443"`
+	SSHListen string `key:"ssh_listen" default:":2222"`
+	// Host keys shared by every router (design §10.3), comma-separated. Without any, the
+	// router serves no SSH.
+	SSHHostKeyFiles string `key:"ssh_host_key_files" help:"SSH host private keys, comma-separated (ed25519, ECDSA)"`
+	// Keys announced through hostkeys-00@openssh.com ahead of a rotation, not yet used to sign.
+	SSHAnnounceKeyFiles string `key:"ssh_announce_key_files" help:"upcoming SSH host private keys to announce, comma-separated"`
+	HTTPSListen         string `key:"https_listen" default:":8443"`
 	// The git front door's certificate. Without one the router serves plain HTTP, which is
 	// only for development and tests.
 	HTTPSCertFile string `key:"https_cert_file" help:"TLS certificate for git over HTTPS"`

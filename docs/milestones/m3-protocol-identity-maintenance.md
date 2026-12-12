@@ -1,10 +1,10 @@
 # M3 — Full protocol, identity and maintenance
 
-Status: **Not started** · Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
+Status: **In progress**. S1–S3 are done. ·  Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
 
 **Goal:** everything a developer or a CI system needs every day, and repos that stay fast as they age. This milestone adds SSH, the rest of the identity model (design §11), ref rules and hooks, maintenance and fork networks.
 
-**Gate:** open question 1 (custom hook packaging) must be settled before M3.H2 starts. The rest of M3, including secret scanning, doesn't depend on it.
+**Gate:** open question 1 (custom hook packaging) is settled (2026-12-12): plug-in RPC, shape (a) in M3.H2.
 
 ---
 
@@ -21,6 +21,12 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m3--full-protocol-iden
 - The upload-pack and receive-pack paths reuse the router's HTTP machinery, minus HTTP. SSH is stateful (one connection for the whole exchange), so protocol v2 sessions need no token: the connection is pinned to one replica for its lifetime.
 - Drain behaviour from design §10.3: refuse new channels and let the running command finish.
 
+*As built (S1):* `internal/sshserver` serves only `session` channels, an `env` request for `GIT_PROTOCOL` alone, and one `exec` of `git-upload-pack` or `git-receive-pack` (either spelling, path quoted as git's `sq_quote` does or bare). A `shell` request gets a one-line message and exit 1, so `ssh -T` says something useful; PTYs, subsystems, agent and port forwarding, and `direct-tcpip` are refused. Algorithms: `mlkem768x25519-sha256` and curve25519 key exchange, ChaCha20-Poly1305 and AES-GCM, SHA-2 RSA signatures only. Host keys come from `ssh_host_key_files` (comma-separated); with none, the router serves no SSH. `scripts/dev-certs.sh` makes ed25519 and ECDSA keys for compose.
+- **Fetch, protocol v0/v1:** the router opens one upload-pack stream with a new `Stateful` flag, and the node runs `git upload-pack` without `--stateless-rpc` for the whole session. upload-pack checks wants against the refs it advertised on that same connection, so the F5 check isn't needed.
+- **Fetch, protocol v2:** the router serves it as stateless exchanges, one per command, all on the replica that served the capability advertisement and at that generation. The connection is the session, so no session token is needed, and every fetch still goes through the node's want check (F5).
+- **Push:** the advertisement comes from PG and the request goes through the same `push` as HTTPS. git closes its side after sending a pack, so the router drains to EOF before the report unless every command was a delete (no pack is sent then). A client asking for protocol v1 gets `version 1` first. A crash failpoint drops the SSH connection without an exit status, as HTTP drops the request.
+- **Tests:** `TestSSHPushFetch` (real git and OpenSSH: push, clone and fetch under v0, v1 and v2, delete-only push, stale push, reader push, unknown repo vs no access, unregistered key, user other than `git`, shell and other commands) and `internal/sshserver` unit tests (command parsing, refused requests and channels, drain).
+
 #### M3.S2 SSH authentication
 
 **Deps:** M3.S1
@@ -29,11 +35,15 @@ Status: **Not started** · Plan: [plan.md §5](../plan.md#m3--full-protocol-iden
 - **Certificates:** the signing CA must be in `trusted_issuers` (`kind='ssh_ca'`). Checks: `valid_after`/`valid_before` within `clock_skew`, the valid principals name a GitDB user allowed by `principal_pattern`, the CA's `owner_org_id` limits it to that org's users, `source-address` is honoured if present, the key ID and serial aren't in `ssh_revocations`, and `force-command` is rejected.
 - Both the "key not registered" and the "no access" error say the same thing, so neither existence nor access leaks.
 
+*As built (S2):* migration `0005_ssh` adds `gitdb.lookup_ssh_ca`, `gitdb.lookup_ssh_cert_user` and admin functions for SSH keys, CAs and revocations; the router still has no grant on the identity tables. A key is looked up by the raw SHA-256 of its wire form through `gitdb.lookup_credential`, so its scope applies exactly as a token's; a token's lookup can't be presented as a key or the reverse. Certificates: the CA is found by its key's fingerprint (`trusted_issuers.issuer`), the validity window is checked with `clock_skew` either side, `force-command` and any critical option other than `source-address` refuse the certificate, and the CA signature is checked by `ssh.CertChecker`. The first valid principal naming an active user that the CA's `principal_pattern` (a `path.Match` glob) allows is used; revocation by key ID or serial is checked with it. **Org CAs:** users don't belong to an org, so "a CA scoped to an org can only certify that org's users" is enforced as *a certificate from an org's CA reaches only that org's repos* (`Principal.OrgLimit`); the commit-time re-check still applies. Every refusal at login is the same `Permission denied (publickey)`; after login, a missing repo and one the user can't read both say `repository not found`. Lookups are cached for `authz_cache_ttl`. Admin: `POST/GET /api/v1/ssh-keys`, `DELETE /api/v1/ssh-keys/{id}` (revokes, like a token; `ref_log` keeps the row), `POST /api/v1/issuers` (`kind: ssh_ca` for now; O2 adds OIDC), `POST /api/v1/issuers/{id}/revocations`, and `gitdb ssh-key add|list|remove`, `gitdb issuer add --ssh-ca`, `gitdb ssh-cert revoke`. Rate limiting of failures is A2. Tests: `TestSSHDeployKey`, `TestSSHCertificates` (valid, second principal, skew, pattern, unknown user, expired, `force-command`, `source-address` both ways, org limit, untrusted CA, revocation by key ID and serial), `TestSSHAdmin` (the CLI path, authority and audit).
+
 #### M3.S3 Host key rotation
 
 **Deps:** M3.S1
 
 - After authentication, the server sends the `hostkeys-00@openssh.com` global request listing every current and upcoming host key, and answers `hostkeys-prove-00@openssh.com` (design §10.3). A rotation runbook comes in M4.
+
+*As built (S3):* upcoming keys are configured with `ssh_announce_key_files`; they are announced and proved but don't sign handshakes. `TestHostKeyRotationOpenSSH` runs OpenSSH with `UpdateHostKeys=yes` and a `known_hosts` holding only the current key, and checks that the announced ECDSA key is added. OpenSSH processes the proof asynchronously and may exit first on a very short session, so the test's command waits for the proof; real sessions get the same race as with sshd.
 
 ### OIDC and federation
 
@@ -107,7 +117,7 @@ Design §11.9:
 
 **Deps:** M3.H1, open question 1
 
-Two candidate shapes, to be chosen when open question 1 is settled:
+Open question 1 chose **(a)** (2026-12-12). (b) is kept here for the record.
 
 - **(a) Plug-in RPC:** a `PolicyHook` gRPC service run by the operator. The node calls it with the commands and a way to read objects from the quarantine (an `ObjectReader` stream backed by `cat-file --batch`). Sandboxing is the operator's concern, and the hook can be written in any language.
 - **(b) Scripts on the node:** `pre-receive`-style executables in a configured directory, run by `gitexec` in a locked-down sandbox (no network, a read-only bind mount of the quarantine and repo, CPU, memory and time limits). Existing git hooks carry over, but every node needs the scripts deployed.
@@ -163,6 +173,6 @@ Backups and restore (M4), a GitDB-run SSH CA (design §11 left it for later), SH
 
 ## Risks for this milestone
 
-- **Hook sandboxing** (option b) is real work and specific to Linux. Settling open question 1 early matters most for this.
+- **Hook sandboxing** was the risk of option (b); choosing (a) leaves it to the operator's hook service.
 - **Prune safety** is the riskiest code in the project after the commit path. Prunes need a second reviewer and the F15 test before they're enabled anywhere.
 - **IdP differences** in claims such as `groups` and `email_verified`. Add claim mapping per issuer only when a real IdP needs it.

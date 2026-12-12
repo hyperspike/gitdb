@@ -168,6 +168,17 @@ func (r *Runner) UploadPack(ctx context.Context, repo, gitProtocol string, adver
 	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Args: append(args, ".")})
 }
 
+// StatefulUploadPack runs one git upload-pack for a whole SSH session (M3.S1): the ref
+// advertisement and every negotiation round on one connection, as sshd would run it. It serves
+// protocol v0 (and v1) only; the caller splits v2 into stateless exchanges.
+func (r *Runner) StatefulUploadPack(ctx context.Context, repo, gitProtocol string, in io.Reader, out io.Writer) error {
+	var env []string
+	if gitProtocol != "" {
+		env = append(env, "GIT_PROTOCOL="+gitProtocol)
+	}
+	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Args: []string{"upload-pack", "--strict", "."}})
+}
+
 // InternalUploadPack serves a node-to-node fetch (design §7): upload-pack v0 with
 // uploadpack.allowAnySHA1InWant, so a healing node can ask for the exact tips PostgreSQL names
 // even when they are no longer (or not yet) this node's ref tips. Client reads never get this:
