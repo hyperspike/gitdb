@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (M1.N1–N6, M1.R1 done) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (M1.N1–N6, M1.R1, M1.I1 done; M1.I2 caching done) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -164,6 +164,8 @@ A failpoint before and after each step (plan §4.3). Errors map to messages the 
 - The token format: prefix, 256-bit random body, CRC32 suffix (design §11.2). Generation, parsing and checksum check.
 - HTTP Basic (password = token) and `Bearer`. A `401` with `WWW-Authenticate: Basic realm="gitdb"` when there are no credentials, or when the repo isn't `public_read`.
 - Look up `sha256(token)` in `credentials`, check expiry, revocation and whether the principal is disabled, and update `last_used_at` lazily (at most hourly).
+
+*As built:* `internal/auth`. Tokens are `gdb_<pat|svc|ses>_` + 43 base62 characters (256 bits) + 6 base62 characters of CRC32 over everything before them. `ParseToken` rejects a wrong prefix, length, alphabet or checksum before any database call. `Authenticator` caches lookups, including failed ones, for `authz_cache_ttl`. A revoked token therefore stops working within that TTL; NOTIFY invalidation arrives in M3. Lookups go through `gitdb.lookup_credential`. `last_used_at` is set through `gitdb.touch_credential` (migration 0002, SECURITY DEFINER). It updates at most hourly, checked both in the router and in SQL. `Authorizer` caches `gitdb_effective_role` per (principal, credential, repo), and gives anonymous callers `read` on `public_read` repos. `store.AuthStore` is the PostgreSQL side, tested as `gitdb_router` against org grants, scopes, a public repo and a revoked token. The router can't read a repo until it knows the org, so it resolves a path in two steps: `GetOrgByName` on the unfenced `orgs`, then `GetRepoByPath` inside `SecureTx` (design §11.7).
 
 #### M1.I2 Authorization
 

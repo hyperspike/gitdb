@@ -1,0 +1,220 @@
+package auth
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jonboulle/clockwork"
+)
+
+// Role is a principal's role on a repo, ordered: a higher role includes the lower ones.
+type Role int
+
+// Roles (design §11.3).
+const (
+	NoAccess Role = iota
+	Read
+	Write
+	Admin
+)
+
+// ParseRole parses "read", "write" or "admin"; anything else is NoAccess.
+func ParseRole(s string) Role {
+	switch s {
+	case "read":
+		return Read
+	case "write":
+		return Write
+	case "admin":
+		return Admin
+	}
+	return NoAccess
+}
+
+func (r Role) String() string { return [...]string{"none", "read", "write", "admin"}[r] }
+
+// Scope narrows what a credential may do (design §11.3).
+type Scope struct {
+	Repos       []int64  `json:"repos,omitempty"`
+	MaxRole     string   `json:"max_role,omitempty"`
+	RefPatterns []string `json:"ref_patterns,omitempty"`
+}
+
+// Principal is an authenticated caller.
+type Principal struct {
+	ID           int64
+	Kind         string // user or service
+	CredentialID int64  // 0 when there is no credentials row
+	Method       string // ref_log.auth_method: token, ssh_key, ...
+	Scope        Scope
+	ExpiresAt    time.Time
+}
+
+// Store is what auth reads from PostgreSQL.
+type Store interface {
+	// LookupCredential returns the live credential with this lookup key, or ok=false.
+	LookupCredential(ctx context.Context, lookup []byte) (p Principal, ok bool, err error)
+	// TouchCredential records use (at most hourly; the database enforces it too).
+	TouchCredential(ctx context.Context, credentialID int64) error
+	// EffectiveRole runs gitdb_effective_role under the repo's org context.
+	EffectiveRole(ctx context.Context, org, repo int64, p *Principal) (Role, error)
+}
+
+// ErrUnauthenticated means credentials were presented and are wrong, unknown, revoked or
+// expired. The HTTP answer is 401.
+var ErrUnauthenticated = errors.New("auth: invalid credentials")
+
+// Credentials extracts the presented secret: HTTP Basic (the password; the username is
+// ignored) or Bearer. ok is false when none was presented.
+func Credentials(r *http.Request) (secret string, ok bool) {
+	if _, pw, ok := r.BasicAuth(); ok {
+		return pw, pw != ""
+	}
+	if h := r.Header.Get("Authorization"); len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:]), true
+	}
+	return "", false
+}
+
+// Authenticator turns credentials into principals, caching lookups for the TTL (design §11.4).
+type Authenticator struct {
+	store Store
+	ttl   time.Duration
+	clock clockwork.Clock
+
+	mu      sync.Mutex
+	cache   map[string]authEntry
+	touched map[int64]time.Time
+}
+
+type authEntry struct {
+	p   *Principal // nil caches a failed lookup
+	exp time.Time
+}
+
+// NewAuthenticator returns an Authenticator caching for ttl (authz_cache_ttl).
+func NewAuthenticator(s Store, ttl time.Duration, clock clockwork.Clock) *Authenticator {
+	return &Authenticator{store: s, ttl: ttl, clock: clock, cache: map[string]authEntry{}, touched: map[int64]time.Time{}}
+}
+
+// Authenticate checks a token. A malformed token never reaches the database.
+func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Principal, error) {
+	if _, err := ParseToken(secret); err != nil {
+		return nil, ErrUnauthenticated
+	}
+	lookup := Lookup(secret)
+	key := hex.EncodeToString(lookup)
+	now := a.clock.Now()
+	a.mu.Lock()
+	e, hit := a.cache[key]
+	a.mu.Unlock()
+	if !hit || now.After(e.exp) {
+		p, ok, err := a.store.LookupCredential(ctx, lookup)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			p.Method = "token"
+			e = authEntry{p: &p, exp: now.Add(a.ttl)}
+		} else {
+			e = authEntry{exp: now.Add(a.ttl)}
+		}
+		a.mu.Lock()
+		a.prune(now)
+		a.cache[key] = e
+		a.mu.Unlock()
+	}
+	if e.p == nil || (!e.p.ExpiresAt.IsZero() && now.After(e.p.ExpiresAt)) {
+		return nil, ErrUnauthenticated
+	}
+	a.touch(ctx, e.p.CredentialID, now)
+	p := *e.p
+	return &p, nil
+}
+
+func (a *Authenticator) touch(ctx context.Context, id int64, now time.Time) {
+	a.mu.Lock()
+	last := a.touched[id]
+	due := now.Sub(last) >= time.Hour
+	if due {
+		a.touched[id] = now
+	}
+	a.mu.Unlock()
+	if due {
+		// Best effort: a failure only delays last_used_at.
+		_ = a.store.TouchCredential(context.WithoutCancel(ctx), id)
+	}
+}
+
+// prune drops expired entries once the cache grows; called with mu held.
+func (a *Authenticator) prune(now time.Time) {
+	if len(a.cache) < 10000 {
+		return
+	}
+	for k, e := range a.cache {
+		if now.After(e.exp) {
+			delete(a.cache, k)
+		}
+	}
+}
+
+// Authorizer caches effective roles per (principal, credential, repo) for the TTL. Pushes are
+// re-checked inside the commit transaction anyway (design §4.1), so the TTL only bounds reads
+// and admission.
+type Authorizer struct {
+	store Store
+	ttl   time.Duration
+	clock clockwork.Clock
+
+	mu    sync.Mutex
+	cache map[[3]int64]roleEntry
+}
+
+type roleEntry struct {
+	role Role
+	exp  time.Time
+}
+
+// NewAuthorizer returns an Authorizer caching for ttl.
+func NewAuthorizer(s Store, ttl time.Duration, clock clockwork.Clock) *Authorizer {
+	return &Authorizer{store: s, ttl: ttl, clock: clock, cache: map[[3]int64]roleEntry{}}
+}
+
+// Role returns p's effective role on the repo. p is nil for an anonymous caller, who gets
+// Read on public_read repos and nothing else.
+func (z *Authorizer) Role(ctx context.Context, org, repo int64, publicRead bool, p *Principal) (Role, error) {
+	if p == nil {
+		if publicRead {
+			return Read, nil
+		}
+		return NoAccess, nil
+	}
+	key := [3]int64{p.ID, p.CredentialID, repo}
+	now := z.clock.Now()
+	z.mu.Lock()
+	e, hit := z.cache[key]
+	z.mu.Unlock()
+	if hit && now.Before(e.exp) {
+		return e.role, nil
+	}
+	role, err := z.store.EffectiveRole(ctx, org, repo, p)
+	if err != nil {
+		return NoAccess, err
+	}
+	z.mu.Lock()
+	if len(z.cache) >= 10000 {
+		for k, e := range z.cache {
+			if now.After(e.exp) {
+				delete(z.cache, k)
+			}
+		}
+	}
+	z.cache[key] = roleEntry{role: role, exp: now.Add(z.ttl)}
+	z.mu.Unlock()
+	return role, nil
+}

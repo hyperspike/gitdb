@@ -12,9 +12,15 @@ type Querier interface {
 	// I4: one step at a time, compare-and-swap.
 	CASAppliedGeneration(ctx context.Context, arg CASAppliedGenerationParams) (int64, error)
 	GetAppliedGeneration(ctx context.Context, arg GetAppliedGenerationParams) (int64, error)
+	// Repo resolution for the router (design §11.7). The org is the path's first segment and
+	// `orgs` is not fenced, so the router finds the org first, then reads the repo inside
+	// SecureTx with that org. The SECURITY DEFINER calls (lookup_credential, touch_credential,
+	// gitdb_effective_role) are in auth.go: sqlc can't see a table function's columns.
+	GetOrgByName(ctx context.Context, name string) (int64, error)
 	// Replica state and the ref log, as a node reads and advances them (design §5.1 step 8).
 	// The node runs these as node_<id>; its update policy limits it to its own replica rows.
 	GetRefLog(ctx context.Context, arg GetRefLogParams) ([]byte, error)
+	GetRepoByPath(ctx context.Context, path string) (GetRepoByPathRow, error)
 	// Every heartbeat_interval, on the node's control plane.
 	Heartbeat(ctx context.Context, arg HeartbeatParams) (string, error)
 	// For the router's transport registry and the reconciler.
