@@ -219,6 +219,27 @@ func (c *Client) ScanRepo(ctx context.Context, req transport.ScanRequest) (trans
 	return transport.ScanResult{Findings: findingsFromPB(r.GetFindings()), RulesVersion: r.GetRulesVersion(), Scanned: int(r.GetBlobsScanned())}, nil
 }
 
+// SyncPool implements transport.NodeClient. It has no default deadline: a pool's first sync
+// copies a whole repo.
+func (c *Client) SyncPool(ctx context.Context, req transport.PoolSync) (int, error) {
+	members := make([]int64, len(req.Members))
+	for i, m := range req.Members {
+		members[i] = int64(m)
+	}
+	r, err := c.ctrl.SyncPool(ctx, &nodev1.SyncPoolRequest{PoolId: req.Pool, ObjectFormat: objectFormatToPB(req.ObjectFormat),
+		Members: members, Repack: req.Repack, Partial: req.Partial})
+	if err != nil {
+		return 0, c.wrap("sync pool", err)
+	}
+	return int(r.GetSynced()), nil
+}
+
+// LeavePool implements transport.NodeClient.
+func (c *Client) LeavePool(ctx context.Context, repo transport.RepoID) error {
+	_, err := c.ctrl.LeavePool(ctx, &nodev1.LeavePoolRequest{RepoId: int64(repo)})
+	return c.wrap("leave pool", err)
+}
+
 // Prepare implements transport.NodeClient.
 func (c *Client) Prepare(ctx context.Context, hdr transport.PrepareHeader) (transport.PackWriter, error) {
 	ctx, cancel := context.WithCancel(ctx)

@@ -36,6 +36,8 @@ const usage = `usage: gitdb <command> [args]
   repo create <org>/<name> [--public]
   repo list <org>
   repo delete <org>/<name>
+  repo fork <org>/<name> [--to <org>] [--name <name>]   fork into a fork network sharing objects
+  repo detach <org>/<name>                    give a fork its own copy and leave the network
   repo protection set <org>/<name> <level>    raise, or ask to lower (a second admin confirms); alias: repo protect
   org protection-default set <org> <level>    the level new repos start at
   user create <login> [--site-admin]
@@ -246,6 +248,27 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+org+"/repos/"+name+"/protection", map[string]any{"level": args[1]}))
+	case "repo fork":
+		fs := newFlags(cmd)
+		to := fs.String("to", "", "the org to fork into (default: the same org)")
+		name := fs.String("name", "", "the fork's name (default: the repo's)")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		org, repo, err := splitRepo(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+repo+"/forks", map[string]any{"org": *to, "name": *name}))
+	case "repo detach":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		org, name, err := splitRepo(args[0])
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+name+"/detach", nil))
 	case "org protection-default set":
 		if len(args) != 2 {
 			return ErrUsage

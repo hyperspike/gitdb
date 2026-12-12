@@ -27,6 +27,8 @@ const (
 	ControlService_CreateRepo_FullMethodName     = "/gitdb.node.v1.ControlService/CreateRepo"
 	ControlService_RunMaintenance_FullMethodName = "/gitdb.node.v1.ControlService/RunMaintenance"
 	ControlService_ScanRepo_FullMethodName       = "/gitdb.node.v1.ControlService/ScanRepo"
+	ControlService_SyncPool_FullMethodName       = "/gitdb.node.v1.ControlService/SyncPool"
+	ControlService_LeavePool_FullMethodName      = "/gitdb.node.v1.ControlService/LeavePool"
 )
 
 // ControlServiceClient is the client API for ControlService service.
@@ -58,6 +60,13 @@ type ControlServiceClient interface {
 	// ScanRepo runs the secret scan over committed objects, for the reconciler's rescan of a
 	// skipped push and for baselines (design §11.9). Only the per-blob cap applies.
 	ScanRepo(ctx context.Context, in *ScanRepoRequest, opts ...grpc.CallOption) (*ScanRepoResponse, error)
+	// SyncPool fetches each listed member present on this node into the pool under
+	// refs/members/<repo_id>/*, drops the refs of members not listed, and with repack also
+	// runs the pool's cruft repack and prune (design §8.2).
+	SyncPool(ctx context.Context, in *SyncPoolRequest, opts ...grpc.CallOption) (*SyncPoolResponse, error)
+	// LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
+	// alternates link (design §8.2).
+	LeavePool(ctx context.Context, in *LeavePoolRequest, opts ...grpc.CallOption) (*LeavePoolResponse, error)
 }
 
 type controlServiceClient struct {
@@ -148,6 +157,26 @@ func (c *controlServiceClient) ScanRepo(ctx context.Context, in *ScanRepoRequest
 	return out, nil
 }
 
+func (c *controlServiceClient) SyncPool(ctx context.Context, in *SyncPoolRequest, opts ...grpc.CallOption) (*SyncPoolResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncPoolResponse)
+	err := c.cc.Invoke(ctx, ControlService_SyncPool_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlServiceClient) LeavePool(ctx context.Context, in *LeavePoolRequest, opts ...grpc.CallOption) (*LeavePoolResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LeavePoolResponse)
+	err := c.cc.Invoke(ctx, ControlService_LeavePool_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControlServiceServer is the server API for ControlService service.
 // All implementations must embed UnimplementedControlServiceServer
 // for forward compatibility.
@@ -177,6 +206,13 @@ type ControlServiceServer interface {
 	// ScanRepo runs the secret scan over committed objects, for the reconciler's rescan of a
 	// skipped push and for baselines (design §11.9). Only the per-blob cap applies.
 	ScanRepo(context.Context, *ScanRepoRequest) (*ScanRepoResponse, error)
+	// SyncPool fetches each listed member present on this node into the pool under
+	// refs/members/<repo_id>/*, drops the refs of members not listed, and with repack also
+	// runs the pool's cruft repack and prune (design §8.2).
+	SyncPool(context.Context, *SyncPoolRequest) (*SyncPoolResponse, error)
+	// LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
+	// alternates link (design §8.2).
+	LeavePool(context.Context, *LeavePoolRequest) (*LeavePoolResponse, error)
 	mustEmbedUnimplementedControlServiceServer()
 }
 
@@ -210,6 +246,12 @@ func (UnimplementedControlServiceServer) RunMaintenance(context.Context, *RunMai
 }
 func (UnimplementedControlServiceServer) ScanRepo(context.Context, *ScanRepoRequest) (*ScanRepoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ScanRepo not implemented")
+}
+func (UnimplementedControlServiceServer) SyncPool(context.Context, *SyncPoolRequest) (*SyncPoolResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncPool not implemented")
+}
+func (UnimplementedControlServiceServer) LeavePool(context.Context, *LeavePoolRequest) (*LeavePoolResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LeavePool not implemented")
 }
 func (UnimplementedControlServiceServer) mustEmbedUnimplementedControlServiceServer() {}
 func (UnimplementedControlServiceServer) testEmbeddedByValue()                        {}
@@ -376,6 +418,42 @@ func _ControlService_ScanRepo_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ControlService_SyncPool_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncPoolRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).SyncPool(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_SyncPool_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).SyncPool(ctx, req.(*SyncPoolRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ControlService_LeavePool_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LeavePoolRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).LeavePool(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_LeavePool_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).LeavePool(ctx, req.(*LeavePoolRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ControlService_ServiceDesc is the grpc.ServiceDesc for ControlService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -414,6 +492,14 @@ var ControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ScanRepo",
 			Handler:    _ControlService_ScanRepo_Handler,
+		},
+		{
+			MethodName: "SyncPool",
+			Handler:    _ControlService_SyncPool_Handler,
+		},
+		{
+			MethodName: "LeavePool",
+			Handler:    _ControlService_LeavePool_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

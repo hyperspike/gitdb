@@ -63,6 +63,9 @@ public.replicas node_read PERMISSIVE SELECT {gitdb_node}
 public.replicas node_self_update PERMISSIVE UPDATE {gitdb_node}
   using: (node_id = ( SELECT gitdb.session_node() AS session_node))
   check: (node_id = ( SELECT gitdb.session_node() AS session_node))
+public.replicas owner_read PERMISSIVE SELECT {gitdb_owner}
+  using: true
+  check: 
 public.replicas reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true

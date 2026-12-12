@@ -1235,6 +1235,209 @@ func (x *RunMaintenanceResponse) GetAppliedGeneration() int64 {
 	return 0
 }
 
+type SyncPoolRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	PoolId       int64                  `protobuf:"varint,1,opt,name=pool_id,json=poolId,proto3" json:"pool_id,omitempty"`
+	ObjectFormat ObjectFormat           `protobuf:"varint,2,opt,name=object_format,json=objectFormat,proto3,enum=gitdb.node.v1.ObjectFormat" json:"object_format,omitempty"`
+	Members      []int64                `protobuf:"varint,3,rep,packed,name=members,proto3" json:"members,omitempty"`
+	Repack       bool                   `protobuf:"varint,4,opt,name=repack,proto3" json:"repack,omitempty"`
+	// Fetch the listed members only and keep everyone else's refs (fork creation, which
+	// doesn't see the whole network).
+	Partial       bool `protobuf:"varint,5,opt,name=partial,proto3" json:"partial,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncPoolRequest) Reset() {
+	*x = SyncPoolRequest{}
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncPoolRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncPoolRequest) ProtoMessage() {}
+
+func (x *SyncPoolRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncPoolRequest.ProtoReflect.Descriptor instead.
+func (*SyncPoolRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *SyncPoolRequest) GetPoolId() int64 {
+	if x != nil {
+		return x.PoolId
+	}
+	return 0
+}
+
+func (x *SyncPoolRequest) GetObjectFormat() ObjectFormat {
+	if x != nil {
+		return x.ObjectFormat
+	}
+	return ObjectFormat_OBJECT_FORMAT_UNSPECIFIED
+}
+
+func (x *SyncPoolRequest) GetMembers() []int64 {
+	if x != nil {
+		return x.Members
+	}
+	return nil
+}
+
+func (x *SyncPoolRequest) GetRepack() bool {
+	if x != nil {
+		return x.Repack
+	}
+	return false
+}
+
+func (x *SyncPoolRequest) GetPartial() bool {
+	if x != nil {
+		return x.Partial
+	}
+	return false
+}
+
+type SyncPoolResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Members fetched (those present on this node).
+	Synced        int32 `protobuf:"varint,1,opt,name=synced,proto3" json:"synced,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncPoolResponse) Reset() {
+	*x = SyncPoolResponse{}
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncPoolResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncPoolResponse) ProtoMessage() {}
+
+func (x *SyncPoolResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncPoolResponse.ProtoReflect.Descriptor instead.
+func (*SyncPoolResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SyncPoolResponse) GetSynced() int32 {
+	if x != nil {
+		return x.Synced
+	}
+	return 0
+}
+
+type LeavePoolRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RepoId        int64                  `protobuf:"varint,1,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeavePoolRequest) Reset() {
+	*x = LeavePoolRequest{}
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeavePoolRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeavePoolRequest) ProtoMessage() {}
+
+func (x *LeavePoolRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeavePoolRequest.ProtoReflect.Descriptor instead.
+func (*LeavePoolRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *LeavePoolRequest) GetRepoId() int64 {
+	if x != nil {
+		return x.RepoId
+	}
+	return 0
+}
+
+type LeavePoolResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeavePoolResponse) Reset() {
+	*x = LeavePoolResponse{}
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeavePoolResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeavePoolResponse) ProtoMessage() {}
+
+func (x *LeavePoolResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeavePoolResponse.ProtoReflect.Descriptor instead.
+func (*LeavePoolResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{21}
+}
+
 var File_gitdb_node_v1_control_proto protoreflect.FileDescriptor
 
 const file_gitdb_node_v1_control_proto_rawDesc = "" +
@@ -1322,7 +1525,18 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"generation\x18\x03 \x01(\x03R\n" +
 	"generation\"G\n" +
 	"\x16RunMaintenanceResponse\x12-\n" +
-	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration*\x93\x01\n" +
+	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\xb8\x01\n" +
+	"\x0fSyncPoolRequest\x12\x17\n" +
+	"\apool_id\x18\x01 \x01(\x03R\x06poolId\x12@\n" +
+	"\robject_format\x18\x02 \x01(\x0e2\x1b.gitdb.node.v1.ObjectFormatR\fobjectFormat\x12\x18\n" +
+	"\amembers\x18\x03 \x03(\x03R\amembers\x12\x16\n" +
+	"\x06repack\x18\x04 \x01(\bR\x06repack\x12\x18\n" +
+	"\apartial\x18\x05 \x01(\bR\apartial\"*\n" +
+	"\x10SyncPoolResponse\x12\x16\n" +
+	"\x06synced\x18\x01 \x01(\x05R\x06synced\"+\n" +
+	"\x10LeavePoolRequest\x12\x17\n" +
+	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\"\x13\n" +
+	"\x11LeavePoolResponse*\x93\x01\n" +
 	"\x0fProtectionLevel\x12 \n" +
 	"\x1cPROTECTION_LEVEL_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19PROTECTION_LEVEL_STANDARD\x10\x01\x12\x1f\n" +
@@ -1334,7 +1548,7 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\x1cMAINTENANCE_TASK_FULL_REPACK\x10\x02\x12!\n" +
 	"\x1dMAINTENANCE_TASK_COMMIT_GRAPH\x10\x03\x12\x1a\n" +
 	"\x16MAINTENANCE_TASK_PRUNE\x10\x04\x12\x1e\n" +
-	"\x1aMAINTENANCE_TASK_PACK_REFS\x10\x052\xef\x04\n" +
+	"\x1aMAINTENANCE_TASK_PACK_REFS\x10\x052\x8c\x06\n" +
 	"\x0eControlService\x12H\n" +
 	"\aPromote\x12\x1d.gitdb.node.v1.PromoteRequest\x1a\x1e.gitdb.node.v1.PromoteResponse\x12B\n" +
 	"\x05Abort\x12\x1b.gitdb.node.v1.AbortRequest\x1a\x1c.gitdb.node.v1.AbortResponse\x12B\n" +
@@ -1344,7 +1558,9 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\n" +
 	"CreateRepo\x12 .gitdb.node.v1.CreateRepoRequest\x1a!.gitdb.node.v1.CreateRepoResponse\x12]\n" +
 	"\x0eRunMaintenance\x12$.gitdb.node.v1.RunMaintenanceRequest\x1a%.gitdb.node.v1.RunMaintenanceResponse\x12K\n" +
-	"\bScanRepo\x12\x1e.gitdb.node.v1.ScanRepoRequest\x1a\x1f.gitdb.node.v1.ScanRepoResponseB\xb6\x01\n" +
+	"\bScanRepo\x12\x1e.gitdb.node.v1.ScanRepoRequest\x1a\x1f.gitdb.node.v1.ScanRepoResponse\x12K\n" +
+	"\bSyncPool\x12\x1e.gitdb.node.v1.SyncPoolRequest\x1a\x1f.gitdb.node.v1.SyncPoolResponse\x12N\n" +
+	"\tLeavePool\x12\x1f.gitdb.node.v1.LeavePoolRequest\x1a .gitdb.node.v1.LeavePoolResponseB\xb6\x01\n" +
 	"\x11com.gitdb.node.v1B\fControlProtoP\x01Z=github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1;nodev1\xa2\x02\x03GNX\xaa\x02\rGitdb.Node.V1\xca\x02\rGitdb\\Node\\V1\xe2\x02\x19Gitdb\\Node\\V1\\GPBMetadata\xea\x02\x0fGitdb::Node::V1b\x06proto3"
 
 var (
@@ -1360,7 +1576,7 @@ func file_gitdb_node_v1_control_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_node_v1_control_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_gitdb_node_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_gitdb_node_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_gitdb_node_v1_control_proto_goTypes = []any{
 	(ProtectionLevel)(0),           // 0: gitdb.node.v1.ProtectionLevel
 	(MaintenanceTask)(0),           // 1: gitdb.node.v1.MaintenanceTask
@@ -1382,41 +1598,50 @@ var file_gitdb_node_v1_control_proto_goTypes = []any{
 	(*CreateRepoResponse)(nil),     // 17: gitdb.node.v1.CreateRepoResponse
 	(*RunMaintenanceRequest)(nil),  // 18: gitdb.node.v1.RunMaintenanceRequest
 	(*RunMaintenanceResponse)(nil), // 19: gitdb.node.v1.RunMaintenanceResponse
-	(TxnState)(0),                  // 20: gitdb.node.v1.TxnState
-	(*RefCommand)(nil),             // 21: gitdb.node.v1.RefCommand
-	(ObjectFormat)(0),              // 22: gitdb.node.v1.ObjectFormat
+	(*SyncPoolRequest)(nil),        // 20: gitdb.node.v1.SyncPoolRequest
+	(*SyncPoolResponse)(nil),       // 21: gitdb.node.v1.SyncPoolResponse
+	(*LeavePoolRequest)(nil),       // 22: gitdb.node.v1.LeavePoolRequest
+	(*LeavePoolResponse)(nil),      // 23: gitdb.node.v1.LeavePoolResponse
+	(TxnState)(0),                  // 24: gitdb.node.v1.TxnState
+	(*RefCommand)(nil),             // 25: gitdb.node.v1.RefCommand
+	(ObjectFormat)(0),              // 26: gitdb.node.v1.ObjectFormat
 }
 var file_gitdb_node_v1_control_proto_depIdxs = []int32{
-	20, // 0: gitdb.node.v1.PromoteResponse.state:type_name -> gitdb.node.v1.TxnState
-	20, // 1: gitdb.node.v1.AbortResponse.state:type_name -> gitdb.node.v1.TxnState
-	21, // 2: gitdb.node.v1.RunHooksRequest.commands:type_name -> gitdb.node.v1.RefCommand
+	24, // 0: gitdb.node.v1.PromoteResponse.state:type_name -> gitdb.node.v1.TxnState
+	24, // 1: gitdb.node.v1.AbortResponse.state:type_name -> gitdb.node.v1.TxnState
+	25, // 2: gitdb.node.v1.RunHooksRequest.commands:type_name -> gitdb.node.v1.RefCommand
 	0,  // 3: gitdb.node.v1.RunHooksRequest.protection_level:type_name -> gitdb.node.v1.ProtectionLevel
 	12, // 4: gitdb.node.v1.RunHooksResponse.rejections:type_name -> gitdb.node.v1.HookRejection
 	13, // 5: gitdb.node.v1.RunHooksResponse.findings:type_name -> gitdb.node.v1.SecretFinding
 	13, // 6: gitdb.node.v1.ScanRepoResponse.findings:type_name -> gitdb.node.v1.SecretFinding
-	22, // 7: gitdb.node.v1.CreateRepoRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
+	26, // 7: gitdb.node.v1.CreateRepoRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
 	1,  // 8: gitdb.node.v1.RunMaintenanceRequest.task:type_name -> gitdb.node.v1.MaintenanceTask
-	2,  // 9: gitdb.node.v1.ControlService.Promote:input_type -> gitdb.node.v1.PromoteRequest
-	4,  // 10: gitdb.node.v1.ControlService.Abort:input_type -> gitdb.node.v1.AbortRequest
-	6,  // 11: gitdb.node.v1.ControlService.Apply:input_type -> gitdb.node.v1.ApplyRequest
-	8,  // 12: gitdb.node.v1.ControlService.Heal:input_type -> gitdb.node.v1.HealRequest
-	10, // 13: gitdb.node.v1.ControlService.RunHooks:input_type -> gitdb.node.v1.RunHooksRequest
-	16, // 14: gitdb.node.v1.ControlService.CreateRepo:input_type -> gitdb.node.v1.CreateRepoRequest
-	18, // 15: gitdb.node.v1.ControlService.RunMaintenance:input_type -> gitdb.node.v1.RunMaintenanceRequest
-	14, // 16: gitdb.node.v1.ControlService.ScanRepo:input_type -> gitdb.node.v1.ScanRepoRequest
-	3,  // 17: gitdb.node.v1.ControlService.Promote:output_type -> gitdb.node.v1.PromoteResponse
-	5,  // 18: gitdb.node.v1.ControlService.Abort:output_type -> gitdb.node.v1.AbortResponse
-	7,  // 19: gitdb.node.v1.ControlService.Apply:output_type -> gitdb.node.v1.ApplyResponse
-	9,  // 20: gitdb.node.v1.ControlService.Heal:output_type -> gitdb.node.v1.HealResponse
-	11, // 21: gitdb.node.v1.ControlService.RunHooks:output_type -> gitdb.node.v1.RunHooksResponse
-	17, // 22: gitdb.node.v1.ControlService.CreateRepo:output_type -> gitdb.node.v1.CreateRepoResponse
-	19, // 23: gitdb.node.v1.ControlService.RunMaintenance:output_type -> gitdb.node.v1.RunMaintenanceResponse
-	15, // 24: gitdb.node.v1.ControlService.ScanRepo:output_type -> gitdb.node.v1.ScanRepoResponse
-	17, // [17:25] is the sub-list for method output_type
-	9,  // [9:17] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	26, // 9: gitdb.node.v1.SyncPoolRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
+	2,  // 10: gitdb.node.v1.ControlService.Promote:input_type -> gitdb.node.v1.PromoteRequest
+	4,  // 11: gitdb.node.v1.ControlService.Abort:input_type -> gitdb.node.v1.AbortRequest
+	6,  // 12: gitdb.node.v1.ControlService.Apply:input_type -> gitdb.node.v1.ApplyRequest
+	8,  // 13: gitdb.node.v1.ControlService.Heal:input_type -> gitdb.node.v1.HealRequest
+	10, // 14: gitdb.node.v1.ControlService.RunHooks:input_type -> gitdb.node.v1.RunHooksRequest
+	16, // 15: gitdb.node.v1.ControlService.CreateRepo:input_type -> gitdb.node.v1.CreateRepoRequest
+	18, // 16: gitdb.node.v1.ControlService.RunMaintenance:input_type -> gitdb.node.v1.RunMaintenanceRequest
+	14, // 17: gitdb.node.v1.ControlService.ScanRepo:input_type -> gitdb.node.v1.ScanRepoRequest
+	20, // 18: gitdb.node.v1.ControlService.SyncPool:input_type -> gitdb.node.v1.SyncPoolRequest
+	22, // 19: gitdb.node.v1.ControlService.LeavePool:input_type -> gitdb.node.v1.LeavePoolRequest
+	3,  // 20: gitdb.node.v1.ControlService.Promote:output_type -> gitdb.node.v1.PromoteResponse
+	5,  // 21: gitdb.node.v1.ControlService.Abort:output_type -> gitdb.node.v1.AbortResponse
+	7,  // 22: gitdb.node.v1.ControlService.Apply:output_type -> gitdb.node.v1.ApplyResponse
+	9,  // 23: gitdb.node.v1.ControlService.Heal:output_type -> gitdb.node.v1.HealResponse
+	11, // 24: gitdb.node.v1.ControlService.RunHooks:output_type -> gitdb.node.v1.RunHooksResponse
+	17, // 25: gitdb.node.v1.ControlService.CreateRepo:output_type -> gitdb.node.v1.CreateRepoResponse
+	19, // 26: gitdb.node.v1.ControlService.RunMaintenance:output_type -> gitdb.node.v1.RunMaintenanceResponse
+	15, // 27: gitdb.node.v1.ControlService.ScanRepo:output_type -> gitdb.node.v1.ScanRepoResponse
+	21, // 28: gitdb.node.v1.ControlService.SyncPool:output_type -> gitdb.node.v1.SyncPoolResponse
+	23, // 29: gitdb.node.v1.ControlService.LeavePool:output_type -> gitdb.node.v1.LeavePoolResponse
+	20, // [20:30] is the sub-list for method output_type
+	10, // [10:20] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_node_v1_control_proto_init() }
@@ -1431,7 +1656,7 @@ func file_gitdb_node_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_node_v1_control_proto_rawDesc), len(file_gitdb_node_v1_control_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   18,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

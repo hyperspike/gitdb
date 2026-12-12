@@ -62,6 +62,11 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 		if err != nil {
 			return applied, err
 		}
+		// A fork borrows from its pool when the pool is here, so only what the pool lacks
+		// is fetched; without it the sibling serves everything through its own alternates.
+		if _, err := n.linkPool(repoDir, snap.PoolID); err != nil {
+			return applied, err
+		}
 		if err := n.converge(ctx, repo, repoDir, snap, sibling); err != nil {
 			return applied, err
 		}

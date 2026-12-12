@@ -29,6 +29,13 @@ service ControlService {
   // ScanRepo runs the secret scan over committed objects, for the reconciler's rescan of a
   // skipped push and for baselines (design §11.9). Only the per-blob cap applies.
   rpc ScanRepo(ScanRepoRequest) returns (ScanRepoResponse);
+  // SyncPool fetches each listed member present on this node into the pool under
+  // refs/members/<repo_id>/*, drops the refs of members not listed, and with repack also
+  // runs the pool's cruft repack and prune (design §8.2).
+  rpc SyncPool(SyncPoolRequest) returns (SyncPoolResponse);
+  // LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
+  // alternates link (design §8.2).
+  rpc LeavePool(LeavePoolRequest) returns (LeavePoolResponse);
 }
 
 message PromoteRequest {
@@ -185,3 +192,24 @@ message RunMaintenanceRequest {
 message RunMaintenanceResponse {
   int64 applied_generation = 1;
 }
+
+message SyncPoolRequest {
+  int64 pool_id = 1;
+  ObjectFormat object_format = 2;
+  repeated int64 members = 3;
+  bool repack = 4;
+  // Fetch the listed members only and keep everyone else's refs (fork creation, which
+  // doesn't see the whole network).
+  bool partial = 5;
+}
+
+message SyncPoolResponse {
+  // Members fetched (those present on this node).
+  int32 synced = 1;
+}
+
+message LeavePoolRequest {
+  int64 repo_id = 1;
+}
+
+message LeavePoolResponse {}

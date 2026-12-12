@@ -83,3 +83,16 @@ func (r *Runner) CountObjects(ctx context.Context, repo string) (ObjectCounts, e
 	}
 	return c, sc.Err()
 }
+
+// FetchMember fetches every ref of the member repo at src into the pool at repo under
+// prefix (refs/members/<id>/), pruning refs the member no longer has (design §8.2).
+func (r *Runner) FetchMember(ctx context.Context, repo, src, prefix string) error {
+	return r.maint(ctx, repo, "fetch", "--quiet", "--no-tags", "--prune", "--no-write-fetch-head", "--no-auto-gc",
+		"--no-auto-maintenance", src, "+refs/*:"+prefix+"*")
+}
+
+// RepackLocal repacks everything the repo reaches into its own packs, including objects it
+// borrows through alternates, so the alternates link can be removed.
+func (r *Runner) RepackLocal(ctx context.Context, repo string) error {
+	return r.maint(ctx, repo, "repack", "-a", "-d")
+}

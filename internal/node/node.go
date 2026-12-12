@@ -51,7 +51,9 @@ type Store interface {
 type Snapshot struct {
 	Generation   transport.Generation
 	ObjectFormat string
-	Refs         map[string]string
+	// PoolID is the repo's fork network pool (design §8.2), 0 for none.
+	PoolID int64
+	Refs   map[string]string
 }
 
 // Peers gives the node a client for a sibling node, for healing; *transport.Registry
@@ -87,6 +89,7 @@ type Config struct {
 type Node struct {
 	cfg      Config
 	repos    string
+	pools    string
 	incoming string
 	prepare  *semaphore.Weighted
 	locks    keyedMutex
@@ -109,12 +112,13 @@ func New(cfg Config) (*Node, error) {
 	n := &Node{
 		cfg:      cfg,
 		repos:    filepath.Join(cfg.DataDir, "repos"),
+		pools:    filepath.Join(cfg.DataDir, "pools"),
 		incoming: filepath.Join(cfg.DataDir, "incoming"),
 		prepare:  semaphore.NewWeighted(int64(cfg.PrepareWorkers)),
 		locks:    keyedMutex{m: map[transport.RepoID]*lockEntry{}},
 		maint:    newMaintSched(cfg.Maint.Workers),
 	}
-	for _, d := range []string{n.repos, n.incoming} {
+	for _, d := range []string{n.repos, n.pools, n.incoming} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			return nil, fmt.Errorf("node: %w", err)
 		}
@@ -160,8 +164,9 @@ var repoConfig = [][2]string{
 	{"gc.auto", "0"},
 }
 
-// CreateRepo implements transport.NodeServer. It is idempotent for the same format.
-func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectFormat string, _ int64) (transport.Generation, error) {
+// CreateRepo implements transport.NodeServer. It is idempotent for the same format. With a
+// pool, the repo is linked to it, which must already be on this node.
+func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectFormat string, pool int64) (transport.Generation, error) {
 	if err := n.inject(ctx, false); err != nil {
 		return 0, err
 	}
@@ -170,7 +175,19 @@ func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectForm
 	}
 	unlock := n.locks.lock(repo)
 	defer unlock()
-	return 0, n.createLocked(ctx, repo, objectFormat)
+	if err := n.createLocked(ctx, repo, objectFormat); err != nil {
+		return 0, err
+	}
+	if pool > 0 {
+		ok, err := n.linkPool(n.RepoDir(repo), pool)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, fmt.Errorf("%w: pool %d is not on this node; sync it first", transport.ErrConflict, pool)
+		}
+	}
+	return 0, nil
 }
 
 // createLocked creates the repo if it doesn't exist, and checks its object format if it does.

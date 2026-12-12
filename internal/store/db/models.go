@@ -99,8 +99,16 @@ type OrgMember struct {
 }
 
 type Pool struct {
-	ID        int64
-	CreatedAt pgtype.Timestamptz
+	ID           int64
+	CreatedAt    pgtype.Timestamptz
+	ObjectFormat string
+}
+
+type PoolReplica struct {
+	PoolID       int64
+	NodeID       string
+	SyncedAt     pgtype.Timestamptz
+	MaintainedAt pgtype.Timestamptz
 }
 
 type Principal struct {
@@ -150,6 +158,8 @@ type Replica struct {
 	State             string
 	AppliedGeneration int64
 	UpdatedAt         pgtype.Timestamptz
+	MaintainedAt      pgtype.Timestamptz
+	MaintStartedAt    pgtype.Timestamptz
 }
 
 type Repo struct {
@@ -169,6 +179,7 @@ type Repo struct {
 	PublicRead         bool
 	ProtectionLevel    string
 	DeletedAt          pgtype.Timestamptz
+	ForkedFrom         *int64
 }
 
 type RouterKey struct {

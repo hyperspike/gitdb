@@ -185,3 +185,43 @@ func (s ReconcilerStore) FinishMaintenance(ctx context.Context, job reconciler.M
 		WHERE repo_id = $1 AND node_id = $2`, int64(job.Repo), string(job.Node), now)
 	return err
 }
+
+// DuePoolSyncs implements reconciler.PoolStore.
+func (s ReconcilerStore) DuePoolSyncs(ctx context.Context, now time.Time, every, weekly, alive time.Duration, limit int) ([]reconciler.PoolJob, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT pr.pool_id, pr.node_id, p.object_format,
+		  pr.maintained_at <= $1::timestamptz - $3 * interval '1 microsecond',
+		  coalesce((SELECT array_agg(r.id ORDER BY r.id) FROM repos r WHERE r.pool_id = pr.pool_id AND r.deleted_at IS NULL), '{}')
+		  FROM pool_replicas pr
+		  JOIN pools p ON p.id = pr.pool_id
+		  JOIN nodes n ON n.id = pr.node_id AND n.state = 'active'
+		       AND n.last_heartbeat > now() - $4 * interval '1 microsecond'
+		 WHERE coalesce(pr.synced_at, '-infinity') <= $1::timestamptz - $2 * interval '1 microsecond'
+		 ORDER BY pr.synced_at NULLS FIRST, pr.pool_id, pr.node_id LIMIT $5`,
+		now, every.Microseconds(), weekly.Microseconds(), alive.Microseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (reconciler.PoolJob, error) {
+		var (
+			j       reconciler.PoolJob
+			node    string
+			members []int64
+		)
+		if err := r.Scan(&j.Pool, &node, &j.ObjectFormat, &j.Repack, &members); err != nil {
+			return j, err
+		}
+		j.Node = transport.NodeID(node)
+		for _, m := range members {
+			j.Members = append(j.Members, transport.RepoID(m))
+		}
+		return j, nil
+	})
+}
+
+// FinishPoolSync implements reconciler.PoolStore.
+func (s ReconcilerStore) FinishPoolSync(ctx context.Context, job reconciler.PoolJob, now time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE pool_replicas SET synced_at = $3,
+		maintained_at = CASE WHEN $4 THEN $3 ELSE maintained_at END WHERE pool_id = $1 AND node_id = $2`,
+		job.Pool, string(job.Node), now, job.Repack)
+	return err
+}

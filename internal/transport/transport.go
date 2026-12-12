@@ -107,6 +107,18 @@ type ScanResult struct {
 	Scanned      int
 }
 
+// PoolSync asks a node to sync a fork network's object pool (design §8.2).
+type PoolSync struct {
+	Pool         int64
+	ObjectFormat string
+	// Members are the network's live repos; refs of anyone else are dropped from the pool.
+	Members []RepoID
+	// Repack also runs the pool's weekly cruft repack and prune.
+	Repack bool
+	// Partial fetches Members only and drops no one's refs.
+	Partial bool
+}
+
 // MaintenanceTask is one maintenance job (design §8).
 type MaintenanceTask int
 
@@ -157,6 +169,8 @@ type NodeClient interface {
 	CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) error
 	RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) error
 	ScanRepo(ctx context.Context, req ScanRequest) (ScanResult, error)
+	SyncPool(ctx context.Context, req PoolSync) (int, error)
+	LeavePool(ctx context.Context, repo RepoID) error
 
 	// Prepare opens a pack stream. Write or WriteChunk the pack, then CloseAndVerify.
 	Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error)
@@ -200,6 +214,11 @@ type NodeServer interface {
 	CreateRepo(ctx context.Context, repo RepoID, objectFormat string, pool int64) (Generation, error)
 	RunMaintenance(ctx context.Context, repo RepoID, task MaintenanceTask, gen Generation) (Generation, error)
 	ScanRepo(ctx context.Context, req ScanRequest) (ScanResult, error)
+	// SyncPool brings a fork network's pool up to its members' refs (design §8.2) and
+	// returns how many members were on this node.
+	SyncPool(ctx context.Context, req PoolSync) (int, error)
+	// LeavePool gives a pool member a full local copy and unlinks it (design §8.2).
+	LeavePool(ctx context.Context, repo RepoID) error
 
 	// Prepare consumes the pack from body and returns PREPARED.
 	Prepare(ctx context.Context, hdr PrepareHeader, body io.Reader) (Prepared, error)

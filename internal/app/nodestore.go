@@ -113,6 +113,9 @@ func (s *nodeStore) Snapshot(ctx context.Context, repo transport.RepoID) (node.S
 		return node.Snapshot{}, fmt.Errorf("%w: repo %d", transport.ErrRepoNotFound, repo)
 	}
 	snap := node.Snapshot{Generation: transport.Generation(rows[0].Generation), ObjectFormat: rows[0].ObjectFormat, Refs: map[string]string{}}
+	if rows[0].PoolID != nil {
+		snap.PoolID = *rows[0].PoolID
+	}
 	for _, r := range rows {
 		if r.Name != nil {
 			snap.Refs[*r.Name] = hex.EncodeToString(r.Target)

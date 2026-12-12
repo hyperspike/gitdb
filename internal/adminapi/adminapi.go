@@ -76,6 +76,7 @@ type Store interface {
 	SSHStore
 	LoginStore
 	ProtectionStore
+	ForkStore
 	ListMembers(ctx context.Context, actor *auth.Principal, org int64) ([]Member, error)
 	AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
 	RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
@@ -163,6 +164,8 @@ func New(cfg Config) *API {
 	h("DELETE /api/v1/orgs/{org}/repos/{repo}", a.deleteRepo)
 	h("PUT /api/v1/orgs/{org}/repos/{repo}/protection", a.setProtection)
 	h("PUT /api/v1/orgs/{org}/protection-default", a.setOrgProtectionDefault)
+	h("POST /api/v1/orgs/{org}/repos/{repo}/forks", a.createFork)
+	h("POST /api/v1/orgs/{org}/repos/{repo}/detach", a.detachFork)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/bypass-approvals", a.createBypassApproval)
 	h("GET /api/v1/orgs/{org}/secret-findings", a.listSecretFindings)
 	h("POST /api/v1/orgs/{org}/secret-findings/{id}/resolve", a.resolveSecretFinding)
@@ -553,28 +556,13 @@ func (a *API) createRepo(r *request) (any, error) {
 	if err := checkName("repo", in.Name); err != nil {
 		return nil, err
 	}
-	nodes, err := a.cfg.Store.ListNodes(r.ctx)
+	nodes, err := a.liveNodes(r.ctx)
 	if err != nil {
 		return nil, err
 	}
-	nodes = slices.DeleteFunc(nodes, func(n Node) bool {
-		return n.State != "active" || (a.cfg.HeartbeatTTL > 0 && n.HeartbeatAge > a.cfg.HeartbeatTTL)
-	})
 	if len(nodes) < a.cfg.Replication {
 		return nil, fmt.Errorf("%w: %d live, %d needed", ErrNoNodes, len(nodes), a.cfg.Replication)
 	}
-	slices.SortStableFunc(nodes, func(x, y Node) int {
-		if x.FreeBytes != y.FreeBytes {
-			if x.FreeBytes > y.FreeBytes {
-				return -1
-			}
-			return 1
-		}
-		if x.ID < y.ID {
-			return -1
-		}
-		return 1
-	})
 	chosen := make([]transport.NodeID, a.cfg.Replication)
 	for i := range chosen {
 		chosen[i] = nodes[i].ID

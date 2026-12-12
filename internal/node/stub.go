@@ -127,6 +127,16 @@ func (s *Stub) CreateRepo(ctx context.Context, repo transport.RepoID, _ string, 
 	return s.advance(repo, 0), nil
 }
 
+// SyncPool implements transport.NodeServer.
+func (s *Stub) SyncPool(ctx context.Context, req transport.PoolSync) (int, error) {
+	return len(req.Members), s.record(ctx, Call{Method: "SyncPool"}, false)
+}
+
+// LeavePool implements transport.NodeServer.
+func (s *Stub) LeavePool(ctx context.Context, repo transport.RepoID) error {
+	return s.record(ctx, Call{Method: "LeavePool", Repo: repo}, false)
+}
+
 // ScanRepo implements transport.NodeServer: nothing found.
 func (s *Stub) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
 	return transport.ScanResult{}, s.record(ctx, Call{Method: "ScanRepo", Repo: req.Repo, Gen: req.Generation}, false)

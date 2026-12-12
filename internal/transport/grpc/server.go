@@ -172,6 +172,26 @@ func (s *controlServer) CreateRepo(ctx context.Context, r *nodev1.CreateRepoRequ
 	return &nodev1.CreateRepoResponse{AppliedGeneration: int64(g)}, nil
 }
 
+func (s *controlServer) SyncPool(ctx context.Context, r *nodev1.SyncPoolRequest) (*nodev1.SyncPoolResponse, error) {
+	members := make([]transport.RepoID, len(r.GetMembers()))
+	for i, m := range r.GetMembers() {
+		members[i] = transport.RepoID(m)
+	}
+	n, err := s.h.SyncPool(ctx, transport.PoolSync{Pool: r.GetPoolId(), ObjectFormat: objectFormatFromPB(r.GetObjectFormat()),
+		Members: members, Repack: r.GetRepack(), Partial: r.GetPartial()})
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.SyncPoolResponse{Synced: int32(min(n, 1<<30))}, nil //nolint:gosec // clamped
+}
+
+func (s *controlServer) LeavePool(ctx context.Context, r *nodev1.LeavePoolRequest) (*nodev1.LeavePoolResponse, error) {
+	if err := s.h.LeavePool(ctx, transport.RepoID(r.GetRepoId())); err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.LeavePoolResponse{}, nil
+}
+
 func (s *controlServer) ScanRepo(ctx context.Context, r *nodev1.ScanRepoRequest) (*nodev1.ScanRepoResponse, error) {
 	res, err := s.h.ScanRepo(ctx, transport.ScanRequest{Repo: transport.RepoID(r.GetRepoId()), Generation: transport.Generation(r.GetGeneration()),
 		Tips: r.GetTips(), Exclude: r.GetExclude(), Full: r.GetFull()})

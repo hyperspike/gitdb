@@ -16,3 +16,11 @@ The node tracks the light triggers in memory for repos written since it started;
 **Only current replicas prune (I5).** A lagging replica may hold promoted packs for generations it hasn't applied: its own refs don't reach those objects, but PostgreSQL's refs do. The weekly run checks `applied_generation = repos.generation` before the repack and again, under the repo lock that Promote and Apply take, immediately before `git prune`. A lagging replica is skipped and gets its turn once it has caught up.
 
 **prune_grace** (default 14 days) is how long an unreachable object survives. It also covers a push racing the repack: its objects are either still in its quarantine or newer than the grace.
+
+## Fork networks
+
+`gitdb repo fork <org>/<repo> [--to <org>] [--name <name>]` forks a repo (design §8.2). The first fork creates an object pool, `pools/<shard>/<pool_id>.git`, on the upstream's nodes, and every fork in the network is placed on those nodes. A fork links to the pool through `objects/info/alternates`, so it stores only the objects pushed to it. The upstream keeps its own copy and never depends on the pool. Forks of `restricted` and `regulated` repos stay in the same org and are at least as protected as the source.
+
+The reconciler syncs each pool replica every 10 minutes: it fetches every member's refs into `refs/members/<repo_id>/*` and drops the refs of members that were deleted or detached. Each pool replica gets the weekly cruft repack and prune after a sync, one replica at a time. Because every member's refs are in the pool, an object the pool drops is unreachable from every member and older than `prune_grace`. `gitdb_pool_syncs_total{result}` counts syncs.
+
+`gitdb repo detach <org>/<repo>` takes a fork out of its network. Each replica copies the objects it borrows and unlinks; only then is the pool forgotten in PostgreSQL. If a node is down, the command fails and can be retried.

@@ -138,6 +138,15 @@ func TestF15PruneRacesPush(t *testing.T) {
 	g, u, src := pushSetup(t, c)
 	g.run(src, "push", "-q", u, "main")
 	repo := repoID(t, c)
+	allApplied := func() bool {
+		for _, id := range c.Nodes() {
+			if applied(t, c, id) != generation(t, c) {
+				return false
+			}
+		}
+		return true
+	}
+	eventually(t, "every replica to apply the first push", allApplied) // else the guard refuses
 	c.Failpoints(rule(t, "n1", failpoint.NodeMaintBeforePrune, "delay(2s)"))
 	done := make(chan error, 1)
 	go func() { done <- c.Client(0, "n1").RunMaintenance(tctx(t), repo, transport.MaintPrune, 0) }()
@@ -150,13 +159,6 @@ func TestF15PruneRacesPush(t *testing.T) {
 		t.Fatalf("maintenance: %v", err)
 	}
 	c.Failpoints(rule(t, "n1", failpoint.NodeMaintBeforePrune, "off"))
-	eventually(t, "every replica to apply the pushes", func() bool {
-		for _, id := range c.Nodes() {
-			if applied(t, c, id) != generation(t, c) {
-				return false
-			}
-		}
-		return true
-	})
+	eventually(t, "every replica to apply the pushes", allApplied)
 	c.Check(t)
 }

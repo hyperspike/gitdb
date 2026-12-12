@@ -24,6 +24,8 @@ const (
 	CreateRepo     Method = "CreateRepo"
 	RunMaintenance Method = "RunMaintenance"
 	ScanRepo       Method = "ScanRepo"
+	SyncPool       Method = "SyncPool"
+	LeavePool      Method = "LeavePool"
 	Prepare        Method = "Prepare"
 	UploadPack     Method = "UploadPack"
 	InternalFetch  Method = "InternalFetch"
@@ -294,6 +296,15 @@ func (cl *client) RunMaintenance(ctx context.Context, repo transport.RepoID, tas
 
 func (cl *client) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
 	return control(ctx, cl, ScanRepo, func() (transport.ScanResult, error) { return cl.c.ScanRepo(ctx, req) })
+}
+
+func (cl *client) SyncPool(ctx context.Context, req transport.PoolSync) (int, error) {
+	return control(ctx, cl, SyncPool, func() (int, error) { return cl.c.SyncPool(ctx, req) })
+}
+
+func (cl *client) LeavePool(ctx context.Context, repo transport.RepoID) error {
+	_, err := control(ctx, cl, LeavePool, func() (struct{}, error) { return struct{}{}, cl.c.LeavePool(ctx, repo) })
+	return err
 }
 
 // Streams: the rule applies when the stream is opened.

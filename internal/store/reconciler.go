@@ -231,6 +231,12 @@ func (s ReconcilerStore) AddReplacements(ctx context.Context, rf, quorum, perTar
 			w.repo, best.id); err != nil {
 			return nil, err
 		}
+		// A fork's new node joins its pool's replica set (design §8.2); the pool sync loop
+		// builds the pool there. Until then the fork heals with its own full copy.
+		if _, err := tx.Exec(ctx, `INSERT INTO pool_replicas (pool_id, node_id)
+			SELECT pool_id, $2 FROM repos WHERE id = $1 AND pool_id IS NOT NULL ON CONFLICT DO NOTHING`, w.repo, best.id); err != nil {
+			return nil, err
+		}
 		best.inflight++
 		placed = append(placed, reconciler.Placement{Repo: transport.RepoID(w.repo), Node: transport.NodeID(best.id)})
 	}
