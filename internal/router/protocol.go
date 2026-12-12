@@ -47,6 +47,9 @@ type command struct {
 	Name     string
 	// Result is "" for ok, otherwise the ng reason.
 	Result string
+	// noop: deleting a ref that doesn't exist; reported ok without a commit, as stock
+	// receive-pack does.
+	noop bool
 }
 
 func (c *command) isDelete() bool { return isZeroID(c.New) }

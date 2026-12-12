@@ -26,7 +26,7 @@ const (
 	msgRetry       = "gitdb: temporarily unable to replicate, retry the push"
 	msgFetchFirst  = "fetch first"
 	msgStale       = "stale info"
-	msgAtomic      = "atomic push failure"
+	msgAtomic      = "atomic transaction failed" // what stock receive-pack says, on every ref
 	msgForbidden   = "permission denied"
 	msgReadOnly    = "gitdb: repository is read-only"
 	msgInternal    = "gitdb: internal error, retry the push"
@@ -42,19 +42,26 @@ func precheck(repo Repo, cmds []*command, refs []Ref) []*command {
 		current[ref.Name] = ref.Target
 	}
 	for _, c := range cmds {
-		c.Result = ""
+		c.Result, c.noop = "", false
+		_, exists := current[c.Name]
 		switch {
 		case checkRefName(c.Name) != nil:
 			c.Result = "funny refname"
-		case isZeroID(c.Old) && isZeroID(c.New):
-			c.Result = "funny refname"
+		case isZeroID(c.Old) && isZeroID(c.New) && !exists:
+			// Deleting a ref that isn't there: ok and nothing to do, as in stock git. With
+			// the ref present, a zero old value is stale (CAS), not "delete whatever".
+			c.noop = true
 		case !bytes.Equal(current[c.Name], nilIfZero(c.Old)):
 			c.Result = msgFetchFirst
 		case c.isDelete() && c.Name == repo.Head:
 			c.Result = msgDeleteFirst
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" })
+	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" || c.noop })
+}
+
+func anyRejected(cmds []*command) bool {
+	return slices.ContainsFunc(cmds, func(c *command) bool { return c.Result != "" })
 }
 
 // pushResult is what the client is told.
@@ -87,6 +94,12 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 		}
 		return res
 	}
+	failAtomic := func() pushResult {
+		for _, c := range res.cmds {
+			c.Result = msgAtomic
+		}
+		return res
+	}
 
 	// Steps 1–2: pre-check the commands against PG's refs, then admit once Q replicas are
 	// current at the generation those refs are from. A commit can land between the two reads,
@@ -111,10 +124,10 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 			return failAll(msgInternal)
 		}
 		live = precheck(repo, req.Commands, refs)
-		if len(live) == 0 || (atomic && len(live) != len(req.Commands)) {
-			if atomic {
-				return failAll(msgAtomic)
-			}
+		if atomic && anyRejected(req.Commands) {
+			return failAtomic()
+		}
+		if len(live) == 0 {
 			return res
 		}
 		if repo.ReadOnly {
@@ -283,7 +296,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 	if cres.Generation == 0 {
 		r.abortNodes(ctx, repo, tx, opened) // nothing committed: drop the quarantines
 		if atomic {
-			return failAll(msgAtomic)
+			return failAtomic()
 		}
 		return res
 	}

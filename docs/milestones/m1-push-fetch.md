@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (N1–N6, R1–R6, I1–I3, T3–T6 done; next T1, T2, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (N1–N6, R1–R6, I1–I3, T2–T6 done; next T1, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -211,6 +211,14 @@ Each scenario runs against compose with each client from plan §4.7:
 #### M1.T2 Differential harness
 
 - `test/e2e/diff`: runs each push scenario against `git http-backend` (behind a tiny Go CGI host in the same compose) and against GitDB. It compares the client's exit code, stdout and stderr (normalised: hostnames, timings, the progress lines that are allowed to differ), the resulting refs, and `git fsck` of a fresh clone.
+
+*As built (T2):* `test/e2e/diff` (build tag `integration`) serves stock `git http-backend` through `net/http/cgi` next to a test cluster, instead of in compose, so it runs with `make test-integration`.
+- **Push scenarios.** It runs 21: create, multi-ref create, fast-forward as a thin pack, non-fast-forward, force, delete, delete of a missing ref, branch from existing objects, lease holding, stale and absent, atomic all-ok and one-rejected, non-atomic one-rejected, push options, quiet, annotated and lightweight tags, tag update refused, funny refname, a ref outside `refs/`, and deleting the current branch.
+- **What it compares.** Each scenario pushes the same objects to both sides. It compares the exit code, the per-ref `--porcelain` status (flag, refspec, summary), `ls-remote` afterwards, and `git fsck --strict` of a fresh mirror clone.
+- **Raw report-status.** Hand-built requests with no side-band compare report-status pkt-lines for a stale old, a create over an existing ref, a funny refname, a delete with a wrong old, a mixed push and an atomic mixed push.
+- **Fetch.** Mirror clones over v0 and v2 from both sides must hold the same refs, the same HEAD and the same `ls-remote --symref`.
+- **Not compared.** `ng` reasons and stderr are logged but don't fail the test. Git only displays them, and stock prints its own internal lock errors there. GitDB says `fetch first` where stock says `incorrect old value provided`, `reference already exists` or `deletion of the current branch prohibited`, depending on which check fires first.
+- **What it found.** GitDB rejected deleting a missing ref as `funny refname`, where stock answers `ok`, and its atomic failures named only the failing ref. Both now match stock (design §5.1 step 2).
 
 #### M1.T3 Linearizability (no faults)
 

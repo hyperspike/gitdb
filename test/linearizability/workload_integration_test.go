@@ -95,7 +95,7 @@ func parseLsRemote(out string) Refs {
 // classify turns a failed git push's output into an outcome.
 func classify(out string) Outcome {
 	switch {
-	case strings.Contains(out, "stale info"), strings.Contains(out, "fetch first"):
+	case strings.Contains(out, "stale info"), strings.Contains(out, "fetch first"), strings.Contains(out, "atomic transaction failed"):
 		return Rejected
 	case strings.Contains(out, "internal error"):
 		return Unknown // the commit may have run
