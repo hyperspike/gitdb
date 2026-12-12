@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -135,6 +136,9 @@ func (n *Node) Backup(ctx context.Context, req transport.BackupRequest) (transpo
 	}
 	mb, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
+		return transport.BackupResult{}, err
+	}
+	if err := failpoint.Inject(failpoint.WithScope(ctx, string(n.cfg.ID)), failpoint.NodeBackupBeforeManifest); err != nil {
 		return transport.BackupResult{}, err
 	}
 	if _, _, err := n.cfg.Objects.Put(ctx, ManifestKey(key), bytes.NewReader(mb)); err != nil {

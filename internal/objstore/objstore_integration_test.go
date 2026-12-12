@@ -98,3 +98,65 @@ func TestS3(t *testing.T) {
 		t.Fatalf("object after a failed put: %v", err)
 	}
 }
+
+// F23 at the store: in a bucket set up by InitBucket, node credentials put (single and
+// multipart) under repos/ and nothing else: no read, list, delete, or write elsewhere. With
+// admin credentials a delete only adds a marker; object lock refuses to delete the version,
+// which stays readable.
+func TestLockedBucket(t *testing.T) {
+	ctx := context.Background()
+	adminCfg, nodeCfg := srv.LockedBucket(t, 1)
+	admin, err := objstore.NewS3(adminCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := objstore.NewS3(nodeCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, 6<<20) // past the 5 MiB part size: multipart
+	if _, err := rand.Read(big); err != nil {
+		t.Fatal(err)
+	}
+	for key, body := range map[string][]byte{"repos/1/backups/a.bundle": []byte("bundle"), "repos/1/backups/b.bundle": big} {
+		if _, _, err := node.Put(ctx, key, bytes.NewReader(body)); err != nil {
+			t.Fatalf("node put %s: %v", key, err)
+		}
+	}
+	denied := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, objstore.ErrDenied) {
+			t.Errorf("node %s: %v, want ErrDenied", what, err)
+		}
+	}
+	_, _, err = node.Put(ctx, "pg/wal", strings.NewReader("x"))
+	denied("put outside its prefixes", err)
+	_, err = node.Get(ctx, "repos/1/backups/a.bundle")
+	denied("get", err)
+	_, err = node.List(ctx, "repos/")
+	denied("list", err)
+	denied("delete", node.Delete(ctx, "repos/1/backups/a.bundle"))
+
+	const key = "repos/1/backups/a.bundle"
+	versions, err := admin.Versions(ctx, key)
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("versions of %s: %v %v", key, versions, err)
+	}
+	if err := admin.DeleteVersion(ctx, key, versions[0]); !errors.Is(err, objstore.ErrDenied) {
+		t.Fatalf("deleting a locked version: %v, want ErrDenied", err)
+	}
+	if err := admin.Delete(ctx, key); err != nil {
+		t.Fatalf("delete (a marker): %v", err)
+	}
+	if _, err := admin.Get(ctx, key); !errors.Is(err, objstore.ErrNotFound) {
+		t.Fatalf("get after the delete marker: %v", err)
+	}
+	r, err := admin.GetVersion(ctx, key, versions[0])
+	if err != nil {
+		t.Fatalf("the locked version after the marker: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+	if b, _ := io.ReadAll(r); string(b) != "bundle" {
+		t.Fatalf("locked version reads %q", b)
+	}
+}

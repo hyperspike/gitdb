@@ -62,6 +62,10 @@ commands:
                      every replica, releases its pools, deletes its backups and destroys its
                      KEK. Run as the migrator.  flags: --yes (required)  --by <who>
   org erasure <org>  show an erasure's steps against the published windows
+  bucket init        set the backup bucket up (design §9.1): versioning, object lock in
+                     compliance mode, and a policy letting nodes only put under repos/ and
+                     pools/. Uses the GITDB_OBJECT_STORE_* settings or flags; once per bucket.
+                     flags: --retention <days, default 30d>  --node-principal <p> (repeatable)
 
 The database is given by --dsn or GITDB_ADMIN_DSN.
 `
@@ -104,6 +108,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(args) >= 1 && args[0] == "org" {
 		return orgCmd(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "bucket" {
+		return bucketCmd(ctx, args[1:], out)
 	}
 	if len(args) < 2 || args[0] != "migrate" {
 		return flag.ErrHelp

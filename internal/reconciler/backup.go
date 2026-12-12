@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/hyperspike/gitdb/internal/keys"
+	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -73,6 +75,17 @@ type BackupStore interface {
 	ExpiredBackups(ctx context.Context, cutoff time.Time, limit int) ([]ExpiredBackup, error)
 	// DropBackup deletes an expired bundle's row.
 	DropBackup(ctx context.Context, b ExpiredBackup) error
+	// ClaimSweeps leases up to limit repos marked for a sweep of orphaned backup objects
+	// (F17), with the keys their backups rows name; FinishSweep releases one.
+	ClaimSweeps(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Sweep, error)
+	FinishSweep(ctx context.Context, repo transport.RepoID, done bool) error
+}
+
+// Sweep is a repo whose backup prefix may hold objects of a backup that died: Keep are the
+// bundle keys its rows name.
+type Sweep struct {
+	Repo transport.RepoID
+	Keep []string
 }
 
 // ExpiredBackup is a bundle past retention.
@@ -110,6 +123,11 @@ func (r *Reconciler) Backups(ctx context.Context) error {
 		timeout = defaultBackupTimeout
 	}
 	defer r.backupStatus(ctx, every)
+	if r.cfg.Objects != nil {
+		if err := r.sweepBackups(ctx, timeout); err != nil {
+			r.cfg.Log.WarnContext(ctx, "backup sweep", "err", err)
+		}
+	}
 	// Batches of backupBatch until nothing is due: a pass drains the queue, so the rate is
 	// bounded by bundle time, not by the loop interval.
 	var errs error
@@ -242,4 +260,47 @@ func (r *Reconciler) rotateKEK(ctx context.Context, org int64) error {
 		}
 	}
 	return r.cfg.Store.FinishKEKRotation(ctx, org, r.cfg.Clock.Now())
+}
+
+// sweepBackups deletes, under the backup lease, the objects of backups that died (F17): every
+// key under a marked repo's backups prefix that no backups row names, bundle or manifest.
+// Readers only follow rows, so until then the orphans are ignored.
+func (r *Reconciler) sweepBackups(ctx context.Context, lease time.Duration) error {
+	sweeps, err := r.cfg.Store.ClaimSweeps(ctx, r.cfg.Clock.Now(), lease, 50)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, w := range sweeps {
+		err := r.sweep(ctx, w)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("repo %d: %w", w.Repo, err))
+		}
+		if ferr := r.cfg.Store.FinishSweep(ctx, w.Repo, err == nil); ferr != nil {
+			errs = append(errs, ferr)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Reconciler) sweep(ctx context.Context, w Sweep) error {
+	keep := make(map[string]bool, len(w.Keep))
+	for _, k := range w.Keep {
+		keep[k] = true
+	}
+	objs, err := r.cfg.Objects.List(ctx, fmt.Sprintf("repos/%d/backups/", w.Repo))
+	if err != nil {
+		return err
+	}
+	for _, k := range objs {
+		if keep[strings.TrimSuffix(k, ".manifest.json")] {
+			continue
+		}
+		if err := r.cfg.Objects.Delete(ctx, k); err != nil && !errors.Is(err, objstore.ErrNotFound) {
+			return err
+		}
+		r.m.swept.Inc()
+		r.cfg.Log.InfoContext(ctx, "orphaned backup object deleted", "repo", int64(w.Repo), "key", k)
+	}
+	return nil
 }

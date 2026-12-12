@@ -107,14 +107,14 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader) ([32]byte, int64,
 		_, err := s.c.PutObject(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: &key, Body: bytes.NewReader(buf[:n]),
 			ContentLength: aws.Int64(int64(n)), ChecksumSHA256: aws.String(base64.StdEncoding.EncodeToString(sum[:]))})
 		if err != nil {
-			return [32]byte{}, 0, fmt.Errorf("objstore: put %s: %w", key, err)
+			return [32]byte{}, 0, fmt.Errorf("objstore: put %s: %w", key, denied(err))
 		}
 		return [32]byte(whole.Sum(nil)), int64(n), nil
 	}
 	up, err := s.c.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &s.bucket, Key: &key,
 		ChecksumAlgorithm: types.ChecksumAlgorithmSha256})
 	if err != nil {
-		return [32]byte{}, 0, fmt.Errorf("objstore: start upload %s: %w", key, err)
+		return [32]byte{}, 0, fmt.Errorf("objstore: start upload %s: %w", key, denied(err))
 	}
 	abort := func(err error) ([32]byte, int64, error) {
 		// A context of its own: the caller's may be what failed.
@@ -135,7 +135,7 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader) ([32]byte, int64,
 			PartNumber: aws.Int32(num), Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(n)),
 			ChecksumAlgorithm: types.ChecksumAlgorithmSha256, ChecksumSHA256: aws.String(cs)})
 		if err != nil {
-			return abort(fmt.Errorf("objstore: upload %s part %d: %w", key, num, err))
+			return abort(fmt.Errorf("objstore: upload %s part %d: %w", key, num, denied(err)))
 		}
 		parts = append(parts, types.CompletedPart{PartNumber: aws.Int32(num), ETag: out.ETag, ChecksumSHA256: aws.String(cs)})
 		if n < len(buf) {
@@ -148,7 +148,7 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader) ([32]byte, int64,
 	}
 	if _, err := s.c.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: &s.bucket, Key: &key,
 		UploadId: up.UploadId, MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}}); err != nil {
-		return abort(fmt.Errorf("objstore: complete %s: %w", key, err))
+		return abort(fmt.Errorf("objstore: complete %s: %w", key, denied(err)))
 	}
 	return [32]byte(whole.Sum(nil)), size, nil
 }
@@ -169,7 +169,7 @@ func (s *S3) List(ctx context.Context, prefix string) ([]string, error) {
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("objstore: list %s: %w", prefix, err)
+			return nil, fmt.Errorf("objstore: list %s: %w", prefix, denied(err))
 		}
 		for _, o := range page.Contents {
 			keys = append(keys, aws.ToString(o.Key))
@@ -219,5 +219,15 @@ func wrap(key string, err error) error {
 	if errors.As(err, &re) && re.HTTPStatusCode() == http.StatusNotFound {
 		return fmt.Errorf("%w: %s", ErrNotFound, key)
 	}
-	return fmt.Errorf("objstore: %s: %w", strings.TrimSpace(key), err)
+	return fmt.Errorf("objstore: %s: %w", strings.TrimSpace(key), denied(err))
+}
+
+// denied marks an AccessDenied (or any 403) as ErrDenied.
+func denied(err error) error {
+	var api smithy.APIError
+	var re interface{ HTTPStatusCode() int }
+	if (errors.As(err, &api) && api.ErrorCode() == "AccessDenied") || (errors.As(err, &re) && re.HTTPStatusCode() == http.StatusForbidden) {
+		return fmt.Errorf("%w: %w", ErrDenied, err)
+	}
+	return err
 }

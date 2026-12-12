@@ -15,6 +15,9 @@ const (
 	// NodeMaintBeforePrune fires in the weekly maintenance after the prune guard confirmed
 	// the replica is current and before git prune runs (I5, F15).
 	NodeMaintBeforePrune = "node/maint-before-prune"
+	// NodeBackupBeforeManifest fires in Backup after the bundle is uploaded and before its
+	// manifest, the commit marker, is (F17).
+	NodeBackupBeforeManifest = "node/backup-before-manifest"
 
 	// The router's write path (design §5.1), one point before and after each step.
 	RouterBeforePrepare = "router/before-prepare"
@@ -38,7 +41,7 @@ const (
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
 var Names = []string{
-	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS, NodeMaintBeforePrune,
+	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS, NodeMaintBeforePrune, NodeBackupBeforeManifest,
 	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
 	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
 	RouterCommitLostAck, RouterCommitLostBefore, RouterAuthzListen,

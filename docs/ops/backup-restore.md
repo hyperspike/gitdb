@@ -20,6 +20,14 @@
 
 Set the bucket's object lock to the same retention.
 
+**Setting the bucket up**, once, with the reconciler's credentials:
+
+```sh
+gitdb-admin bucket init --retention 30d --node-principal arn:aws:iam::…:role/gitdb-node
+```
+
+This turns on versioning and compliance-mode object lock, and installs a bucket policy under which the node principal can only put (and finish or abort multipart uploads) under `repos/` and `pools/`. The node can't read, list or delete, and even the reconciler can't remove a version before its retention ends (F23). It replaces any bucket policy already there. Also add a lifecycle rule that aborts incomplete multipart uploads after a day. A backup that dies after its bundle but before its manifest leaves an orphan, which readers ignore. The backup loop deletes it on its next pass (F17, `gitdb_backup_orphans_deleted_total`).
+
 **Watching it.**
 
 - `gitdb_backup_oldest_unbacked_seconds` is the age of the oldest pushed change that is in no backup. This is the RPO alert: page when it passes about twice `backup_interval`.
@@ -46,4 +54,4 @@ Restores land on backup points only. Pushes after the last backup are not in any
 
 PostgreSQL's own backups and point-in-time recovery are in [pg-pitr.md](pg-pitr.md).
 
-**Not yet.** Restoring a repo whose replicas are all lost (rebuilding replicas from the chain) and restoring a deleted repo into a new row are still open. Write-only node credentials and object lock depend on the object-store provider (open question 5).
+**Not yet.** Restoring a repo whose replicas are all lost (rebuilding replicas from the chain) and restoring a deleted repo into a new row are still open. The production object-store provider is open question 5; compose runs versitygw set up by `bucket init`.

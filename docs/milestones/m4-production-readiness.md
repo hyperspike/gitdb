@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1, B2, B3 and B5 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -147,6 +147,29 @@ Status: **In progress** — B1, B2, B3 and B5 code-complete 2026-12-12 against c
 #### M4.B4 Fault rows
 
 F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 (object store blackholed: the hot path is unaffected and the RPO alert fires), F23 (node credentials can't delete, and object lock holds) and F24.
+
+*As built (B4):* Tests are in `internal/testcluster/m4faults_integration_test.go` unless named otherwise.
+- **F17.** A new failpoint, `node/backup-before-manifest`, fires after the bundle is uploaded and before its manifest. `TestF17BackupDiesBeforeManifest` arms it with `crash` on every node:
+  - The backup dies, leaving a bundle with no manifest and no row. `PlanRestore` still answers `ErrNoBackup`, because readers only follow rows.
+  - Once the node restarts, the retried backup lands, and the orphan is deleted.
+  - The deletion is a new sweep (migration 0019, `backup_jobs.sweep`). A failed attempt, or a lease taken over from one that never finished, marks the repo. Each backup pass then takes the repo's backup lease and deletes every key under its backups prefix that no row names, so the sweep never races an upload (`gitdb_backup_orphans_deleted_total`).
+  - Incomplete multipart uploads are left to the bucket's lifecycle rule.
+- **F21.**
+  - Testcluster services now reach versitygw through a per-cluster TCP proxy, and `ObjectStoreDown` resets every connection. That is a refused service rather than a silent blackhole: a hang would hold a backup pass for its 2h timeout.
+  - `TestF21ObjectStoreDown` covers it. Pushes and a clone carry on. Backups fail and back off, and `gitdb_backup_overdue_repos` and `gitdb_backup_oldest_unbacked_seconds` cross the alert. Once the store is back, the backup lands and the gauges fall.
+  - The gauges measure from `ref_log` commit times in PostgreSQL's clock, which the fake clock doesn't move, so the test ages those rows instead.
+- **F23.**
+  - `objstore.(*S3).InitBucket` and `gitdb-admin bucket init` set the bucket up as §9.1 asks: versioning, object lock in compliance mode with a default retention, and a bucket policy letting the node principals only put, and finish or abort multipart uploads, under `repos/` and `pools/`.
+  - Denials surface as `objstore.ErrDenied`. `Versions`, `GetVersion` and `DeleteVersion` reach versions behind delete markers.
+  - versitygw implements all of it, so the tests use the real thing.
+    - `TestLockedBucket` (objstore) checks that the node user can put, single and multipart, and nothing else, and that a locked version can't be deleted even by root.
+    - `TestF23NodeCantDeleteBackups` (testcluster, `Options.ObjectLock`) runs the cluster with write-only node credentials. Backups land; the node can't delete, read, list or write outside its prefixes; and the reconciler can't delete a locked version. After an org erasure, the version the lock keeps is still in the bucket, but its KEK is gone.
+  - Compose now runs this way. `s3-users` creates `gitdb-node`, `s3-init` runs `bucket init` (1d lock), and the nodes use `gitdb-node`. The e2e test `TestF23NodeCredentials` checks it from every client image, and compose backups keep landing with those credentials.
+- **F24 and F32** were already covered: `TestRestore` (a restore is a forward push and the generation never rewinds) and `TestBackups` (KEK store unreadable: pushes carry on, backups wait and recover).
+- **Open.**
+  - F24's "repo deletion" half needs restore into a deleted repo (B2 open item).
+  - F32 against a real OpenBao outage, and F21 as a true blackhole, belong with the compose fault harness (toxiproxy).
+  - The production bucket's provider is still open question 5. `bucket init` speaks plain S3 and takes AWS ARNs as principals.
 
 ### Front door and deployment
 

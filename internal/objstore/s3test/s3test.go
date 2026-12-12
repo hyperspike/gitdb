@@ -5,6 +5,7 @@ package s3test
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -43,7 +44,7 @@ func Start(ctx context.Context) (*Server, error) {
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
 			Entrypoint:   []string{"sh", "-c"},
-			Cmd:          []string{"mkdir -p /data/buckets /data/versions && exec versitygw posix --versioning-dir /data/versions /data/buckets"},
+			Cmd:          []string{"mkdir -p /data/buckets /data/versions /data/iam && exec versitygw --iam-dir /data/iam posix --versioning-dir /data/versions /data/buckets"},
 			Env:          map[string]string{"ROOT_ACCESS_KEY": AccessKey, "ROOT_SECRET_KEY": SecretKey},
 			ExposedPorts: []string{"7070/tcp"},
 			WaitingFor:   wait.ForListeningPort("7070/tcp").WithStartupTimeout(time.Minute),
@@ -80,4 +81,31 @@ func (s *Server) Bucket(t testing.TB) objstore.Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+// LockedBucket makes a bucket set up as production's (design §9.1): object lock in
+// compliance mode with retentionDays, and a node user that may only put under repos/ and
+// pools/. admin has the root credentials, as the reconciler does; node has the node's.
+func (s *Server) LockedBucket(t testing.TB, retentionDays int32) (admin, node objstore.Config) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	admin = objstore.Config{Endpoint: s.Endpoint, AccessKey: AccessKey, SecretKey: SecretKey, PartSize: 5 << 20,
+		Bucket: strings.ToLower(fmt.Sprintf("l%d-%d", time.Now().UnixNano()%1e9, s.seq.Add(1)))}
+	node = admin
+	node.AccessKey, node.SecretKey = "node-"+admin.Bucket, "node-secret-"+admin.Bucket
+	code, out, err := s.ctr.Exec(ctx, []string{"versitygw", "admin", "-a", AccessKey, "-s", SecretKey,
+		"--er", "http://127.0.0.1:7070", "create-user", "--access", node.AccessKey, "--secret", node.SecretKey, "--role", "user"})
+	if err != nil || code != 0 {
+		msg, _ := io.ReadAll(out)
+		t.Fatalf("s3test: create node user: %d %v %s", code, err, msg)
+	}
+	st, err := objstore.NewS3(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InitBucket(ctx, retentionDays, []string{node.AccessKey}); err != nil {
+		t.Fatal(err)
+	}
+	return admin, node
 }

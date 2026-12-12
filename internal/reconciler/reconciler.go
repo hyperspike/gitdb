@@ -160,6 +160,7 @@ type metrics struct {
 	restoreTests  *prometheus.CounterVec
 	erasures      *prometheus.CounterVec
 	expired       prometheus.Counter
+	swept         prometheus.Counter
 }
 
 // New returns a Reconciler.
@@ -235,12 +236,14 @@ func New(cfg Config) *Reconciler {
 			Help: "Daily restore tests of sampled backups, by result; a failure is the alert (design §9.2)."}, []string{"result"}),
 		expired: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backups_expired_total",
 			Help: "Backup bundles deleted past backup_retention (design §11.10)."}),
+		swept: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backup_orphans_deleted_total",
+			Help: "Objects of backups that died before their manifest or row, deleted by the sweep (F17)."}),
 		erasures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_org_erasures_total",
 			Help: "Org erasure passes, by result; an erasure retries until every step is done (design §11.10)."}, []string{"result"}),
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed,
 		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations,
-		m.restores, m.restoreTests, m.erasures, m.expired} {
+		m.restores, m.restoreTests, m.erasures, m.expired, m.swept} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}

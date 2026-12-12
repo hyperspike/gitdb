@@ -83,7 +83,8 @@ func (s ReconcilerStore) ClaimBackups(ctx context.Context, now time.Time, every,
 	for _, j := range cands {
 		var got int64
 		err := s.Pool.QueryRow(ctx, `INSERT INTO backup_jobs (repo_id, org_id, started_at) VALUES ($1, $2, $3)
-			ON CONFLICT (repo_id) DO UPDATE SET started_at = $3
+			ON CONFLICT (repo_id) DO UPDATE SET started_at = $3,
+			       sweep = backup_jobs.sweep OR backup_jobs.started_at IS NOT NULL -- an attempt that never finished
 			 WHERE (backup_jobs.started_at IS NULL OR backup_jobs.started_at <= $3::timestamptz - $4::bigint * interval '1 microsecond')
 			   AND backup_jobs.retry_at <= $3::timestamptz
 			RETURNING repo_id`, int64(j.Repo), j.Org, now, lease.Microseconds()).Scan(&got)
@@ -133,7 +134,7 @@ func (s ReconcilerStore) FinishBackup(ctx context.Context, j reconciler.BackupJo
 
 // FailBackup implements reconciler.BackupStore.
 func (s ReconcilerStore) FailBackup(ctx context.Context, j reconciler.BackupJob, retry time.Time, count bool, cause error) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE backup_jobs SET started_at = NULL, retry_at = $2,
+	_, err := s.Pool.Exec(ctx, `UPDATE backup_jobs SET started_at = NULL, retry_at = $2, sweep = true,
 		failures = failures + CASE WHEN $3 THEN 1 ELSE 0 END, last_error = $4 WHERE repo_id = $1`,
 		int64(j.Repo), retry, count, cause.Error())
 	return err
@@ -244,5 +245,35 @@ func (s ReconcilerStore) ExpiredBackups(ctx context.Context, cutoff time.Time, l
 func (s ReconcilerStore) DropBackup(ctx context.Context, b reconciler.ExpiredBackup) error {
 	_, err := s.Pool.Exec(ctx, `DELETE FROM backups WHERE repo_id = $1 AND generation = $2 AND kind = $3`,
 		int64(b.Repo), int64(b.Generation), b.Kind)
+	return err
+}
+
+// ClaimSweeps implements reconciler.BackupStore: repos marked for a sweep whose backup isn't
+// leased, leased now for the sweep so no backup uploads meanwhile.
+func (s ReconcilerStore) ClaimSweeps(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]reconciler.Sweep, error) {
+	rows, err := s.Pool.Query(ctx, `UPDATE backup_jobs j SET started_at = $1
+		  FROM (SELECT repo_id FROM backup_jobs
+		         WHERE sweep AND (started_at IS NULL OR started_at <= $1::timestamptz - $2::bigint * interval '1 microsecond')
+		         ORDER BY repo_id LIMIT $3 FOR UPDATE SKIP LOCKED) due
+		 WHERE j.repo_id = due.repo_id
+		RETURNING j.repo_id, coalesce((SELECT array_agg(b.object_key) FROM backups b WHERE b.repo_id = j.repo_id), '{}')`,
+		now, lease.Microseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (reconciler.Sweep, error) {
+		var (
+			w    reconciler.Sweep
+			repo int64
+		)
+		err := r.Scan(&repo, &w.Keep)
+		w.Repo = transport.RepoID(repo)
+		return w, err
+	})
+}
+
+// FinishSweep implements reconciler.BackupStore: releases the lease and, with done, the mark.
+func (s ReconcilerStore) FinishSweep(ctx context.Context, repo transport.RepoID, done bool) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE backup_jobs SET started_at = NULL, sweep = sweep AND NOT $2 WHERE repo_id = $1`, int64(repo), done)
 	return err
 }

@@ -53,6 +53,9 @@ type Options struct {
 	// Backups gives nodes an object store (versitygw, one bucket per test) and the
 	// reconciler a file KEK store, which turns its backup loops on (M4.B1).
 	Backups bool
+	// ObjectLock (with Backups) sets the bucket up as production's: object lock for a day,
+	// and nodes holding write-only credentials (M4.B4, F23).
+	ObjectLock bool
 }
 
 // Cluster is GitDB running in-process: real PostgreSQL (a fresh database), real gRPC on
@@ -83,8 +86,11 @@ type Cluster struct {
 	routerCrashes map[string]int
 	kekFile       string
 	kekDir        string
-	backupEnv     []string
-	objects       objstore.Store
+	backupEnv     []string // the nodes'
+	reconcilerS3  []string
+	objects       *objstore.S3
+	nodeObjects   *objstore.S3
+	s3proxy       *tcpProxy
 	hostKeyFile   string
 	sshAddrs      []string
 }
@@ -379,7 +385,7 @@ func (c *Cluster) StartReconciler() int {
 	var cfg config.Reconciler
 	env := []string{"GITDB_PG_DSN=" + c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=" + name, "GITDB_PLATFORM_KEK_FILE=" + c.kekFile}
 	if c.kekDir != "" {
-		env = append(append(env, c.backupEnv...), "GITDB_KEK_STORE=file:"+c.kekDir)
+		env = append(append(env, c.reconcilerS3...), "GITDB_KEK_STORE=file:"+c.kekDir)
 	}
 	c.loadConfig(&cfg, env...)
 	httpLis := listen(c.t, "127.0.0.1:0")
