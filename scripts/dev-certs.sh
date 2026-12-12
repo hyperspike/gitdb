@@ -17,13 +17,28 @@ if [ ! -f ca.pem ]; then
 		-subj "/CN=gitdb dev CA" -keyout ca-key.pem -out ca.pem 2>/dev/null
 fi
 
-for svc in router reconciler node1 node2 node3 admin; do
-	[ -f "$svc.pem" ] && continue
+# issue <file> <CN> <DNS SANs...>
+issue() {
+	local name=$1 cn=$2
+	shift 2
+	[ -f "$name.pem" ] && return
+	local san=""
+	for d in "$@" localhost; do san+="DNS:$d,"; done
 	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-		-subj "/CN=$svc" -keyout "$svc-key.pem" -out "$svc.csr" 2>/dev/null
-	openssl x509 -req -in "$svc.csr" -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 825 \
-		-extfile <(printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=digitalSignature\n' "$svc") \
-		-out "$svc.pem" 2>/dev/null
-	rm -f "$svc.csr"
+		-subj "/CN=$cn" -keyout "$name-key.pem" -out "$name.csr" 2>/dev/null
+	openssl x509 -req -in "$name.csr" -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 825 \
+		-extfile <(printf 'subjectAltName=%sIP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=digitalSignature\n' "$san") \
+		-out "$name.pem" 2>/dev/null
+	rm -f "$name.csr"
+}
+
+for svc in router reconciler node1 node2 node3 admin; do
+	issue "$svc" "$svc" "$svc"
+done
+# PostgreSQL (M2.L4): the members' server certificate, reached directly or through toxiproxy,
+# and each node's client certificate, whose CN is its login role (pg_hba "cert").
+issue postgres postgres pg1 pg2 toxiproxy
+for n in node1 node2 node3; do
+	issue "pg-node_$n" "node_$n"
 done
 echo "dev certificates in $out"

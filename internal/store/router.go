@@ -242,13 +242,54 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 			return fmt.Errorf("store: txn %s is not promoted", req.Tx)
 		}
 		res.Generation = transport.Generation(gen)
-		return nil
+		return failpoint.Inject(ctx, failpoint.RouterCommitLostBefore)
 	})
+	if err == nil {
+		if ferr := failpoint.Inject(ctx, failpoint.RouterCommitLostAck); ferr != nil {
+			err = ferr
+		}
+	}
 	if errors.Is(err, errAtomicRejected) {
 		// An atomic push with a stale command commits nothing; close the txn separately.
 		return res, s.FinishTxn(ctx, req.Repo, req.Tx, "rejected")
 	}
+	if err != nil && res.Generation != 0 {
+		// The body ran to the end, so the error came from COMMIT or later and PostgreSQL
+		// may or may not have committed (F12).
+		return s.resolveCommit(ctx, req, res, err)
+	}
 	return res, err
+}
+
+// resolveCommit settles a commit whose outcome is unknown (design F12), for example because
+// the connection broke between COMMIT and its acknowledgement during a Patroni failover. It
+// retries on fresh connections until ctx ends. If the txn is still promoted it is fenced to
+// aborted: that UPDATE waits for the row lock, so a COMMIT still in flight on the old
+// connection finishes first, and is then seen as committed.
+func (s RouterStore) resolveCommit(ctx context.Context, req router.CommitRequest, res router.CommitResult, cause error) (router.CommitResult, error) {
+	for {
+		var state string
+		var gen *int64
+		err := SecureTx(ctx, s.Pool, req.Repo.Org, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE txns SET state = 'aborted', finished_at = now()
+				WHERE id = $1 AND state = 'promoted'`, uuidString(req.Tx)); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `SELECT state, commit_generation FROM txns WHERE id = $1`, uuidString(req.Tx)).Scan(&state, &gen)
+		})
+		switch {
+		case err == nil && state == "committed" && gen != nil:
+			res.Generation = transport.Generation(*gen)
+			return res, nil
+		case err == nil:
+			return router.CommitResult{}, fmt.Errorf("store: commit of txn %s did not happen (now %s): %w", req.Tx, state, cause)
+		}
+		select {
+		case <-ctx.Done():
+			return router.CommitResult{}, fmt.Errorf("store: commit of txn %s is unresolved: %w", req.Tx, errors.Join(cause, err))
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 var errAtomicRejected = errors.New("atomic push rejected")

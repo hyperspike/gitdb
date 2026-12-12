@@ -17,11 +17,12 @@ GitDB dev cluster is up.
   router        metrics/health http://127.0.0.1:19090/readyz   (git over HTTPS :8443; SSH :2222 from M3)
   reconciler    metrics/health http://127.0.0.1:19091/readyz
   node1..3      metrics/health http://127.0.0.1:1910{1,2,3}/readyz
-  postgres      postgres://postgres:dev@127.0.0.1:5432/gitdb
+  postgres      postgres://postgres:dev@127.0.0.1:5432,127.0.0.1:5433/gitdb?target_session_attrs=read-write
+                (Patroni pg1 :5432 / REST :8008, pg2 :5433 / REST :8009)
   toxiproxy     http://127.0.0.1:8474/proxies
   s3            http://127.0.0.1:9000 (versitygw; gitdbadmin / gitdb-dev-secret; idle until M4)
 
   invariants    docker compose -f deploy/compose/docker-compose.yml run --rm migrate check \
-                  --dsn postgres://postgres:dev@postgres:5432/gitdb?sslmode=disable
+                  --dsn 'postgres://postgres:dev@pg1:5432,pg2:5432/gitdb?target_session_attrs=read-write'
   logs          docker compose -f deploy/compose/docker-compose.yml logs -f
 TXT

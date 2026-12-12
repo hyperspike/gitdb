@@ -1012,7 +1012,7 @@ Replication factor is 3 and Q = 2.
 | F9 | Stale `Apply(N)` arrives after a heal jumped to N+3 | — | The CAS `applied_generation = N-1` fails and the message is a no-op | I4 |
 | F10 | Two routers push the same ref concurrently | Both prepare and promote | `FOR UPDATE` serializes them. The second CAS sees a different `old` and gets `ng`. Its objects are orphaned. | Linearizable refs |
 | F11 | Node partitioned from PG and the routers | Node stuck at gen g | Excluded from writes and reads because its gen falls behind. Healed when the partition ends, replaced after `dead_after`. A partitioned node can never advance refs, since only the router's PG transaction does that. | No split brain |
-| F12 | PG primary fails over mid-commit | Synchronous standby has the commit, or the txn was never acknowledged | If committed, it's F6/F7. If not, it's F5. Patroni guarantees an acknowledged commit is on the standby. | Requires synchronous replication |
+| F12 | PG primary fails over mid-commit | Synchronous standby has the commit, or the txn was never acknowledged | Services reach PG through a multi-host DSN with `target_session_attrs=read-write` and reconnect to the new primary. A router whose COMMIT failed after the transaction body ran reads the txn by id on a fresh connection. If it is `committed`, the router carries on (F6/F7). If it is still `promoted`, the router fences it to `aborted` (that UPDATE waits out a COMMIT still in flight on the old connection) and the push fails (F5). Patroni guarantees an acknowledged commit is on the standby. | Requires synchronous replication |
 | F13 | Disk loss on one node | All of that node's replicas gone | Mark the node `dead`, then the reconciler re-replicates, with under-replicated repos first | RF restored |
 | F14 | Disk loss on both promoted nodes before the third heals | **Push lost** | None. This is the RF3/Q2 trade-off. Per-repo `write_quorum=3` closes the window at the cost of write availability. | Documented limit |
 | F15 | Maintenance prune races an in-flight push | Promoted objects are new (mtime < grace) | Cruft expiration keeps them | I5 |
@@ -1035,7 +1035,7 @@ Replication factor is 3 and Q = 2.
 | F32 | KEK store (OpenBao/Vault or KMS) unavailable | Backups and restores wait; `router_keys` rotation waits | Routers keep their cached unwrapped session keys. Backup age alerts fire on RPO. Hot path unaffected. | Off the hot path by design |
 | F33 | Router transaction without (or with the wrong) org context | — | `gitdb.current_org()` raises, or the CAS lock query returns 0 rows: the request fails as an internal error and alerts. It never reads or writes another org's rows, and never reports a false "stale info". | Org fence (§11.7) |
 | F34 | Secret scan exceeds its caps or `secret_scan_budget` | — | `standard`: push accepted, skip audited, reconciler rescans. `restricted`: retryable rejection. | §11.9 |
-| F35 | Compromised node tries to advance another node's `applied_generation` | — | The per-node `replicas` policy matches 0 rows. Alert on any such attempt. | I2, I4 |
+| F35 | Compromised node tries to advance another node's `applied_generation` | — | The per-node `replicas` policy matches 0 rows. The node tells this apart from a lost race (its row is still at `from`, and generations only rise), counts it in `gitdb_node_identity_violations_total` and fails the call. Alert on any. A node also refuses to start if `gitdb.session_node()` isn't its `node_id`. | I2, I4 |
 
 ---
 

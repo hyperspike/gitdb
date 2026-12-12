@@ -5,8 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/reflog"
@@ -18,10 +21,42 @@ import (
 type nodeStore struct {
 	q  *db.Queries
 	id string
+
+	violations prometheus.Counter
+	log        *slog.Logger
+}
+
+// ErrIdentity is a write PostgreSQL refused because this node's login doesn't own the row
+// (design §11.7, F35): a misconfigured or compromised node.
+var ErrIdentity = errors.New("app: database login does not own this node's rows")
+
+func (s *nodeStore) withViolations(reg prometheus.Registerer, log *slog.Logger) *nodeStore {
+	s.violations = prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_node_identity_violations_total",
+		Help: "Writes to replicas that row-level security refused because the login is another node's (F35). Alert on any."})
+	if reg != nil {
+		reg.MustRegister(s.violations)
+	}
+	s.log = log
+	return s
+}
+
+// checkNodeIdentity refuses to start a node whose database login isn't node_<node_id>
+// (M2.L4): the per-node policies would then silently refuse every CAS.
+func checkNodeIdentity(ctx context.Context, pool *pgxpool.Pool, id string) error {
+	var who string
+	if err := pool.QueryRow(ctx, `SELECT gitdb.session_node()`).Scan(&who); err != nil {
+		return fmt.Errorf("node identity: the database login must be node_%s (design §11.7): %w", id, err)
+	}
+	if who != id {
+		return fmt.Errorf("node identity: logged into PostgreSQL as node_%s but node_id is %s (design §11.7)", who, id)
+	}
+	return nil
 }
 
 // NewNodeStore returns the node's PostgreSQL store.
-func NewNodeStore(q *db.Queries, id string) node.Store { return &nodeStore{q: q, id: id} }
+func NewNodeStore(q *db.Queries, id string) node.Store { return newNodeStore(q, id) }
+
+func newNodeStore(q *db.Queries, id string) *nodeStore { return &nodeStore{q: q, id: id} }
 
 func (s *nodeStore) RefLog(ctx context.Context, repo transport.RepoID, gen transport.Generation) ([]reflog.Update, error) {
 	b, err := s.q.GetRefLog(ctx, db.GetRefLogParams{RepoID: int64(repo), Generation: int64(gen)})
@@ -42,7 +77,23 @@ func (s *nodeStore) Applied(ctx context.Context, repo transport.RepoID) (transpo
 func (s *nodeStore) CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error) {
 	n, err := s.q.CASAppliedGeneration(ctx, db.CASAppliedGenerationParams{
 		RepoID: int64(repo), NodeID: s.id, FromGeneration: int64(from), ToGeneration: int64(to)})
-	return n == 1, err
+	if err != nil || n == 1 {
+		return n == 1, err
+	}
+	// 0 rows: normally someone moved it first. But generations only rise, so if the row is
+	// still at from, it was row-level security that refused the update (F35).
+	cur, err := s.q.GetAppliedGeneration(ctx, db.GetAppliedGenerationParams{RepoID: int64(repo), NodeID: s.id})
+	if err == nil && cur == int64(from) {
+		if s.violations != nil {
+			s.violations.Inc()
+		}
+		if s.log != nil {
+			s.log.ErrorContext(ctx, "replicas update refused by row-level security: this login is not the node it claims (F35)",
+				"repo", int64(repo), "node_id", s.id)
+		}
+		return false, fmt.Errorf("%w: CAS of repo %d on %s", ErrIdentity, repo, s.id)
+	}
+	return false, nil
 }
 
 func (s *nodeStore) Snapshot(ctx context.Context, repo transport.RepoID) (node.Snapshot, error) {

@@ -50,7 +50,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	e := &env{
 		URL:     getenv("GITDB_E2E_URL", "https://127.0.0.1:8443"),
-		DSN:     getenv("GITDB_E2E_DSN", "postgres://postgres:dev@127.0.0.1:5432/gitdb?sslmode=disable"),
+		DSN:     getenv("GITDB_E2E_DSN", "postgres://postgres:dev@127.0.0.1:5432,127.0.0.1:5433/gitdb?target_session_attrs=read-write"),
 		CA:      getenv("GITDB_E2E_CA", "../../deploy/compose/certs/ca.pem"),
 		Metrics: getenv("GITDB_E2E_METRICS", "http://127.0.0.1:19090/metrics"),
 		Run:     getenv("GITDB_E2E_RUN", strconv.FormatInt(time.Now().UnixNano()%1e9, 36)),

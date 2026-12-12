@@ -315,3 +315,49 @@ func TestF25TeeBudgetExhausted(t *testing.T) {
 	})
 	t.Logf("F25: %d pushes admitted, %d refused for admission", ok, busy)
 }
+
+// F12 (M2.P1): the connection to PostgreSQL breaks around COMMIT. If the commit landed, the
+// router finds the txn committed and the push succeeds; if not, the txn is fenced to aborted
+// and the push fails without moving a ref. Either way every replica converges.
+func TestF12CommitAckLost(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1})
+	g, u, src := pushSetup(t, c)
+	g.run(src, "push", "-q", u, "main")
+
+	// Committed, ack lost: success.
+	want := g.commit(src, "a", "2")
+	c.Failpoints(rule(t, "r1", failpoint.RouterCommitLostAck, "count(1):error(connection reset)"))
+	g.run(src, "push", "-q", u, "main")
+	if refs := pgRefs(t, c); refs["refs/heads/main"] != want {
+		t.Fatalf("PG main = %s, want %s", refs["refs/heads/main"], want)
+	}
+	if s := txnStates(t, c); s["committed"] != 2 || s["aborted"] != 0 {
+		t.Fatalf("txns %v", s)
+	}
+	eventually(t, "replicas applied", func() bool {
+		for _, n := range c.Nodes() {
+			if applied(t, c, n) != generation(t, c) {
+				return false
+			}
+		}
+		return true
+	})
+
+	// Lost before COMMIT: failure, no ref moved, txn aborted.
+	before := pgRefs(t, c)
+	g.commit(src, "a", "3")
+	c.Failpoints(rule(t, "r1", failpoint.RouterCommitLostBefore, "count(1):error(connection reset)"))
+	out, err := g.try(src, "push", u, "main")
+	if err == nil || strings.Contains(out, "stale") {
+		t.Fatalf("push with a lost commit: err=%v\n%s", err, out)
+	}
+	if after := pgRefs(t, c); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("refs changed: %v -> %v", before, after)
+	}
+	if s := txnStates(t, c); s["aborted"] != 1 {
+		t.Fatalf("txns %v, want one aborted", s)
+	}
+	failpoint.Reset()
+	g.run(src, "push", "-q", u, "main")
+	c.Check(t)
+}

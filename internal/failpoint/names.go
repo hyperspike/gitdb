@@ -23,6 +23,11 @@ const (
 	RouterAfterApply    = "router/after-apply"
 	// RouterCommitNoOrg makes the CAS run under an org context matching no row (F33).
 	RouterCommitNoOrg = "router/commit-no-org"
+	// RouterCommitLostAck fails the commit after PostgreSQL committed it, as a connection
+	// lost between COMMIT and its acknowledgement would (F12).
+	RouterCommitLostAck = "router/commit-lost-ack"
+	// RouterCommitLostBefore fails the commit transaction just before COMMIT (F12).
+	RouterCommitLostBefore = "router/commit-lost-before"
 )
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
@@ -30,4 +35,5 @@ var Names = []string{
 	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS,
 	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
 	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
+	RouterCommitLostAck, RouterCommitLostBefore,
 }

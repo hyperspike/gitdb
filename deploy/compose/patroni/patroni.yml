@@ -1,0 +1,47 @@
+# Patroni for the dev cluster (plan M2.P1). Two members, pg1 and pg2, over a single-member
+# etcd; each gets PATRONI_NAME and its connect addresses from the environment. Development only.
+scope: gitdb
+restapi:
+  listen: 0.0.0.0:8008
+etcd3:
+  hosts: etcd:2379
+bootstrap:
+  dcs:
+    ttl: 10
+    loop_wait: 2
+    retry_timeout: 5
+    maximum_lag_on_failover: 0
+    # A commit is acknowledged only once the synchronous standby has it, so failover never
+    # loses an acknowledged push (design §8, F12).
+    synchronous_mode: true
+    postgresql:
+      use_pg_rewind: true
+      parameters:
+        synchronous_commit: "on"
+        wal_level: replica
+        hot_standby: "on"
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_log_hints: "on"
+  initdb: [{encoding: UTF8}, {locale: C.UTF-8}]
+  post_bootstrap: /usr/local/bin/gitdb-post-bootstrap
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /var/lib/postgresql/data/pgdata
+  bin_dir: /usr/lib/postgresql/17/bin
+  authentication:
+    superuser: {username: postgres, password: dev}
+    replication: {username: replicator, password: dev}
+  parameters:
+    ssl: "on"
+    ssl_cert_file: /var/lib/postgresql/certs/server.pem
+    ssl_key_file: /var/lib/postgresql/certs/server-key.pem
+    ssl_ca_file: /var/lib/postgresql/certs/ca.pem
+  # Nodes log in as node_<id> with a client certificate whose CN is the role (design §11.7,
+  # M2.L4), and never without TLS. Other roles use passwords in development.
+  pg_hba:
+    - local   all          all                       trust
+    - hostssl all          +gitdb_node  0.0.0.0/0    cert
+    - host    all          +gitdb_node  0.0.0.0/0    reject
+    - host    replication  replicator   0.0.0.0/0    scram-sha-256
+    - host    all          all          0.0.0.0/0    scram-sha-256

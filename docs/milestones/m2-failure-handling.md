@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1–C4, L1–L3 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1–C4, L1–L4, P1 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -87,6 +87,11 @@ Status: **In progress** (C1–C4, L1–L3 done) · Plan: [plan.md §5](../plan.m
 - Each node logs into PostgreSQL as its own role `node_<id>` (in `gitdb_node`) with an mTLS client certificate. The per-node `replicas` policy from M0.4 then applies: a node can only update its own rows' `applied_generation` (design §11.7).
 - **F35:** a test where a node tries to CAS another node's `replicas` row. 0 rows change, and the attempt alerts.
 
+*As built (L4):*
+- **Identity.** `node_<id>` logins and the per-node policy date from M0.4. A node now runs `SELECT gitdb.session_node()` at start and refuses to run unless it equals `node_id` (`TestNodeIdentityMismatch`).
+- **F35.** When a CAS updates 0 rows and the row is still at `from`, the cause was RLS, not a lost race, because generations only rise. The node fails the call with `app.ErrIdentity`, counts it in `gitdb_node_identity_violations_total` and logs an error (`TestRealNodesPushByHand`).
+- **Compose.** Nodes log in with client certificates whose CN is the role. `dev-certs.sh` issues `pg-node_<id>.pem` and a PostgreSQL server cert. pg_hba has `hostssl … +gitdb_node … cert`, then `host … +gitdb_node … reject`, and both a password and a plain-TCP node login were checked to fail.
+
 #### M2.L3 Node restart recovery
 
 **Deps:** M1.N5
@@ -105,6 +110,11 @@ Status: **In progress** (C1–C4, L1–L3 done) · Plan: [plan.md §5](../plan.m
 - Compose gets etcd (single member, development only), two PostgreSQL instances under Patroni, `synchronous_mode: true` and `synchronous_commit=on`.
 - Services connect with a multi-host DSN and `target_session_attrs=read-write`, so after a failover they reconnect to the new primary without a proxy.
 - A transaction that was mid-commit when the connection broke is resolved by reading `txns` by txid on reconnect: if it's `committed`, the router carries on with Apply; if not, it treats the push as never committed (design F12). This needs a test with a failpoint between `COMMIT` and its acknowledgement.
+
+*As built (P1):*
+- **Compose.** etcd v3.5 (one member), and `pg1` and `pg2` from a `patroni` Dockerfile stage (`postgres:17-bookworm` plus Debian's patroni), with `synchronous_mode: true`, `synchronous_commit=on`, `maximum_lag_on_failover: 0` and TLS on. Toxiproxy fronts both members, and every service uses a multi-host DSN with `target_session_attrs=read-write`.
+- **Router.** `RouterStore.Commit` resolves an ambiguous COMMIT as design F12 now describes: read the txn, and fence it to `aborted` if it is still `promoted`. Failpoints `router/commit-lost-ack` and `router/commit-lost-before` drive `TestF12CommitAckLost`.
+- **End to end.** `scripts/failover.sh` runs `test/e2e` `TestF12Failover`: 4 clients push for 90s while the script `docker kill`s the Patroni leader at 20s and restarts it 30s later. First run: pg2 killed, pg1 promoted, 2,117 pushes acknowledged and about 350 failed while it switched over. No acknowledged push was lost, the mirror passes `fsck --strict`, the invariant checker is clean, and pg2 rejoined as the sync standby.
 
 ### Fault testing at scale
 

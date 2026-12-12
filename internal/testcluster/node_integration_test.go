@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
 	"github.com/hyperspike/gitdb/internal/app"
+	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/reflog"
 	"github.com/hyperspike/gitdb/internal/store/db"
@@ -107,14 +109,35 @@ func TestRealNodesPushByHand(t *testing.T) {
 		t.Fatalf("advertisement: %q %v", adv, err)
 	}
 
-	// RLS: n1's login can't move n2's replica.
+	// F35: n1's login can't move n2's replica, and the refusal is reported as an identity
+	// violation rather than a lost race.
 	other := app.NewNodeStore(db.New(c.DB.Pool(t, "node_n1")), "n2")
-	if ok, err := other.CASApplied(context.Background(), 5, 1, 2); ok || err != nil {
-		t.Fatalf("n1 moved n2's replica: %v %v", ok, err)
+	if ok, err := other.CASApplied(context.Background(), 5, 1, 2); ok || !errors.Is(err, app.ErrIdentity) {
+		t.Fatalf("n1 CAS on n2's replica: ok=%v err=%v, want ErrIdentity", ok, err)
+	}
+	var g int64
+	if err := c.DB.Super.QueryRow(cx, `SELECT applied_generation FROM replicas WHERE repo_id = 5 AND node_id = 'n2'`).Scan(&g); err != nil || g != 1 {
+		t.Fatalf("n2's replica at %d (%v), want 1", g, err)
+	}
+	// A lost race is not a violation.
+	if ok, err := app.NewNodeStore(db.New(c.DB.Pool(t, "node_n2")), "n2").CASApplied(context.Background(), 5, 0, 1); ok || err != nil {
+		t.Fatalf("stale CAS: ok=%v err=%v", ok, err)
 	}
 }
 
 func uuid(tx transport.TxID) string {
 	h := hex.EncodeToString(tx[:])
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// M2.L4: a node won't start under another node's database login.
+func TestNodeIdentityMismatch(t *testing.T) {
+	c := New(t, Options{Nodes: 1})
+	var cfg config.Node
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("node_n1"), "GITDB_NODE_ID=n9", "GITDB_DATA_DIR="+t.TempDir(),
+		"GITDB_CONTROL_LISTEN=127.0.0.1:0", "GITDB_BULK_LISTEN=127.0.0.1:0")
+	err := app.RunNode(tctx(t), cfg, app.NodeDeps{Deps: app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", "n9"), HTTP: listen(t, "127.0.0.1:0")}})
+	if err == nil || !strings.Contains(err.Error(), "node identity") {
+		t.Fatalf("RunNode as node_n1 with node_id n9: %v", err)
+	}
 }

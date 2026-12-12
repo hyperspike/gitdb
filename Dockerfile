@@ -43,6 +43,17 @@ ENV GITDB_DATA_DIR=/var/lib/gitdb/data
 VOLUME /var/lib/gitdb/data
 ENTRYPOINT ["gitdb-node"]
 
+# PostgreSQL under Patroni for the compose cluster (plan M2.P1). Development only.
+FROM postgres:17-bookworm AS patroni
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends patroni python3-etcd \
+	&& rm -rf /var/lib/apt/lists/*
+COPY deploy/compose/patroni/patroni.yml /etc/patroni.yml
+COPY deploy/compose/patroni/entrypoint.sh /usr/local/bin/gitdb-patroni
+COPY deploy/compose/patroni/post-bootstrap.sh /usr/local/bin/gitdb-post-bootstrap
+USER postgres
+ENTRYPOINT ["gitdb-patroni"]
+
 # e2e clients (plan §4.7, M1.T1): the e2e test binary next to different git versions. Run with
 # `make test-e2e`; GITDB_E2E_* point it at the compose cluster.
 FROM build AS e2e-build

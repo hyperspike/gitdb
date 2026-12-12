@@ -85,6 +85,10 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		return err
 	}
 	defer pool.Close()
+	if err := checkNodeIdentity(ctx, pool, cfg.NodeID); err != nil {
+		_, _ = ctl.Close(), bulk.Close()
+		return err
+	}
 
 	rpc := telemetry.NewRPCMetrics(d.Registry, "server")
 	opts := tgrpc.ServerOptions{
@@ -117,7 +121,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		}
 		n, err := node.New(node.Config{
 			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
-			Store:          NewNodeStore(db.New(pool), cfg.NodeID),
+			Store:          newNodeStore(db.New(pool), cfg.NodeID).withViolations(d.Registry, log),
 			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
 			Peers: peers{reg: reg},
 		})

@@ -1,5 +1,6 @@
 [
-  {"name": "pg",            "listen": "0.0.0.0:15432", "upstream": "postgres:5432", "enabled": true},
+  {"name": "pg1",           "listen": "0.0.0.0:15432", "upstream": "pg1:5432",      "enabled": true},
+  {"name": "pg2",           "listen": "0.0.0.0:15433", "upstream": "pg2:5432",      "enabled": true},
   {"name": "node1-control", "listen": "0.0.0.0:17101", "upstream": "node1:7001",    "enabled": true},
   {"name": "node1-bulk",    "listen": "0.0.0.0:17102", "upstream": "node1:7002",    "enabled": true},
   {"name": "node2-control", "listen": "0.0.0.0:17201", "upstream": "node2:7001",    "enabled": true},
