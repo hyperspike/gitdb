@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/router"
@@ -158,7 +159,9 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	return err
 }
 
-func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.Pool, reg *transport.Registry) (*router.Router, error) {
+// newRouter returns the HTTPS front door's handler: the admin API under /api/v1/ and git
+// smart HTTP everywhere else, sharing one authenticator and its cache.
+func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.Pool, reg *transport.Registry) (http.Handler, error) {
 	budget := tee.NewBudget(int64(cfg.TeeBufferBudget))
 	t, err := tee.New(tee.Config{
 		ChunkSize: int(cfg.BulkChunkSize), ReplicaBuffer: int64(cfg.TeeReplicaBuffer),
@@ -168,13 +171,21 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		return nil, err
 	}
 	as := store.AuthStore{Pool: pool}
-	return router.New(router.Config{
+	authn := auth.NewAuthenticator(as, cfg.AuthzCacheTTL.D(), d.Clock)
+	git := router.New(router.Config{
 		ID: instance, Store: store.RouterStore{Pool: pool}, Nodes: reg, Tee: t,
-		Auth:  auth.NewAuthenticator(as, cfg.AuthzCacheTTL.D(), d.Clock),
+		Auth:  authn,
 		Authz: auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock),
 		Clock: d.Clock, Log: d.Log, Registerer: d.Registry,
 		WriteQuorum: cfg.WriteQuorum, ApplyTimeout: cfg.ApplyTimeout.D(), ControlTimeout: cfg.ControlRPCTimeout.D(),
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
-	}), nil
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", adminapi.New(adminapi.Config{
+		Store: store.AdminStore{Pool: pool}, Nodes: reg, Auth: authn, Clock: d.Clock, Log: d.Log,
+		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(),
+	}))
+	mux.Handle("/", git)
+	return mux, nil
 }

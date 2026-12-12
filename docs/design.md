@@ -709,7 +709,7 @@ Custom policy (file-size limits, secret scanning, and so on) stays a hook, and h
 - **Brute force.** Authentication failures are rate-limited per source address (from PROXY protocol, §10.3) and per presented key or token prefix, in each router.
 - **Audit.** `ref_log` records the principal, the credential and the auth method of every committed push. Every change to an identity or access table is written to `audit_log` in the same transaction. Reads are logged to the router's access log, not to PG, because of their volume.
 
-**Administration.** Admins use an HTTPS API on the routers (`/api/v1`), with the same authentication, and the `gitdb` CLI, which wraps it. The first admin is created by `gitdb-admin bootstrap`, which writes directly to PG, so a fresh cluster never has a default password.
+**Administration.** Admins use an HTTPS API on the routers (`/api/v1`), with the same authentication, and the `gitdb` CLI, which wraps it. The first admin is created by `gitdb-admin bootstrap`, which writes directly to PG, so a fresh cluster never has a default password. The router's PG role has no grant on `orgs`, `principals`, `credentials` or `grants`. Every admin change is a call to a `SECURITY DEFINER` function (`gitdb.admin_*`), which checks the actor's authority itself and writes `audit_log` in the same transaction. Administering needs an unscoped credential. Site admins create orgs and users. Org admins (site admins included) create repos, service accounts and grants in their org. Anyone may mint and revoke their own tokens. Org admins also do this for their org's service accounts.
 
 ### 11.5 Schema
 

@@ -1,0 +1,580 @@
+// Package adminapi is the /api/v1 admin API the routers serve (design §11.4, M1.I3): orgs,
+// repos with replica allocation, users, service accounts, tokens and grants. Authority is
+// checked twice: here, to answer early, and inside PostgreSQL's SECURITY DEFINER functions,
+// which are what actually enforce it and write audit_log.
+package adminapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/jonboulle/clockwork"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// Errors a Store returns, mapped to HTTP statuses.
+var (
+	ErrForbidden = errors.New("not allowed")      // 403
+	ErrNotFound  = errors.New("not found")        // 404
+	ErrConflict  = errors.New("already exists")   // 409
+	ErrInvalid   = errors.New("invalid request")  // 400
+	ErrNoNodes   = errors.New("not enough nodes") // 503
+)
+
+// Org is an org as the API shows it.
+type Org struct {
+	ID                     int64  `json:"id"`
+	Name                   string `json:"name"`
+	DefaultProtectionLevel string `json:"default_protection_level"`
+}
+
+// Repo is a repo as the API shows it.
+type Repo struct {
+	ID              int64  `json:"id"`
+	Path            string `json:"path"`
+	PublicRead      bool   `json:"public_read"`
+	ProtectionLevel string `json:"protection_level"`
+	Generation      int64  `json:"generation"`
+}
+
+// Node is a storage node, for replica allocation.
+type Node struct {
+	ID            transport.NodeID
+	State         string
+	LastHeartbeat time.Time
+	FreeBytes     int64
+}
+
+// Store is the API's PostgreSQL side. actor carries the principal and credential of the caller.
+type Store interface {
+	OrgByName(ctx context.Context, name string) (Org, error)
+	ListOrgs(ctx context.Context, actor *auth.Principal) ([]Org, error)
+	CreateOrg(ctx context.Context, actor *auth.Principal, name, level string) (int64, error)
+	PrincipalID(ctx context.Context, actor *auth.Principal, name string) (int64, error)
+	CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (int64, error)
+	CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error)
+	CreateToken(ctx context.Context, actor *auth.Principal, principal int64, lookup []byte, expires time.Time, scope json.RawMessage, desc string) (int64, error)
+	RevokeToken(ctx context.Context, actor *auth.Principal, credential int64) error
+	CreateGrant(ctx context.Context, actor *auth.Principal, org, principal int64, repo *int64, role string) (int64, error)
+	DeleteGrant(ctx context.Context, actor *auth.Principal, org, grant int64) error
+	ListNodes(ctx context.Context) ([]Node, error)
+	CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public bool, nodes []transport.NodeID) (int64, error)
+	DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64) error
+	ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]Repo, error)
+	RepoByPath(ctx context.Context, org int64, path string) (Repo, error)
+	SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error)
+}
+
+// Nodes creates repos on storage nodes; *transport.Registry satisfies it.
+type Nodes interface {
+	Get(id transport.NodeID) (transport.NodeClient, error)
+}
+
+// Config configures the API.
+type Config struct {
+	Store        Store
+	Nodes        Nodes
+	Auth         *auth.Authenticator
+	Clock        clockwork.Clock
+	Log          *slog.Logger
+	Replication  int           // replication_factor
+	HeartbeatTTL time.Duration // nodes with an older heartbeat aren't allocated
+	// MaxTokenTTL caps a token's lifetime; 0 means a year.
+	MaxTokenTTL time.Duration
+	RPCTimeout  time.Duration
+}
+
+// API serves /api/v1.
+type API struct {
+	cfg Config
+	mux *http.ServeMux
+}
+
+// New returns the API handler.
+func New(cfg Config) *API {
+	if cfg.MaxTokenTTL <= 0 {
+		cfg.MaxTokenTTL = 365 * 24 * time.Hour
+	}
+	if cfg.Replication <= 0 {
+		cfg.Replication = 3
+	}
+	if cfg.RPCTimeout <= 0 {
+		cfg.RPCTimeout = 10 * time.Second
+	}
+	a := &API{cfg: cfg, mux: http.NewServeMux()}
+	h := func(pattern string, f func(*request) (any, error)) { a.mux.Handle(pattern, a.wrap(f)) }
+	h("GET /api/v1/whoami", a.whoami)
+	h("GET /api/v1/orgs", a.listOrgs)
+	h("POST /api/v1/orgs", a.createOrg)
+	h("POST /api/v1/users", a.createUser)
+	h("POST /api/v1/tokens", a.createToken)
+	h("DELETE /api/v1/tokens/{id}", a.revokeToken)
+	h("GET /api/v1/orgs/{org}/repos", a.listRepos)
+	h("POST /api/v1/orgs/{org}/repos", a.createRepo)
+	h("DELETE /api/v1/orgs/{org}/repos/{repo}", a.deleteRepo)
+	h("PUT /api/v1/orgs/{org}/repos/{repo}/protection", a.setProtection)
+	h("POST /api/v1/orgs/{org}/service-accounts", a.createServiceAccount)
+	h("POST /api/v1/orgs/{org}/grants", a.createGrant)
+	h("DELETE /api/v1/orgs/{org}/grants/{id}", a.deleteGrant)
+	return a
+}
+
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }
+
+type request struct {
+	*http.Request
+	ctx   context.Context
+	actor *auth.Principal
+}
+
+type httpError struct {
+	status int
+	msg    string
+}
+
+func (e *httpError) Error() string { return e.msg }
+
+func bad(format string, args ...any) error {
+	return &httpError{http.StatusBadRequest, fmt.Sprintf(format, args...)}
+}
+
+func (a *API) wrap(f func(*request) (any, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		secret, ok := auth.Credentials(r)
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="gitdb"`)
+			writeErr(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		p, err := a.cfg.Auth.Authenticate(r.Context(), secret)
+		if errors.Is(err, auth.ErrUnauthenticated) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="gitdb"`)
+			writeErr(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		if err != nil {
+			a.cfg.Log.ErrorContext(r.Context(), "admin api: authenticate", "err", err)
+			writeErr(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		out, err := f(&request{Request: r, ctx: r.Context(), actor: p})
+		if err != nil {
+			status, msg := statusOf(err)
+			if status == http.StatusInternalServerError {
+				a.cfg.Log.ErrorContext(r.Context(), "admin api", "method", r.Method, "route", r.Pattern, "err", err)
+			}
+			writeErr(w, status, msg)
+			return
+		}
+		status := http.StatusOK
+		if r.Method == http.MethodPost {
+			status = http.StatusCreated
+		}
+		if out == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(out)
+	})
+}
+
+func statusOf(err error) (int, string) {
+	var he *httpError
+	switch {
+	case errors.As(err, &he):
+		return he.status, he.msg
+	case errors.Is(err, ErrForbidden):
+		return http.StatusForbidden, err.Error()
+	case errors.Is(err, ErrNotFound):
+		return http.StatusNotFound, err.Error()
+	case errors.Is(err, ErrConflict):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, ErrInvalid):
+		return http.StatusBadRequest, err.Error()
+	case errors.Is(err, ErrNoNodes):
+		return http.StatusServiceUnavailable, err.Error()
+	}
+	return http.StatusInternalServerError, "internal error"
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func decode(r *request, v any) error {
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return bad("bad JSON body: %v", err)
+	}
+	return nil
+}
+
+// name is an org, repo or service-account name: the same rule as the git path segments.
+var name = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
+
+func checkName(kind, s string) error {
+	if !name.MatchString(s) || s != "" && (s[len(s)-1] == '.' || len(s) > 4 && s[len(s)-4:] == ".git") || containsDots(s) {
+		return bad("invalid %s name %q: lowercase letters, digits, '.', '_' and '-', not ending in .git", kind, s)
+	}
+	return nil
+}
+
+func containsDots(s string) bool {
+	for i := 1; i < len(s); i++ {
+		if s[i] == '.' && s[i-1] == '.' {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *API) org(r *request) (Org, error) {
+	o, err := a.cfg.Store.OrgByName(r.ctx, r.PathValue("org"))
+	return o, err
+}
+
+func (a *API) whoami(r *request) (any, error) {
+	return map[string]any{"principal": r.actor.ID, "kind": r.actor.Kind, "credential": r.actor.CredentialID}, nil
+}
+
+func (a *API) listOrgs(r *request) (any, error) {
+	orgs, err := a.cfg.Store.ListOrgs(r.ctx, r.actor)
+	if orgs == nil {
+		orgs = []Org{}
+	}
+	return orgs, err
+}
+
+func (a *API) createOrg(r *request) (any, error) {
+	var in struct {
+		Name                   string `json:"name"`
+		DefaultProtectionLevel string `json:"default_protection_level"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkName("org", in.Name); err != nil {
+		return nil, err
+	}
+	if in.DefaultProtectionLevel == "" {
+		in.DefaultProtectionLevel = "standard"
+	}
+	if !slices.Contains([]string{"standard", "restricted", "regulated"}, in.DefaultProtectionLevel) {
+		return nil, bad("unknown protection level %q", in.DefaultProtectionLevel)
+	}
+	id, err := a.cfg.Store.CreateOrg(r.ctx, r.actor, in.Name, in.DefaultProtectionLevel)
+	if err != nil {
+		return nil, err
+	}
+	return Org{ID: id, Name: in.Name, DefaultProtectionLevel: in.DefaultProtectionLevel}, nil
+}
+
+func (a *API) createUser(r *request) (any, error) {
+	var in struct {
+		Name      string `json:"name"`
+		SiteAdmin bool   `json:"site_admin"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkName("user", in.Name); err != nil {
+		return nil, err
+	}
+	id, err := a.cfg.Store.CreateUser(r.ctx, r.actor, in.Name, in.SiteAdmin)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "name": in.Name}, nil
+}
+
+func (a *API) createServiceAccount(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkName("service account", in.Name); err != nil {
+		return nil, err
+	}
+	id, err := a.cfg.Store.CreateServiceAccount(r.ctx, r.actor, o.ID, in.Name)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "name": o.Name + "/" + in.Name}, nil
+}
+
+// tokenScope is a credential's scope (design §11.2).
+type tokenScope struct {
+	Repos   []int64 `json:"repos,omitempty"`
+	MaxRole string  `json:"max_role,omitempty"`
+}
+
+func (a *API) createToken(r *request) (any, error) {
+	var in struct {
+		Principal   string      `json:"principal"` // name; empty means the caller
+		ExpiresIn   string      `json:"expires_in"`
+		Scope       *tokenScope `json:"scope"`
+		Description string      `json:"description"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	ttl := 90 * 24 * time.Hour
+	if in.ExpiresIn != "" {
+		d, err := time.ParseDuration(in.ExpiresIn)
+		if err != nil || d <= 0 {
+			return nil, bad("bad expires_in %q", in.ExpiresIn)
+		}
+		ttl = d
+	}
+	if ttl > a.cfg.MaxTokenTTL {
+		return nil, bad("expires_in exceeds the maximum of %v", a.cfg.MaxTokenTTL)
+	}
+	principal := r.actor.ID
+	kind := auth.Personal
+	if in.Principal != "" {
+		id, err := a.cfg.Store.PrincipalID(r.ctx, r.actor, in.Principal)
+		if err != nil {
+			return nil, err
+		}
+		principal = id
+		if containsSlash(in.Principal) {
+			kind = auth.Service
+		}
+	} else if r.actor.Kind == "service" {
+		kind = auth.Service
+	}
+	scope := json.RawMessage(`{}`)
+	if in.Scope != nil {
+		if in.Scope.MaxRole != "" && auth.ParseRole(in.Scope.MaxRole) == auth.NoAccess {
+			return nil, bad("bad scope max_role %q", in.Scope.MaxRole)
+		}
+		b, err := json.Marshal(in.Scope)
+		if err != nil {
+			return nil, err
+		}
+		scope = b
+	}
+	tok, lookup, err := auth.NewToken(kind)
+	if err != nil {
+		return nil, err
+	}
+	expires := a.cfg.Clock.Now().Add(ttl)
+	id, err := a.cfg.Store.CreateToken(r.ctx, r.actor, principal, lookup, expires, scope, in.Description)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "token": tok, "expires_at": expires.UTC().Format(time.RFC3339)}, nil
+}
+
+func containsSlash(s string) bool {
+	for _, c := range s {
+		if c == '/' {
+			return true
+		}
+	}
+	return false
+}
+
+func pathID(r *request, key string) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue(key), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, bad("bad %s %q", key, r.PathValue(key))
+	}
+	return id, nil
+}
+
+func (a *API) revokeToken(r *request) (any, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.RevokeToken(r.ctx, r.actor, id)
+}
+
+func (a *API) createGrant(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Principal string `json:"principal"`
+		Repo      string `json:"repo"` // name within the org; empty for an org grant
+		Role      string `json:"role"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if auth.ParseRole(in.Role) == auth.NoAccess {
+		return nil, bad("role must be read, write or admin")
+	}
+	pid, err := a.cfg.Store.PrincipalID(r.ctx, r.actor, in.Principal)
+	if err != nil {
+		return nil, err
+	}
+	var repo *int64
+	if in.Repo != "" {
+		rp, err := a.cfg.Store.RepoByPath(r.ctx, o.ID, o.Name+"/"+in.Repo)
+		if err != nil {
+			return nil, err
+		}
+		repo = &rp.ID
+	}
+	id, err := a.cfg.Store.CreateGrant(r.ctx, r.actor, o.ID, pid, repo, in.Role)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id}, nil
+}
+
+func (a *API) deleteGrant(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	id, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.DeleteGrant(r.ctx, r.actor, o.ID, id)
+}
+
+func (a *API) listRepos(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := a.cfg.Store.ListRepos(r.ctx, r.actor, o.ID)
+	if repos == nil {
+		repos = []Repo{}
+	}
+	return repos, err
+}
+
+// createRepo allocates the replica set (replication_factor active nodes with a fresh heartbeat,
+// most free space first), writes the repo and replicas rows, then creates the repo on each node.
+// If any node fails, the repo is deleted again and the caller may retry.
+func (a *API) createRepo(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Name       string `json:"name"`
+		PublicRead bool   `json:"public_read"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkName("repo", in.Name); err != nil {
+		return nil, err
+	}
+	nodes, err := a.cfg.Store.ListNodes(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodes = slices.DeleteFunc(nodes, func(n Node) bool {
+		return n.State != "active" || (a.cfg.HeartbeatTTL > 0 && a.cfg.Clock.Since(n.LastHeartbeat) > a.cfg.HeartbeatTTL)
+	})
+	if len(nodes) < a.cfg.Replication {
+		return nil, fmt.Errorf("%w: %d live, %d needed", ErrNoNodes, len(nodes), a.cfg.Replication)
+	}
+	slices.SortStableFunc(nodes, func(x, y Node) int {
+		if x.FreeBytes != y.FreeBytes {
+			if x.FreeBytes > y.FreeBytes {
+				return -1
+			}
+			return 1
+		}
+		if x.ID < y.ID {
+			return -1
+		}
+		return 1
+	})
+	chosen := make([]transport.NodeID, a.cfg.Replication)
+	for i := range chosen {
+		chosen[i] = nodes[i].ID
+	}
+	path := o.Name + "/" + in.Name
+	id, err := a.cfg.Store.CreateRepo(r.ctx, r.actor, o.ID, path, in.PublicRead, chosen)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range chosen {
+		err := a.createOnNode(r.ctx, n, transport.RepoID(id))
+		if err == nil {
+			continue
+		}
+		a.cfg.Log.WarnContext(r.ctx, "admin api: create repo on node failed; rolling back", "node", n, "repo", id, "err", err)
+		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(r.ctx), r.actor, o.ID, id); derr != nil {
+			a.cfg.Log.ErrorContext(r.ctx, "admin api: rollback of repo failed", "repo", id, "err", derr)
+		}
+		return nil, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
+	}
+	return Repo{ID: id, Path: path, PublicRead: in.PublicRead, ProtectionLevel: o.DefaultProtectionLevel}, nil
+}
+
+func (a *API) createOnNode(ctx context.Context, n transport.NodeID, repo transport.RepoID) error {
+	cl, err := a.cfg.Nodes.Get(n)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.cfg.RPCTimeout)
+	defer cancel()
+	return cl.CreateRepo(ctx, repo, "sha1", 0)
+}
+
+func (a *API) repo(r *request) (Org, Repo, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return o, Repo{}, err
+	}
+	rp, err := a.cfg.Store.RepoByPath(r.ctx, o.ID, o.Name+"/"+r.PathValue("repo"))
+	return o, rp, err
+}
+
+func (a *API) deleteRepo(r *request) (any, error) {
+	o, rp, err := a.repo(r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.DeleteRepo(r.ctx, r.actor, o.ID, rp.ID)
+}
+
+func (a *API) setProtection(r *request) (any, error) {
+	o, rp, err := a.repo(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Level string `json:"level"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	res, err := a.cfg.Store.SetProtection(r.ctx, r.actor, o.ID, rp.ID, in.Level)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"status": res}, nil
+}

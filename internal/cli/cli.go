@@ -1,0 +1,412 @@
+// Package cli is the gitdb command line (M1.I3): a thin client for the routers' /api/v1. Its
+// config lives in ~/.config/gitdb/config.yaml (server and token); GITDB_SERVER and GITDB_TOKEN
+// override it.
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const usage = `usage: gitdb <command> [args]
+
+  login --server <url> --token <token>        save the server and token
+  whoami
+  org create <org> [--protection standard|restricted]
+  org list
+  repo create <org>/<name> [--public]
+  repo list <org>
+  repo delete <org>/<name>
+  repo protect <org>/<name> <level>           raise, or ask to lower (a second admin confirms)
+  user create <login> [--site-admin]
+  service-account create <org> <name>
+  token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin] [--description <text>]
+  token revoke <id>
+  grant add <org> --principal <name> --role read|write|admin [--repo <name>]
+  grant remove <org> <id>
+`
+
+// Env is what the CLI needs from its surroundings, so tests can run it in-process.
+type Env struct {
+	Stdout, Stderr io.Writer
+	Getenv         func(string) string
+	ConfigPath     string // default ~/.config/gitdb/config.yaml
+	HTTP           *http.Client
+}
+
+// Config is the saved login.
+type Config struct {
+	Server string `yaml:"server"`
+	Token  string `yaml:"token"`
+}
+
+// ErrUsage means the arguments were wrong; usage has been printed.
+var ErrUsage = errors.New("usage")
+
+// Main runs the CLI and returns the process exit code.
+func Main(ctx context.Context, args []string, env Env) int {
+	if err := Run(ctx, args, env); err != nil {
+		if errors.Is(err, ErrUsage) || errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprint(env.Stderr, usage)
+			return 2
+		}
+		_, _ = fmt.Fprintln(env.Stderr, "gitdb:", err)
+		return 1
+	}
+	return 0
+}
+
+// Run runs one command.
+func Run(ctx context.Context, args []string, env Env) error {
+	if env.Getenv == nil {
+		env.Getenv = os.Getenv
+	}
+	if env.HTTP == nil {
+		env.HTTP = &http.Client{Timeout: 60 * time.Second}
+	}
+	if env.ConfigPath == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		env.ConfigPath = filepath.Join(dir, "gitdb", "config.yaml")
+	}
+	if len(args) == 0 {
+		return ErrUsage
+	}
+	c := &client{env: env}
+	cmd := args[0]
+	if len(args) > 1 && cmd != "login" && cmd != "whoami" {
+		cmd += " " + args[1]
+		args = args[2:]
+	} else {
+		args = args[1:]
+	}
+	switch cmd {
+	case "login":
+		return c.login(args)
+	case "whoami":
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/whoami", nil))
+	case "org create":
+		fs := newFlags("org create")
+		prot := fs.String("protection", "", "default protection level for new repos")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs", map[string]any{"name": fs.Arg(0), "default_protection_level": *prot}))
+	case "org list":
+		var orgs []struct {
+			Name  string `json:"name"`
+			Level string `json:"default_protection_level"`
+		}
+		if err := c.into(ctx, http.MethodGet, "/api/v1/orgs", nil, &orgs); err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "ORG\tDEFAULT PROTECTION")
+		for _, o := range orgs {
+			_, _ = fmt.Fprintf(tw, "%s\t%s\n", o.Name, o.Level)
+		}
+		return tw.Flush()
+	case "repo create":
+		fs := newFlags("repo create")
+		public := fs.Bool("public", false, "anyone may clone")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		org, name, err := splitRepo(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos", map[string]any{"name": name, "public_read": *public}))
+	case "repo list":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		var repos []struct {
+			Path       string `json:"path"`
+			Public     bool   `json:"public_read"`
+			Level      string `json:"protection_level"`
+			Generation int64  `json:"generation"`
+		}
+		if err := c.into(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(args[0])+"/repos", nil, &repos); err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "REPO\tPUBLIC\tPROTECTION\tGENERATION")
+		for _, r := range repos {
+			_, _ = fmt.Fprintf(tw, "%s\t%v\t%s\t%d\n", r.Path, r.Public, r.Level, r.Generation)
+		}
+		return tw.Flush()
+	case "repo delete":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		org, name, err := splitRepo(args[0])
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+org+"/repos/"+name, nil))
+	case "repo protect":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		org, name, err := splitRepo(args[0])
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+org+"/repos/"+name+"/protection", map[string]any{"level": args[1]}))
+	case "user create":
+		fs := newFlags("user create")
+		admin := fs.Bool("site-admin", false, "make the user a site admin")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/users", map[string]any{"name": fs.Arg(0), "site_admin": *admin}))
+	case "service-account create":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(args[0])+"/service-accounts", map[string]any{"name": args[1]}))
+	case "token create":
+		fs := newFlags("token create")
+		forP := fs.String("for", "", "principal to create the token for (default: you)")
+		expires := fs.String("expires", "90d", "lifetime, e.g. 30d or 12h")
+		maxRole := fs.String("max-role", "", "cap the token's role")
+		desc := fs.String("description", "", "what the token is for")
+		var repos repoList
+		fs.Var(&repos, "repo", "limit the token to this repo id (repeatable)")
+		if err := parse(fs, args, 0); err != nil {
+			return err
+		}
+		d, err := parseDays(*expires)
+		if err != nil {
+			return err
+		}
+		body := map[string]any{"principal": *forP, "expires_in": d.String(), "description": *desc}
+		if *maxRole != "" || len(repos) > 0 {
+			body["scope"] = map[string]any{"max_role": *maxRole, "repos": []int64(repos)}
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/tokens", body))
+	case "token revoke":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/tokens/"+url.PathEscape(args[0]), nil))
+	case "grant add":
+		fs := newFlags("grant add")
+		principal := fs.String("principal", "", "user login or org/service-account")
+		role := fs.String("role", "", "read, write or admin")
+		repo := fs.String("repo", "", "repo name within the org (default: the whole org)")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/grants",
+			map[string]any{"principal": *principal, "role": *role, "repo": *repo}))
+	case "grant remove":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+url.PathEscape(args[0])+"/grants/"+url.PathEscape(args[1]), nil))
+	}
+	return ErrUsage
+}
+
+func newFlags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+// parse lets flags and positionals mix ("repo create acme/x --public"): it moves every flag,
+// with its value, ahead of the positionals before parsing.
+func parse(fs *flag.FlagSet, args []string, positional int) error {
+	var fl, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			fl = append(fl, a)
+			name := strings.TrimLeft(a, "-")
+			if !strings.Contains(name, "=") {
+				if f := fs.Lookup(name); f != nil {
+					if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+						if i+1 < len(args) {
+							fl = append(fl, args[i+1])
+							i++
+						}
+					}
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	if err := fs.Parse(append(fl, pos...)); err != nil {
+		return fmt.Errorf("%w: %w", ErrUsage, err)
+	}
+	if fs.NArg() != positional {
+		return ErrUsage
+	}
+	return nil
+}
+
+type repoList []int64
+
+func (r *repoList) String() string { return fmt.Sprint([]int64(*r)) }
+func (r *repoList) Set(s string) error {
+	var v int64
+	if _, err := fmt.Sscan(s, &v); err != nil || v <= 0 {
+		return fmt.Errorf("bad repo id %q", s)
+	}
+	*r = append(*r, v)
+	return nil
+}
+
+func parseDays(s string) (time.Duration, error) {
+	if d, ok := strings.CutSuffix(s, "d"); ok {
+		var n int
+		if _, err := fmt.Sscan(d, &n); err != nil || n <= 0 {
+			return 0, fmt.Errorf("bad duration %q", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
+}
+
+func splitRepo(s string) (org, name string, err error) {
+	org, name, ok := strings.Cut(s, "/")
+	if !ok || org == "" || name == "" || strings.Contains(name, "/") {
+		return "", "", fmt.Errorf("want <org>/<name>, got %q", s)
+	}
+	return url.PathEscape(org), url.PathEscape(strings.TrimSuffix(name, ".git")), nil
+}
+
+type client struct{ env Env }
+
+func (c *client) login(args []string) error {
+	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	server := fs.String("server", "", "router URL, e.g. https://git.example.com")
+	token := fs.String("token", "", "personal access token")
+	if err := fs.Parse(args); err != nil || *server == "" || *token == "" {
+		return ErrUsage
+	}
+	b, err := yaml.Marshal(Config{Server: strings.TrimSuffix(*server, "/"), Token: *token})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(c.env.ConfigPath), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(c.env.ConfigPath, b, 0o600); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.env.Stdout, "saved %s\n", c.env.ConfigPath)
+	return err
+}
+
+func (c *client) config() (Config, error) {
+	var cfg Config
+	b, err := os.ReadFile(c.env.ConfigPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return cfg, err
+	}
+	if err == nil {
+		if err := yaml.Unmarshal(b, &cfg); err != nil {
+			return cfg, fmt.Errorf("%s: %w", c.env.ConfigPath, err)
+		}
+	}
+	if v := c.env.Getenv("GITDB_SERVER"); v != "" {
+		cfg.Server = v
+	}
+	if v := c.env.Getenv("GITDB_TOKEN"); v != "" {
+		cfg.Token = v
+	}
+	if cfg.Server == "" || cfg.Token == "" {
+		return cfg, errors.New("not logged in: run `gitdb login --server <url> --token <token>`")
+	}
+	return cfg, nil
+}
+
+func (c *client) call(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := c.into(ctx, method, path, body, &out)
+	return out, err
+}
+
+func (c *client) into(ctx context.Context, method, path string, body, out any) error {
+	cfg, err := c.config()
+	if err != nil {
+		return err
+	}
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, cfg.Server+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.env.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(b, &e) == nil && e.Error != "" {
+			return fmt.Errorf("%s: %s", resp.Status, e.Error)
+		}
+		return fmt.Errorf("%s", resp.Status)
+	}
+	if resp.StatusCode == http.StatusNoContent || out == nil {
+		return nil
+	}
+	return json.Unmarshal(b, out)
+}
+
+func (c *client) print(raw json.RawMessage, err error) error {
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 {
+		_, err := fmt.Fprintln(c.env.Stdout, "ok")
+		return err
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(c.env.Stdout, string(b))
+	return err
+}

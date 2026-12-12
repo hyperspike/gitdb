@@ -22,6 +22,8 @@ const usage = `usage: gitdb-admin <command> [flags]
 commands:
   migrate up       apply pending schema migrations (run as the migrator role)
   migrate status   list migrations and whether each is applied
+  bootstrap        create the first site admin and print a token for them, once
+                   flags: --name <login> (required)  --ttl <duration> (default 90d)
   check            run the invariant checker (run as gitdb_reconciler); exits 1 on a violation
                    flags: --repo <id>  --txn-ttl <duration>  --full (object walk, from M1)
 
@@ -48,6 +50,9 @@ var errViolations = errors.New("invariant violations found")
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) >= 1 && args[0] == "check" {
 		return check(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "bootstrap" {
+		return bootstrap(ctx, args[1:], out)
 	}
 	if len(args) < 2 || args[0] != "migrate" {
 		return flag.ErrHelp
@@ -132,4 +137,31 @@ func check(ctx context.Context, args []string, out io.Writer) error {
 		return errViolations
 	}
 	return nil
+}
+
+func bootstrap(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	dsn := fs.String("dsn", os.Getenv("GITDB_ADMIN_DSN"), "PostgreSQL DSN of the migrator role")
+	name := fs.String("name", "", "login of the first site admin")
+	ttl, _ := config.ParseDuration("90d")
+	fs.Func("ttl", "token lifetime (default 90d)", func(s string) error {
+		v, err := config.ParseDuration(s)
+		ttl = v
+		return err
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dsn == "" {
+		return errors.New("no database: set --dsn or GITDB_ADMIN_DSN")
+	}
+	if *name == "" {
+		return errors.New("bootstrap needs --name")
+	}
+	tok, err := store.Bootstrap(ctx, *dsn, *name, ttl.D())
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "created site admin %q. Their token, shown only now:\n\n%s\n", *name, tok)
+	return err
 }

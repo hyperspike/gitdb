@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (N1–N6, R1–R6, I1–I2 and T4 done; next I3, T1–T3, T5, T6, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (N1–N6, R1–R6, I1–I3 and T4 done; next T1–T3, T5, T6, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -185,6 +185,15 @@ A failpoint before and after each step (plan §4.3). Errors map to messages the 
 - `gitdb-admin bootstrap --name <admin>`: creates a site-admin principal and prints a token once.
 - `/api/v1` (JSON over HTTPS): `POST/GET /orgs`, `POST/GET/DELETE /orgs/{org}/repos` (create takes the org's `default_protection_level`; changing a repo's level is audited, and lowering it needs a second admin, design §11.6. Create also allocates the replica set: 3 nodes chosen by free capacity, then `CreateRepo` on each), `POST/DELETE /tokens`, `POST/DELETE /grants`, `POST /service-accounts`. Every change writes `audit_log` in the same transaction.
 - `gitdb` CLI: `gitdb org create`, `gitdb repo create|list|delete`, `gitdb token create|revoke`, `gitdb grant add|remove`. Config is in `~/.config/gitdb/config.yaml` (server URL and token).
+
+*As built (I3):*
+- **PostgreSQL side.** Migration 0003 adds the `gitdb.admin_*` SECURITY DEFINER functions (design §11.4). It also gives `gitdb_owner` read and insert on `audit_log`, and makes `gitdb_migrator` a member of `gitdb_owner`, which bootstrap needs. The functions raise `42501`, `P0002` and `23505`. `store.AdminStore` maps them to 403, 404 and 409.
+- **API.** `internal/adminapi` serves `/api/v1` on the router's HTTPS listener, beside git, and shares its authenticator. The routes are `whoami`, `orgs`, `users`, `tokens`, `orgs/{org}/repos`, `…/repos/{repo}/protection`, `orgs/{org}/service-accounts` and `orgs/{org}/grants`. Grants sit under the org rather than at `/grants`, because a repo grant can only be read under its org's context.
+- **Repo create.** It picks `replication_factor` active nodes with a fresh heartbeat, most free space first. It writes the repo and replica rows, then calls `CreateRepo` on each node. If a node fails, the repo is soft-deleted again and the API answers 503. Delete is soft and frees the path (`<path>.deleted-<id>`). Removing the replicas' data is M2.
+- **Protection levels.** Raising takes a repo admin. Lowering records a request, and a different admin confirms it within a day. Anything involving `regulated` takes a site admin.
+- **Bootstrap.** `gitdb-admin bootstrap --name` refuses when a site admin already exists.
+- **CLI.** `internal/cli`, used by `cmd/gitdb`. The config is `~/.config/gitdb/config.yaml`, and `gitdb login --server --token` writes it.
+- **Tests.** `TestAdminAPIAndCLI` covers the whole flow through the CLI and then git: scoped tokens, revocation, cross-org 404, the second-admin rule, service accounts and audit rows.
 
 ### Tests
 

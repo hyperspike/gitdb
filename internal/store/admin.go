@@ -1,0 +1,229 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hyperspike/gitdb/internal/adminapi"
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// AdminStore is adminapi.Store over PostgreSQL, run as gitdb_router. Every write is a call to
+// one of migration 0003's SECURITY DEFINER functions, which check authority and audit.
+type AdminStore struct{ Pool *pgxpool.Pool }
+
+var _ adminapi.Store = AdminStore{}
+
+// adminErr maps the definer functions' SQLSTATEs onto the API's errors.
+func adminErr(err error) error {
+	var pe *pgconn.PgError
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return adminapi.ErrNotFound
+	case errors.As(err, &pe):
+		switch pe.Code {
+		case "42501":
+			return fmt.Errorf("%w: %s", adminapi.ErrForbidden, pe.Message)
+		case "P0002":
+			return fmt.Errorf("%w: %s", adminapi.ErrNotFound, pe.Message)
+		case "23505":
+			return adminapi.ErrConflict
+		case "23514", "23503", "22023", "22P02":
+			return fmt.Errorf("%w: %s", adminapi.ErrInvalid, pe.Message)
+		}
+	}
+	return err
+}
+
+func cred(p *auth.Principal) *int64 {
+	if p.CredentialID == 0 {
+		return nil
+	}
+	return &p.CredentialID
+}
+
+func (s AdminStore) scalar(ctx context.Context, sql string, args ...any) (int64, error) {
+	var id int64
+	return id, adminErr(s.Pool.QueryRow(ctx, sql, args...).Scan(&id))
+}
+
+func (s AdminStore) inOrg(ctx context.Context, org int64, fn func(pgx.Tx) error) error {
+	return adminErr(SecureTx(ctx, s.Pool, org, fn))
+}
+
+// OrgByName implements adminapi.Store.
+func (s AdminStore) OrgByName(ctx context.Context, name string) (adminapi.Org, error) {
+	o := adminapi.Org{Name: name}
+	err := s.Pool.QueryRow(ctx, `SELECT id, default_protection_level FROM orgs WHERE name = $1 AND erased_at IS NULL`, name).
+		Scan(&o.ID, &o.DefaultProtectionLevel)
+	return o, adminErr(err)
+}
+
+// ListOrgs implements adminapi.Store.
+func (s AdminStore) ListOrgs(ctx context.Context, actor *auth.Principal) ([]adminapi.Org, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, name, default_protection_level FROM gitdb.admin_list_orgs($1, $2)`, actor.ID, cred(actor))
+	if err != nil {
+		return nil, adminErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Org, error) {
+		var o adminapi.Org
+		return o, r.Scan(&o.ID, &o.Name, &o.DefaultProtectionLevel)
+	})
+	return out, adminErr(err)
+}
+
+// CreateOrg implements adminapi.Store.
+func (s AdminStore) CreateOrg(ctx context.Context, actor *auth.Principal, name, level string) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_create_org($1, $2, $3, $4)`, actor.ID, cred(actor), name, level)
+}
+
+// PrincipalID implements adminapi.Store.
+func (s AdminStore) PrincipalID(ctx context.Context, actor *auth.Principal, name string) (int64, error) {
+	var id *int64
+	if err := s.Pool.QueryRow(ctx, `SELECT gitdb.admin_principal_id($1, $2, $3)`, actor.ID, cred(actor), name).Scan(&id); err != nil {
+		return 0, adminErr(err)
+	}
+	if id == nil {
+		return 0, fmt.Errorf("%w: no principal %q", adminapi.ErrNotFound, name)
+	}
+	return *id, nil
+}
+
+// CreateUser implements adminapi.Store.
+func (s AdminStore) CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_create_user($1, $2, $3, $4)`, actor.ID, cred(actor), name, siteAdmin)
+}
+
+// CreateServiceAccount implements adminapi.Store.
+func (s AdminStore) CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_create_service_account($1, $2, $3, $4)`, actor.ID, cred(actor), org, name)
+}
+
+// CreateToken implements adminapi.Store.
+func (s AdminStore) CreateToken(ctx context.Context, actor *auth.Principal, principal int64, lookup []byte, expires time.Time, scope json.RawMessage, desc string) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_create_token($1, $2, $3, $4, $5, $6, $7)`,
+		actor.ID, cred(actor), principal, lookup, expires, string(scope), desc)
+}
+
+// RevokeToken implements adminapi.Store.
+func (s AdminStore) RevokeToken(ctx context.Context, actor *auth.Principal, credential int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_revoke_token($1, $2, $3)`, actor.ID, cred(actor), credential)
+	return adminErr(err)
+}
+
+// CreateGrant implements adminapi.Store. It runs in the org's context so a repo grant can see
+// its repo.
+func (s AdminStore) CreateGrant(ctx context.Context, actor *auth.Principal, org, principal int64, repo *int64, role string) (int64, error) {
+	var id int64
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT gitdb.admin_create_grant($1, $2, $3, $4, $5, $6)`,
+			actor.ID, cred(actor), principal, org, repo, role).Scan(&id)
+	})
+	return id, err
+}
+
+// DeleteGrant implements adminapi.Store. The function checks the actor is an admin of the
+// grant's own org; a repo grant is found only under its repo's org context.
+func (s AdminStore) DeleteGrant(ctx context.Context, actor *auth.Principal, org, grant int64) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_grant($1, $2, $3)`, actor.ID, cred(actor), grant)
+		return err
+	})
+}
+
+// ListNodes implements adminapi.Store.
+func (s AdminStore) ListNodes(ctx context.Context) ([]adminapi.Node, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, state, last_heartbeat, capacity_bytes - used_bytes FROM nodes`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Node, error) {
+		var n adminapi.Node
+		var id string
+		err := r.Scan(&id, &n.State, &n.LastHeartbeat, &n.FreeBytes)
+		n.ID = transport.NodeID(id)
+		return n, err
+	})
+}
+
+// CreateRepo implements adminapi.Store: the repo row through the definer function, and its
+// replicas, in one transaction.
+func (s AdminStore) CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public bool, nodes []transport.NodeID) (int64, error) {
+	var id int64
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT gitdb.admin_create_repo($1, $2, $3, $4, $5)`,
+			actor.ID, cred(actor), org, path, public).Scan(&id); err != nil {
+			return err
+		}
+		for _, n := range nodes {
+			if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state) VALUES ($1, $2, 'healthy')`, id, string(n)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return id, err
+}
+
+// DeleteRepo implements adminapi.Store.
+func (s AdminStore) DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_repo($1, $2, $3)`, actor.ID, cred(actor), repo)
+		return err
+	})
+}
+
+// ListRepos implements adminapi.Store: the org's repos the actor can at least read.
+func (s AdminStore) ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.Repo, error) {
+	// An org admin (site admins included) sees every repo; anyone else, those they can read.
+	// is_org_admin refuses scoped credentials, which then fall back to the per-repo check.
+	var orgAdmin bool
+	if err := s.Pool.QueryRow(ctx, `SELECT gitdb.is_org_admin($1, $2, $3)`, actor.ID, cred(actor), org).Scan(&orgAdmin); err != nil {
+		if !errors.Is(adminErr(err), adminapi.ErrForbidden) {
+			return nil, adminErr(err)
+		}
+	}
+	var out []adminapi.Repo
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, path, public_read, protection_level, generation FROM repos
+			WHERE deleted_at IS NULL AND ($3 OR gitdb_effective_role($1, $2, id) IS NOT NULL) ORDER BY path`, actor.ID, cred(actor), orgAdmin)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Repo, error) {
+			var x adminapi.Repo
+			return x, r.Scan(&x.ID, &x.Path, &x.PublicRead, &x.ProtectionLevel, &x.Generation)
+		})
+		return err
+	})
+	return out, err
+}
+
+// RepoByPath implements adminapi.Store.
+func (s AdminStore) RepoByPath(ctx context.Context, org int64, path string) (adminapi.Repo, error) {
+	var x adminapi.Repo
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id, path, public_read, protection_level, generation FROM repos
+			WHERE path = $1 AND deleted_at IS NULL`, path).Scan(&x.ID, &x.Path, &x.PublicRead, &x.ProtectionLevel, &x.Generation)
+	})
+	return x, err
+}
+
+// SetProtection implements adminapi.Store.
+func (s AdminStore) SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error) {
+	var res string
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT gitdb.admin_set_protection($1, $2, $3, $4)`, actor.ID, cred(actor), repo, level).Scan(&res)
+	})
+	return res, err
+}

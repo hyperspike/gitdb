@@ -1,12 +1,19 @@
-// Command gitdb is the user and admin CLI: login, tokens, orgs, repos and grants (design §11.4).
+// Command gitdb is the user and admin CLI: orgs, repos, tokens and grants over the routers'
+// /api/v1 (design §11.4).
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/hyperspike/gitdb/internal/cli"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "gitdb: not implemented yet")
-	os.Exit(1)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := cli.Main(ctx, os.Args[1:], cli.Env{Stdout: os.Stdout, Stderr: os.Stderr})
+	stop()
+	os.Exit(code)
 }

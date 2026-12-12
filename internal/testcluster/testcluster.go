@@ -83,6 +83,7 @@ type nodeProc struct {
 	login      string
 	stub       *node.Stub
 	running    bool
+	stopping   bool // a stop is under way; running stays true until it finishes
 	crashCount int
 }
 
@@ -249,14 +250,14 @@ func (c *Cluster) startNode(id transport.NodeID, first bool) {
 	if n.stub != nil {
 		handler = n.stub
 	}
-	n.proc = *c.start(func(ctx context.Context, ready func()) error {
+	np := *c.start(func(ctx context.Context, ready func()) error {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
 			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
 			Handler: handler, Control: ctl, Bulk: bulk,
 		})
 	})
 	c.mu.Lock()
-	n.running = true
+	n.proc, n.running = np, true
 	if first {
 		c.nodes[id] = n
 		c.order = append(c.order, id)
@@ -315,19 +316,24 @@ func (c *Cluster) Kill(id transport.NodeID) {
 func (c *Cluster) stopNode(id transport.NodeID) error {
 	c.mu.Lock()
 	n, ok := c.nodes[id]
-	if !ok || !n.running {
+	if !ok || !n.running || n.stopping {
 		c.mu.Unlock()
 		return nil
 	}
-	n.running = false
+	n.stopping = true
+	p := n.proc // Restart replaces n.proc, so work on a copy
 	c.mu.Unlock()
-	n.cancel(app.ErrKilled)
+	p.cancel(app.ErrKilled)
+	var err error
 	select {
-	case err := <-n.done:
-		return err
+	case err = <-p.done:
 	case <-time.After(30 * time.Second):
-		return errors.New("did not stop within 30s")
+		err = errors.New("did not stop within 30s")
 	}
+	c.mu.Lock()
+	n.running, n.stopping = false, false
+	c.mu.Unlock()
+	return err
 }
 
 // crash is the crash hook: a failpoint fired crash in node id's code.
