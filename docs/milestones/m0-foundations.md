@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.9, M0.12, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.9, M0.11, M0.12, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -144,6 +144,8 @@ Ported from `spike/router-tee/go` and hardened:
 - `internal/invariant`: a `Checker` with pluggable checks and a report listing each violation with its repo, replica and evidence.
 - In M0: generations are consistent (no replica above `repos.generation`), I4 over a recorded history of `applied_generation`, and no `txns` row older than `txn_ttl` that isn't finished. The I2 ref comparison and the I1 object walk come in M1, once nodes hold real repos.
 - `gitdb-admin check [--repo …] [--full]` wraps it.
+
+*As built:* `invariant.Run(ctx, Env, checks...)` with three checks: `generations` (no replica above `repos.generation`, none negative), `stuck-txns` (none unfinished past `txn_ttl`) and `I4-monotonic-apply`. I4 reads a recorded history through `Env.History`, which testcluster records with a trigger. The checker reads as `gitdb_reconciler`, whose policies cover these tables. `gitdb-admin check` prints the report and exits 1 on a violation. `--full` is refused until M1.
 
 ### M0.12 Service binaries
 
