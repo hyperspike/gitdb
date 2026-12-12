@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.6, M0.8, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.8, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -103,6 +103,8 @@ Ported from `spike/router-tee/go` and hardened:
 - `Fanout`: reads from an `io.Reader`, hashes it with SHA-256, and writes to N `PackWriter`s through per-replica queues bounded by `tee_replica_buffer`. A replica stuck past `tee_drop_after` is dropped. It returns each replica's `Prepared` or error, and the quorum result.
 
 **Tests:** unit tests for budget accounting under concurrency (`-race`, with goroutine-leak checks), for dropping a slow replica, for quorum loss, and that a cancelled context returns every chunk to the pool.
+
+*As built:* `Budget` is a FIFO `x/sync/semaphore`. A chunk's budget is held from before the read until its last reference is released, and that includes the reference gRPC holds until the bytes are written (`PackWriter.WriteChunk`). Each replica has a sender goroutine fed by a queue of `tee_replica_buffer / bulk_chunk_size` chunks. The tee drops a replica whose queue stays full for `tee_drop_after`, and drops at once one whose sender failed. The replica's stream is aborted, its queue drained and its references released. `Tee.Run` returns each replica's verdict, counting a replica as prepared only if its hash and size match what the router read, and returns `ErrQuorumLost` when fewer than Q remain during or after the tee. Tests also cover client read errors (every writer aborted), corrupt replica hashes and config validation.
 
 ### M0.8 Failpoints
 
