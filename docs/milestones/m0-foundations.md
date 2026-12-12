@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.9, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.9, M0.12, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -152,6 +152,8 @@ Ported from `spike/router-tee/go` and hardened:
 - `gitdb-router`, `gitdb-node`, `gitdb-reconciler`: config loading, telemetry, a PG pool (pgx with a multi-host DSN and `target_session_attrs=read-write`, ready for Patroni in M2), signal handling (SIGTERM starts a graceful stop), and `/livez` and `/readyz` stubs.
 - `gitdb-node` registers itself in `nodes` and heartbeats on its control plane (design §7.1). This is simple to do now, and M2 adds the behaviour built on it.
 - `gitdb-reconciler` takes `pg_advisory_lock(gitdb_reconciler)` and idles. The loops come in M2.
+
+*As built:* services are wired in `internal/app` (`RunNode`, `RunRouter`, `RunReconciler`). They take a config and a `Deps` struct (clock, logger, metrics registry, listeners, dialer, ready callback), so the binaries and testcluster run the same code. `internal/app` is the one place gRPC and pgx meet the logic packages, so it's an addition to plan §2's layout. The node heartbeat (`node.Heartbeater`) runs on the control plane. It reports filesystem capacity and usage and leaves a dead node dead on re-registration. The router keeps a `transport.Registry` of non-dead nodes, refreshed every `heartbeat_ttl / 6`. The reconciler polls `pg_try_advisory_lock` on a dedicated connection and is ready only while it holds the lock. `/livez`, `/readyz`, `/metrics` (and `/failpoints/` in failpoint builds) share `telemetry.metrics_addr`. Smoke-tested by hand: all three binaries against PostgreSQL 17, each ready, the node registered and heartbeating, and a clean exit on SIGTERM.
 
 ### M0.14 Keys
 

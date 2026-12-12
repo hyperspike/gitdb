@@ -2,11 +2,16 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+
+	"github.com/hyperspike/gitdb/internal/app"
+	"github.com/hyperspike/gitdb/internal/config"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "gitdb-reconciler: not implemented yet")
-	os.Exit(1)
+	var cfg config.Reconciler
+	os.Exit(app.Main("gitdb-reconciler", &cfg, os.Args[1:], os.Stderr, func(ctx context.Context) error {
+		return app.RunReconciler(ctx, cfg, app.Deps{})
+	}))
 }

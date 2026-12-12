@@ -1,12 +1,18 @@
-// Command gitdb-router is the front-end service: it terminates git over SSH and HTTPS, tees pushes to replicas and commits refs (design §2).
+// Command gitdb-router is the front-end service: it terminates git over SSH and HTTPS, tees
+// pushes to replicas and commits refs (design §2).
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+
+	"github.com/hyperspike/gitdb/internal/app"
+	"github.com/hyperspike/gitdb/internal/config"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "gitdb-router: not implemented yet")
-	os.Exit(1)
+	var cfg config.Router
+	os.Exit(app.Main("gitdb-router", &cfg, os.Args[1:], os.Stderr, func(ctx context.Context) error {
+		return app.RunRouter(ctx, cfg, app.RouterDeps{})
+	}))
 }

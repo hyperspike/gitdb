@@ -2,11 +2,16 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+
+	"github.com/hyperspike/gitdb/internal/app"
+	"github.com/hyperspike/gitdb/internal/config"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "gitdb-node: not implemented yet")
-	os.Exit(1)
+	var cfg config.Node
+	os.Exit(app.Main("gitdb-node", &cfg, os.Args[1:], os.Stderr, func(ctx context.Context) error {
+		return app.RunNode(ctx, cfg, app.NodeDeps{})
+	}))
 }
