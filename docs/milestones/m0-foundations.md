@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.9, M0.11, M0.12, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.12, M0.14 done; M0.13 left) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -136,6 +136,14 @@ Ported from `spike/router-tee/go` and hardened:
   - `Clock()`, a fake clock injected into every service for grace periods and TTLs;
   - `Check(t)`, which runs the invariant checker and fails the test on any violation. It is registered with `t.Cleanup`, so every test ends with a check.
 - Services take a `clock.Clock` and a `transport.Registry` through their constructors. Nothing reads `time.Now` or dials directly.
+
+*As built:* `testcluster.Main(m)` in TestMain shares one PostgreSQL container per package. Services start through `internal/app` with a `clockwork.FakeClock`, an in-memory log buffer (printed when a test fails) and, for routers, a dialer wrapped by `faulty`, so tests and binaries run the same wiring. Clocks come in through `app.Deps` and the node registry through `RouterDeps.Dialer`. Differences from the sketch above:
+- `Partition(node)` cuts a node off from every router, which is the only shape M0 needs. Per-pair partitions wait until nodes call each other (heal, M2).
+- `Failpoints(rule)` sets one rule. The crash hook stops the scoped node with `app.ErrKilled`, which drops connections without draining, as `Kill` does.
+- A restarted node keeps its data directory and addresses. Clients reconnect after gRPC's dial backoff. Until the router's retries land in M1, tests poll.
+- `Check` runs `invariant.Run` as the superuser, with I4 history from a `gitdb_test.replica_history` trigger the harness installs on `replicas`.
+
+Exit-criteria tests: `TestControlAndBulkThroughTee` (a no-op control RPC and 1 GiB through `tee.Run` to 3 nodes, with the budget returned in full; 64 MiB under `-short`) and `TestCrashFailpointAndRestart` (`-tags failpoints`).
 
 ### M0.11 Invariant checker skeleton
 

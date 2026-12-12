@@ -1,0 +1,432 @@
+package testcluster
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jonboulle/clockwork"
+
+	"github.com/hyperspike/gitdb/internal/app"
+	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/invariant"
+	"github.com/hyperspike/gitdb/internal/node"
+	"github.com/hyperspike/gitdb/internal/store/pgtest"
+	"github.com/hyperspike/gitdb/internal/telemetry"
+	"github.com/hyperspike/gitdb/internal/transport"
+	"github.com/hyperspike/gitdb/internal/transport/faulty"
+	tgrpc "github.com/hyperspike/gitdb/internal/transport/grpc"
+)
+
+var server *pgtest.Server
+
+// Main runs a test package's tests with one PostgreSQL container shared by every cluster in
+// the package. Call it from TestMain: `os.Exit(testcluster.Main(m))`.
+func Main(m *testing.M) int { return pgtest.RunMain(m, &server) }
+
+// Options shape a cluster.
+type Options struct {
+	Nodes      int
+	Routers    int
+	Reconciler bool
+}
+
+// Cluster is GitDB running in-process: real PostgreSQL (a fresh database), real gRPC on
+// loopback, and every service built by internal/app with a fake clock and a faulty transport.
+// Failpoints and the crash hook are process-wide, so tests that use them must not run in
+// parallel.
+type Cluster struct {
+	t      testing.TB
+	DB     *pgtest.DB
+	clock  *clockwork.FakeClock
+	faults *faulty.Faults
+	logs   *syncBuffer
+
+	mu         sync.Mutex
+	nodes      map[transport.NodeID]*nodeProc
+	order      []transport.NodeID
+	routers    []*proc
+	registries []*transport.Registry
+	reconciler *proc
+}
+
+type proc struct {
+	cancel context.CancelCauseFunc
+	done   chan error
+}
+
+type nodeProc struct {
+	proc
+	id         transport.NodeID
+	ctlAddr    string
+	bulkAddr   string
+	dataDir    string
+	login      string
+	stub       *node.Stub
+	running    bool
+	crashCount int
+}
+
+// New starts a cluster. Everything is stopped, and the invariant checker run, when the test
+// ends.
+func New(t testing.TB, o Options) *Cluster {
+	t.Helper()
+	if server == nil {
+		t.Fatal("testcluster: call testcluster.Main from TestMain")
+	}
+	c := &Cluster{
+		t: t, DB: server.NewDB(t), clock: clockwork.NewFakeClock(), faults: faulty.New(),
+		logs: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
+	}
+	c.recordHistory()
+	failpoint.Reset()
+	failpoint.SetCrashHook(func(scope, _ string) { go c.crash(transport.NodeID(scope)) })
+	t.Cleanup(func() {
+		c.stopAll()
+		failpoint.Reset()
+		failpoint.SetCrashHook(func(string, string) { os.Exit(137) })
+		if t.Failed() {
+			t.Logf("cluster logs:\n%s", c.logs.String())
+		}
+	})
+
+	for i := 1; i <= o.Nodes; i++ {
+		c.startNode(transport.NodeID(fmt.Sprintf("n%d", i)), true)
+	}
+	for range o.Routers {
+		c.startRouter()
+	}
+	if o.Reconciler {
+		c.startReconciler()
+	}
+	t.Cleanup(func() { c.Check(t) }) // runs first: cleanups are LIFO
+	return c
+}
+
+// Clock is the fake clock every service uses.
+func (c *Cluster) Clock() *clockwork.FakeClock { return c.clock }
+
+// Faults is the rule set applied to every router's node clients.
+func (c *Cluster) Faults() *faulty.Faults { return c.faults }
+
+// Partition drops every call from the routers to node; Heal restores them.
+func (c *Cluster) Partition(id transport.NodeID) { c.faults.Partition(id) }
+
+// Heal undoes Partition.
+func (c *Cluster) Heal(id transport.NodeID) { c.faults.Heal(id) }
+
+// Failpoints sets a failpoint rule for the rest of the test. Rules are cleared when the
+// cluster stops. Without -tags failpoints it fails the test.
+func (c *Cluster) Failpoints(r failpoint.Rule) {
+	c.t.Helper()
+	if err := failpoint.Set(r); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// Nodes returns the node ids in start order.
+func (c *Cluster) Nodes() []transport.NodeID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]transport.NodeID(nil), c.order...)
+}
+
+// Stub returns a node's recording stub.
+func (c *Cluster) Stub(id transport.NodeID) *node.Stub {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nodes[id].stub
+}
+
+// Running reports whether a node is up.
+func (c *Cluster) Running(id transport.NodeID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nodes[id].running
+}
+
+// Crashes returns how many times a node was stopped by a crash failpoint.
+func (c *Cluster) Crashes(id transport.NodeID) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nodes[id].crashCount
+}
+
+// Client returns router r's client for a node, with the cluster's faults applied.
+func (c *Cluster) Client(r int, id transport.NodeID) transport.NodeClient {
+	c.t.Helper()
+	c.mu.Lock()
+	reg := c.registries[r]
+	c.mu.Unlock()
+	cl, err := reg.Get(id)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return cl
+}
+
+func (c *Cluster) logger(service, instance string) *slog.Logger {
+	return telemetry.NewLogger(telemetry.LogOptions{Service: service, Instance: instance, Format: "text", Level: "debug", Out: c.logs})
+}
+
+func listen(t testing.TB, addr string) net.Listener {
+	t.Helper()
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("testcluster: listen %s: %v", addr, err)
+	}
+	return l
+}
+
+func (c *Cluster) loadConfig(cfg any, env ...string) {
+	c.t.Helper()
+	env = append(env, "GITDB_TELEMETRY_PPROF_ADDR=", "GITDB_LOG_FORMAT=text")
+	if err := config.Load("testcluster", cfg, config.Options{Environ: env}); err != nil {
+		c.t.Fatalf("testcluster: config: %v", err)
+	}
+}
+
+// start runs a service in the background and waits until it is ready.
+func (c *Cluster) start(run func(ctx context.Context, ready func()) error) *proc {
+	c.t.Helper()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	p := &proc{cancel: cancel, done: make(chan error, 1)}
+	ready := make(chan struct{})
+	var once sync.Once
+	go func() { p.done <- run(ctx, func() { once.Do(func() { close(ready) }) }) }()
+	select {
+	case <-ready:
+	case err := <-p.done:
+		cancel(nil)
+		c.t.Fatalf("testcluster: service failed to start: %v", err)
+	case <-time.After(30 * time.Second):
+		cancel(nil)
+		c.t.Fatal("testcluster: service not ready after 30s")
+	}
+	return p
+}
+
+func (c *Cluster) startNode(id transport.NodeID, first bool) {
+	c.t.Helper()
+	c.mu.Lock()
+	n := c.nodes[id]
+	c.mu.Unlock()
+	if first {
+		n = &nodeProc{id: id, dataDir: c.t.TempDir(), stub: node.NewStub(id)}
+		n.login = c.DB.CreateNodeLogin(c.t, string(id))
+	}
+	// A restarted node listens on the same addresses, so routers reconnect to it.
+	ctl, bulk := listen(c.t, orAny(n.ctlAddr)), listen(c.t, orAny(n.bulkAddr))
+	n.ctlAddr, n.bulkAddr = ctl.Addr().String(), bulk.Addr().String()
+
+	var cfg config.Node
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN(n.login), "GITDB_NODE_ID="+string(id), "GITDB_DATA_DIR="+n.dataDir,
+		"GITDB_INSTANCE="+string(id))
+	n.proc = *c.start(func(ctx context.Context, ready func()) error {
+		return app.RunNode(ctx, cfg, app.NodeDeps{
+			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
+			Handler: n.stub, Control: ctl, Bulk: bulk,
+		})
+	})
+	c.mu.Lock()
+	n.running = true
+	if first {
+		c.nodes[id] = n
+		c.order = append(c.order, id)
+	}
+	c.mu.Unlock()
+}
+
+func orAny(addr string) string {
+	if addr == "" {
+		return "127.0.0.1:0"
+	}
+	return addr
+}
+
+func (c *Cluster) startRouter() {
+	c.t.Helper()
+	i := len(c.routers)
+	var cfg config.Router
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1))
+	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D()}))
+	var reg *transport.Registry
+	p := c.start(func(ctx context.Context, ready func()) error {
+		return app.RunRouter(ctx, cfg, app.RouterDeps{
+			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
+			Dialer:     dialer,
+			OnRegistry: func(r *transport.Registry) { reg = r },
+		})
+	})
+	c.mu.Lock()
+	c.routers = append(c.routers, p)
+	c.registries = append(c.registries, reg)
+	c.mu.Unlock()
+}
+
+func (c *Cluster) startReconciler() {
+	c.t.Helper()
+	var cfg config.Reconciler
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=rc1")
+	c.reconciler = c.start(func(ctx context.Context, ready func()) error {
+		return app.RunReconciler(ctx, cfg, app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", "rc1"), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready})
+	})
+}
+
+// Kill stops a node at once, as a crash would; its data directory is kept.
+func (c *Cluster) Kill(id transport.NodeID) {
+	c.t.Helper()
+	if err := c.stopNode(id); err != nil {
+		c.t.Fatalf("testcluster: kill %s: %v", id, err)
+	}
+}
+
+func (c *Cluster) stopNode(id transport.NodeID) error {
+	c.mu.Lock()
+	n, ok := c.nodes[id]
+	if !ok || !n.running {
+		c.mu.Unlock()
+		return nil
+	}
+	n.running = false
+	c.mu.Unlock()
+	n.cancel(app.ErrKilled)
+	select {
+	case err := <-n.done:
+		return err
+	case <-time.After(30 * time.Second):
+		return errors.New("did not stop within 30s")
+	}
+}
+
+// crash is the crash hook: a failpoint fired crash in node id's code.
+func (c *Cluster) crash(id transport.NodeID) {
+	c.mu.Lock()
+	if n, ok := c.nodes[id]; ok {
+		n.crashCount++
+	}
+	c.mu.Unlock()
+	if err := c.stopNode(id); err != nil {
+		c.t.Errorf("testcluster: crash %s: %v", id, err)
+	}
+}
+
+// Restart starts a stopped node again with its data directory and addresses.
+func (c *Cluster) Restart(id transport.NodeID) {
+	c.t.Helper()
+	if c.Running(id) {
+		c.t.Fatalf("testcluster: restart %s: still running", id)
+	}
+	c.startNode(id, false)
+}
+
+func (c *Cluster) stopAll() {
+	stop := func(p *proc) {
+		if p == nil {
+			return
+		}
+		p.cancel(nil)
+		select {
+		case err := <-p.done:
+			if err != nil {
+				c.t.Errorf("testcluster: service stopped with %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			c.t.Errorf("testcluster: service did not stop within 30s")
+		}
+	}
+	stop(c.reconciler)
+	for _, r := range c.routers {
+		stop(r)
+	}
+	for _, id := range c.Nodes() {
+		if err := c.stopNode(id); err != nil {
+			c.t.Errorf("testcluster: stop %s: %v", id, err)
+		}
+	}
+}
+
+// recordHistory installs a trigger that records every change of a replica's
+// applied_generation, whoever makes it, for the I4 check.
+func (c *Cluster) recordHistory() {
+	c.t.Helper()
+	_, err := c.DB.Super.Exec(context.Background(), `
+		CREATE SCHEMA gitdb_test;
+		CREATE TABLE gitdb_test.replica_history (
+		  repo_id bigint, node_id text, from_gen bigint, to_gen bigint,
+		  at timestamptz NOT NULL DEFAULT clock_timestamp());
+		CREATE FUNCTION gitdb_test.record_apply() RETURNS trigger
+		LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+		BEGIN
+		  INSERT INTO gitdb_test.replica_history (repo_id, node_id, from_gen, to_gen)
+		  VALUES (NEW.repo_id, NEW.node_id, OLD.applied_generation, NEW.applied_generation);
+		  RETURN NULL;
+		END $$;
+		CREATE TRIGGER record_apply AFTER UPDATE OF applied_generation ON public.replicas
+		  FOR EACH ROW WHEN (OLD.applied_generation IS DISTINCT FROM NEW.applied_generation)
+		  EXECUTE FUNCTION gitdb_test.record_apply();`)
+	if err != nil {
+		c.t.Fatalf("testcluster: install history trigger: %v", err)
+	}
+}
+
+func (c *Cluster) history(ctx context.Context) ([]invariant.Transition, error) {
+	rows, err := c.DB.Super.Query(ctx, `SELECT repo_id, node_id, from_gen, to_gen, at FROM gitdb_test.replica_history ORDER BY at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []invariant.Transition
+	for rows.Next() {
+		var t invariant.Transition
+		if err := rows.Scan(&t.Repo, &t.Node, &t.From, &t.To, &t.At); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Check runs the invariant checker and fails the test on any violation. New registers it to
+// run when the test ends, so every test ends with a check.
+func (c *Cluster) Check(t testing.TB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var cfg config.Reconciler
+	c.loadConfig(&cfg, "GITDB_PG_DSN=unused")
+	r, err := invariant.Run(ctx, invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history})
+	if err != nil {
+		t.Errorf("invariant checker: %v", err)
+		return
+	}
+	if !r.OK() {
+		t.Errorf("invariants violated: %s", r)
+	}
+}
+
+// syncBuffer collects every service's logs, printed if the test fails.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

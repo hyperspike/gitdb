@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 
@@ -96,7 +97,11 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	g.Go(func() error { return srv.Serve(ctl, bulk) })
 	g.Go(func() error {
 		<-gctx.Done()
-		srv.GracefulStop()
+		if errors.Is(context.Cause(ctx), ErrKilled) {
+			srv.Stop() // a crash: drop connections, no drain
+		} else {
+			srv.GracefulStop()
+		}
 		return nil
 	})
 	g.Go(func() error { return hb.Run(gctx) })

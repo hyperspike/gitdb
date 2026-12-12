@@ -27,6 +27,10 @@ import (
 	tgrpc "github.com/hyperspike/gitdb/internal/transport/grpc"
 )
 
+// ErrKilled is a cancellation cause that stops a service at once instead of gracefully, as a
+// crash would. testcluster's Kill uses it.
+var ErrKilled = errors.New("killed")
+
 // Deps are the dependencies a service takes instead of reaching for globals. Zero values get
 // production defaults.
 type Deps struct {
