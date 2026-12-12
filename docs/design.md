@@ -1045,6 +1045,7 @@ Replication factor is 3 and Q = 2.
 | `dead_after` | 15m (after `heartbeat_ttl`) |
 | `breaker_failures` / `breaker_cooldown` | 5 / 10s |
 | `control_rpc_timeout` | 2s (deadline on every control RPC) |
+| `node_reconnect_backoff_max` | 1s (longest wait between redials of an unreachable node; a control RPC waits for the connection, within `control_rpc_timeout`) |
 | `read_locality_slack` | 4 in-flight streams |
 | `prune_grace` | 14d |
 | `maint_workers_per_disk` | 2 |

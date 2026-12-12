@@ -257,7 +257,7 @@ func (c *Cluster) startRouter() {
 	i := len(c.routers)
 	var cfg config.Router
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1))
-	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D()}))
+	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))
 	var reg *transport.Registry
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunRouter(ctx, cfg, app.RouterDeps{

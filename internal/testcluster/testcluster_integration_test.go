@@ -109,8 +109,14 @@ func TestKillRestart(t *testing.T) {
 		t.Fatalf("killed node: %v", err)
 	}
 	c.Restart("n1")
-	if g, err := applyEventually(t, cl, 2); err != nil || g != 2 {
+	// No polling: the control call waits for the redial, and the redial backoff is capped
+	// (node_reconnect_backoff_max), so the restarted node is used within about a second.
+	start := time.Now()
+	if g, err := cl.Apply(tctx(t), 1, 2); err != nil || g != 2 {
 		t.Fatalf("restarted: %d, %v", g, err)
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("reconnect took %v", d)
 	}
 }
 
@@ -144,19 +150,5 @@ func seedReplica(t *testing.T, c *Cluster) {
 		INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES (1, 'x1', 'healthy', 0);`)
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-// applyEventually retries Apply while the client reconnects after a restart (gRPC backs off
-// between dials; the router's own retries arrive in M1).
-func applyEventually(t *testing.T, cl transport.NodeClient, g transport.Generation) (transport.Generation, error) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		got, err := cl.Apply(tctx(t), 1, g)
-		if !errors.Is(err, transport.ErrUnavailable) || time.Now().After(deadline) {
-			return got, err
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }

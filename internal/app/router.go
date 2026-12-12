@@ -25,9 +25,9 @@ type RouterDeps struct {
 }
 
 // RouterDialer is the production dialer for a router or reconciler.
-func RouterDialer(c config.Common, controlTimeout time.Duration, stream, conn config.Size, rpc *telemetry.RPCMetrics) (transport.Dialer, error) {
+func RouterDialer(c config.Common, controlTimeout, reconnectMax time.Duration, stream, conn config.Size, rpc *telemetry.RPCMetrics) (transport.Dialer, error) {
 	o := tgrpc.ClientOptions{
-		ControlTimeout: controlTimeout, BulkStreamWindow: int32Size(stream), BulkConnWindow: int32Size(conn),
+		ControlTimeout: controlTimeout, ReconnectMax: reconnectMax, BulkStreamWindow: int32Size(stream), BulkConnWindow: int32Size(conn),
 		DialOptions: rpc.DialOptions(),
 	}
 	if files := tlsFiles(c.TLS); !files.Empty() {
@@ -79,7 +79,7 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	defer pool.Close()
 	if d.Dialer == nil {
 		rpc := telemetry.NewRPCMetrics(d.Registry, "client")
-		if d.Dialer, err = RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc); err != nil {
+		if d.Dialer, err = RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc); err != nil {
 			return err
 		}
 	}

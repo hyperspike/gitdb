@@ -4,52 +4,53 @@ package config
 // only place defaults live: fields name their setting with a `design` tag, and a test checks
 // this map against the §13 table, so a change to one without the other fails CI.
 var Defaults = map[string]string{
-	"replication_factor":       "3",
-	"write_quorum":             "2",
-	"apply_timeout":            "5s",
-	"read_wait":                "2s",
-	"heal_after":               "10s",
-	"txn_ttl":                  "1h",
-	"heartbeat_interval":       "5s",
-	"heartbeat_ttl":            "30s",
-	"dead_after":               "15m",
-	"breaker_failures":         "5",
-	"breaker_cooldown":         "10s",
-	"control_rpc_timeout":      "2s",
-	"read_locality_slack":      "4",
-	"prune_grace":              "14d",
-	"maint_workers_per_disk":   "2",
-	"max_pack_input_size":      "2 GiB",
-	"bulk_chunk_size":          "1 MiB",
-	"tee_replica_buffer":       "8 MiB",
-	"tee_drop_after":           "5s",
-	"tee_buffer_budget":        "1 GiB",
-	"admission_wait":           "10s",
-	"min_routers":              "3",
-	"drain_timeout":            "5m",
-	"ready_pg_grace":           "5s",
-	"session_token_ttl":        "10m",
-	"session_key_rotation":     "24h",
-	"hostkey_overlap":          "30d",
-	"authz_cache_ttl":          "30s",
-	"session_ttl":              "12h",
-	"token_max_ttl":            "1y",
-	"federated_token_max_ttl":  "1h",
-	"clock_skew":               "60s",
-	"jwks_refresh":             "15m",
-	"secret_scan_budget":       "20s",
-	"secret_scan_max_blob":     "1 MiB",
-	"secret_scan_max_paths":    "3150",
-	"secret_scan_max_lines":    "350000",
-	"kek_rotation":             "90d",
-	"audit_retention":          "1y",
-	"access_log_retention":     "90d",
-	"pg_backup_retention":      "30d",
-	"prepare_workers_per_disk": "4",
-	"bulk_stream_window":       "16 MiB",
-	"bulk_conn_window":         "64 MiB",
-	"backup_interval":          "1h",
-	"backup_full_interval":     "7d",
+	"replication_factor":         "3",
+	"write_quorum":               "2",
+	"apply_timeout":              "5s",
+	"read_wait":                  "2s",
+	"heal_after":                 "10s",
+	"txn_ttl":                    "1h",
+	"heartbeat_interval":         "5s",
+	"heartbeat_ttl":              "30s",
+	"dead_after":                 "15m",
+	"breaker_failures":           "5",
+	"breaker_cooldown":           "10s",
+	"control_rpc_timeout":        "2s",
+	"node_reconnect_backoff_max": "1s",
+	"read_locality_slack":        "4",
+	"prune_grace":                "14d",
+	"maint_workers_per_disk":     "2",
+	"max_pack_input_size":        "2 GiB",
+	"bulk_chunk_size":            "1 MiB",
+	"tee_replica_buffer":         "8 MiB",
+	"tee_drop_after":             "5s",
+	"tee_buffer_budget":          "1 GiB",
+	"admission_wait":             "10s",
+	"min_routers":                "3",
+	"drain_timeout":              "5m",
+	"ready_pg_grace":             "5s",
+	"session_token_ttl":          "10m",
+	"session_key_rotation":       "24h",
+	"hostkey_overlap":            "30d",
+	"authz_cache_ttl":            "30s",
+	"session_ttl":                "12h",
+	"token_max_ttl":              "1y",
+	"federated_token_max_ttl":    "1h",
+	"clock_skew":                 "60s",
+	"jwks_refresh":               "15m",
+	"secret_scan_budget":         "20s",
+	"secret_scan_max_blob":       "1 MiB",
+	"secret_scan_max_paths":      "3150",
+	"secret_scan_max_lines":      "350000",
+	"kek_rotation":               "90d",
+	"audit_retention":            "1y",
+	"access_log_retention":       "90d",
+	"pg_backup_retention":        "30d",
+	"prepare_workers_per_disk":   "4",
+	"bulk_stream_window":         "16 MiB",
+	"bulk_conn_window":           "64 MiB",
+	"backup_interval":            "1h",
+	"backup_full_interval":       "7d",
 }
 
 // PG is the PostgreSQL connection (design §4).
@@ -103,6 +104,7 @@ type Router struct {
 	BreakerFailures   int      `key:"breaker_failures" design:"breaker_failures"`
 	BreakerCooldown   Duration `key:"breaker_cooldown" design:"breaker_cooldown"`
 	ControlRPCTimeout Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
+	ReconnectMax      Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	ReadLocalitySlack int      `key:"read_locality_slack" design:"read_locality_slack"`
 
 	MaxPackInputSize Size     `key:"max_pack_input_size" design:"max_pack_input_size"`
@@ -166,6 +168,7 @@ type Reconciler struct {
 	DeadAfter          Duration `key:"dead_after" design:"dead_after"`
 	PruneGrace         Duration `key:"prune_grace" design:"prune_grace"`
 	ControlRPCTimeout  Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
+	ReconnectMax       Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	SessionKeyRotation Duration `key:"session_key_rotation" design:"session_key_rotation"`
 	HostkeyOverlap     Duration `key:"hostkey_overlap" design:"hostkey_overlap"`
 	KEKRotation        Duration `key:"kek_rotation" design:"kek_rotation"`

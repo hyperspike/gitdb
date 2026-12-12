@@ -40,7 +40,7 @@ func TestCrashFailpointAndRestart(t *testing.T) {
 
 	failpoint.Reset()
 	c.Restart("n2")
-	if g, err := applyEventually(t, cl, 2); err != nil || g != 2 {
+	if g, err := cl.Apply(tctx(t), 1, 2); err != nil || g != 2 {
 		t.Fatalf("after restart: %d, %v", g, err)
 	}
 	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE replicas SET applied_generation = 2`); err != nil {

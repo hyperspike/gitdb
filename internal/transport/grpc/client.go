@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -28,6 +29,10 @@ type ClientOptions struct {
 	ControlTimeout time.Duration
 	// Flow-control windows of the bulk connections (bulk_stream_window, bulk_conn_window).
 	BulkStreamWindow, BulkConnWindow int32
+	// ReconnectMax caps the wait between redials of an unreachable node
+	// (node_reconnect_backoff_max). gRPC's own default grows to 120s, which would keep a
+	// restarted node unused for minutes. Zero means 1s.
+	ReconnectMax time.Duration
 	// Extra dial options for both connections, e.g. telemetry interceptors.
 	DialOptions []grpc.DialOption
 }
@@ -52,7 +57,19 @@ func Dial(a transport.NodeAddr, o ClientOptions) (*Client, error) {
 		// served by another node's certificate.
 		base = append(base, grpc.WithAuthority(string(a.ID)))
 	}
-	ctrl, err := grpc.NewClient(a.ControlAddr, base...)
+	maxDelay := o.ReconnectMax
+	if maxDelay <= 0 {
+		maxDelay = time.Second
+	}
+	base = append(base, grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff:           backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: maxDelay},
+		MinConnectTimeout: 5 * time.Second,
+	}))
+	// Control RPCs wait for a connection (within their deadline) rather than failing while a
+	// redial is pending, so a node that just restarted is used as soon as it is back. Bulk
+	// streams still fail fast: the tee decides what to do without a replica.
+	ctrlOpts := append(append([]grpc.DialOption(nil), base...), grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+	ctrl, err := grpc.NewClient(a.ControlAddr, ctrlOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s control: %w", a.ID, err)
 	}
