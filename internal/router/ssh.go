@@ -192,15 +192,18 @@ func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principa
 		_, _ = fmt.Fprintf(stderr, "gitdb: %v\n", err)
 		return exitFatal
 	}
+	if !allDeletes(req.Commands) {
+		req.Pack = packEnd(ctx, req.Pack, hashLen(repo.ObjectFormat))
+	}
 	sideband := req.Caps.Has("side-band-64k")
 	var prog *progress
 	if sideband && !req.Caps.Has("quiet") {
 		prog = &progress{w: pw}
 	}
 	res := r.push(ctx, repo, p, role, req, prog)
-	// git sends a pack when any of its commands isn't a delete, then closes its side; read the
-	// rest of it so the client gets the report instead of a broken pipe. With only deletes
-	// there is no pack and git keeps the channel open for the report, so don't wait for EOF.
+	// A client sends a pack when any of its commands isn't a delete; read the rest of it (to
+	// the pack's end, as packEnd finds it: libgit2 keeps the channel open) so the client gets
+	// the report instead of a broken pipe. With only deletes there is no pack.
 	if !allDeletes(req.Commands) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(req.Pack, r.cfg.MaxPackInputSize+1))
 	}

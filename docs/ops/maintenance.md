@@ -1,6 +1,6 @@
 # Repository maintenance
 
-Each storage node maintains its own copies of repos (design §8.1). Maintenance never changes refs, so it never moves a generation, and its `git` processes run in the maintenance class: the maintenance cgroup when one is configured, otherwise under `nice`/`ionice`. At most `maint_workers_per_disk` (default 2) run at once on a node.
+Each storage node maintains its own copies of repos (design §8.1). Maintenance never changes refs, so it never moves a generation, and its `git` processes run in the maintenance class: the maintenance cgroup when one is configured, otherwise under `nice -n 19` and `ionice -c 3` (idle), below pack transfer (`nice -n 10`, best-effort 7) so clones keep their latency. At most `maint_workers_per_disk` (default 2) run at once on a node, and each repack uses `maint_pack_threads` (default 1) threads; raise it on nodes with idle cores to finish repacks sooner. To check the effect on a cluster under load, see `make maint-load` (M3.T3).
 
 | When | What |
 |---|---|

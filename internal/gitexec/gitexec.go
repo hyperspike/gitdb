@@ -60,8 +60,12 @@ type Options struct {
 	// Cgroups maps a class to a cgroup v2 directory the process starts in (Linux only).
 	// Classes without one fall back to nice/ionice when Nice is set.
 	Cgroups map[Class]string
-	// Nice runs Bulk and Maintenance processes under nice/ionice when they have no cgroup.
+	// Nice runs Bulk and Maintenance processes under nice/ionice when they have no cgroup;
+	// Maintenance lower than Bulk, so repacks yield to upload-pack (§8.1).
 	Nice bool
+	// MaintThreads caps the pack threads of each maintenance repack (maint_pack_threads);
+	// 0 leaves git's default, one per CPU.
+	MaintThreads int
 	// Client is for git used as a client in tests (any version git still supports, e.g. 2.30):
 	// New skips the server-side checks (MinVersion and reftable support).
 	Client bool
@@ -74,6 +78,7 @@ type Runner struct {
 	stderrLimit int
 	cgroups     map[Class]string
 	nice        bool
+	maintThread int
 	version     [3]int
 }
 
@@ -93,7 +98,7 @@ func New(ctx context.Context, o Options) (*Runner, error) {
 		}
 		git = p
 	}
-	r := &Runner{git: git, stderrLimit: o.StderrLimit, cgroups: o.Cgroups, nice: o.Nice}
+	r := &Runner{git: git, stderrLimit: o.StderrLimit, cgroups: o.Cgroups, nice: o.Nice, maintThread: o.MaintThreads}
 	if r.stderrLimit <= 0 {
 		r.stderrLimit = 64 << 10
 	}
@@ -244,7 +249,7 @@ func (r *Runner) Run(ctx context.Context, c Cmd) error {
 	name, args := r.git, c.Args
 	cgroup := r.cgroups[c.Class]
 	if cgroup == "" && r.nice && c.Class != Control {
-		name, args = wrapNice(r.git, args)
+		name, args = wrapNice(r.git, args, c.Class == Maintenance)
 	}
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- argv, never a shell; args are built by this package's callers
 	cmd.Dir, cmd.Env, cmd.Stdout = c.Dir, env, c.Stdout

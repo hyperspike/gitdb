@@ -25,6 +25,14 @@ func (r *Runner) maint(ctx context.Context, repo string, args ...string) error {
 	return r.Run(ctx, Cmd{Dir: repo, Args: args, Class: Maintenance})
 }
 
+// threads adds maint_pack_threads to a repack.
+func (r *Runner) threads(args ...string) []string {
+	if r.maintThread > 0 {
+		args = append(args, "--threads="+strconv.Itoa(r.maintThread))
+	}
+	return args
+}
+
 // WriteMIDX writes the multi-pack index and its bitmap.
 func (r *Runner) WriteMIDX(ctx context.Context, repo string) error {
 	return r.maint(ctx, repo, "multi-pack-index", "write", "--bitmap")
@@ -33,7 +41,7 @@ func (r *Runner) WriteMIDX(ctx context.Context, repo string) error {
 // GeometricRepack rolls small packs together so pack sizes grow geometrically. -l keeps
 // objects a fork borrows from its pool out of the fork's packs (§8.2).
 func (r *Runner) GeometricRepack(ctx context.Context, repo string) error {
-	return r.maint(ctx, repo, "repack", "--geometric=2", "-d", "-l", "--write-midx", "--write-bitmap-index")
+	return r.maint(ctx, repo, r.threads("repack", "--geometric=2", "-d", "-l", "--write-midx", "--write-bitmap-index")...)
 }
 
 // WriteCommitGraph writes a split, reachable commit-graph with changed-path filters.
@@ -44,7 +52,7 @@ func (r *Runner) WriteCommitGraph(ctx context.Context, repo string) error {
 // CruftRepack packs everything reachable into one pack and the rest into a cruft pack,
 // dropping unreachable objects older than expire.
 func (r *Runner) CruftRepack(ctx context.Context, repo, expire string) error {
-	return r.maint(ctx, repo, "repack", "-a", "-d", "-l", "--cruft", "--cruft-expiration="+expire)
+	return r.maint(ctx, repo, r.threads("repack", "-a", "-d", "-l", "--cruft", "--cruft-expiration="+expire)...)
 }
 
 // Prune deletes unreachable loose objects older than expire.
@@ -94,5 +102,5 @@ func (r *Runner) FetchMember(ctx context.Context, repo, src, prefix string) erro
 // RepackLocal repacks everything the repo reaches into its own packs, including objects it
 // borrows through alternates, so the alternates link can be removed.
 func (r *Runner) RepackLocal(ctx context.Context, repo string) error {
-	return r.maint(ctx, repo, "repack", "-a", "-d")
+	return r.maint(ctx, repo, r.threads("repack", "-a", "-d")...)
 }

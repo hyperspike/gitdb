@@ -379,7 +379,7 @@ The heartbeat drives two decisions with deliberately different speeds:
 
 ### 8.1 Per-node maintenance
 
-Maintenance is scheduled per node and capped at `maint_workers_per_disk` (default 2), so `upload-pack` latency stays flat.
+Maintenance is scheduled per node and capped at `maint_workers_per_disk` (default 2), each repack using `maint_pack_threads` (default 1) threads, and runs below pack transfer in CPU and IO priority (§10.1), so `upload-pack` latency stays flat.
 
 | Trigger | Action |
 |---|---|
@@ -1076,6 +1076,7 @@ Replication factor is 3 and Q = 2.
 | `read_locality_slack` | 4 in-flight streams |
 | `prune_grace` | 14d |
 | `maint_workers_per_disk` | 2 |
+| `maint_pack_threads` | 1 (pack threads per maintenance repack) |
 | Max pack input size | 2 GiB (configurable per repo) |
 | Git version on nodes | ≥ 2.45 (reftable, geometric repack, cruft packs, MIDX bitmaps) |
 | Internal transport | gRPC/HTTP2, mTLS; separate control and bulk `ClientConn` per peer |

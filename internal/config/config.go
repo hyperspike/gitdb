@@ -23,6 +23,7 @@ var Defaults = map[string]string{
 	"read_locality_slack":        "4",
 	"prune_grace":                "14d",
 	"maint_workers_per_disk":     "2",
+	"maint_pack_threads":         "1",
 	"max_pack_input_size":        "2 GiB",
 	"bulk_chunk_size":            "1 MiB",
 	"tee_replica_buffer":         "8 MiB",
@@ -168,6 +169,7 @@ type Node struct {
 	ReconnectMax          Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	PrepareWorkersPerDisk int      `key:"prepare_workers_per_disk" design:"prepare_workers_per_disk"`
 	MaintWorkersPerDisk   int      `key:"maint_workers_per_disk" design:"maint_workers_per_disk"`
+	MaintPackThreads      int      `key:"maint_pack_threads" design:"maint_pack_threads"`
 	PruneGrace            Duration `key:"prune_grace" design:"prune_grace"`
 	BulkStreamWindow      Size     `key:"bulk_stream_window" design:"bulk_stream_window"`
 	BulkConnWindow        Size     `key:"bulk_conn_window" design:"bulk_conn_window"`

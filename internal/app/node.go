@@ -123,7 +123,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	var checkDisk func(context.Context) error
 	load := func() (int32, int32) { return 0, 0 }
 	if d.Handler == nil {
-		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true})
+		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true, MaintThreads: cfg.MaintPackThreads})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()
 			return err

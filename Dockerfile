@@ -62,18 +62,37 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 # git 2.30, the oldest client git supported.
 FROM alpine:3.13 AS e2e-git-oldest
-RUN apk add --no-cache git ca-certificates
+RUN apk add --no-cache git openssh-client ca-certificates
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
 ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
 
 # The git the node image ships.
 FROM alpine:3.24 AS e2e-git-node
-RUN apk add --no-cache 'git>=2.45' ca-certificates
+RUN apk add --no-cache 'git>=2.45' openssh-client ca-certificates
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
 ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
 
 # The newest packaged git.
 FROM alpine:edge AS e2e-git-latest
-RUN apk add --no-cache git ca-certificates
+RUN apk add --no-cache git openssh-client ca-certificates
+COPY --from=e2e-build /out/e2e.test /usr/local/bin/
+ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
+
+# JGit's command line (M3.T1), the pinned release from Maven Central. JGit 8 needs Java 25.
+FROM eclipse-temurin:25-jre-alpine AS e2e-jgit
+ARG JGIT_VERSION=8.0.0.202612020050-r
+ARG JGIT_SHA256=b883d4a8c52a4a05b7601a668ca2d6b7b6cb13122d9928c13f9c9da8946f5306
+ADD --checksum=sha256:${JGIT_SHA256} \
+	https://repo1.maven.org/maven2/org/eclipse/jgit/org.eclipse.jgit.pgm/${JGIT_VERSION}/org.eclipse.jgit.pgm-${JGIT_VERSION}.sh \
+	/usr/local/bin/jgit
+RUN chmod 0755 /usr/local/bin/jgit
+COPY --from=e2e-build /out/e2e.test /usr/local/bin/
+ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
+
+# libgit2 (M3.T1) through pygit2, whose wheels bundle libgit2 with libssh2; lg2 is the e2e
+# suite's small command-line wrapper around it.
+FROM python:3.13-alpine AS e2e-libgit2
+RUN pip install --no-cache-dir 'pygit2==1.21.0'
+COPY test/e2e/lg2/lg2.py /usr/local/bin/lg2
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
 ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]

@@ -15,12 +15,16 @@ func useCgroup(_ *syscall.SysProcAttr, dir string) (func(), error) {
 	return func() {}, nil
 }
 
-func wrapNice(git string, args []string) (string, []string) {
+func wrapNice(git string, args []string, maint bool) (string, []string) {
 	nice, err := exec.LookPath("nice")
 	if err != nil {
 		return git, args
 	}
-	return nice, append([]string{"-n", "10", git}, args...)
+	n := "10"
+	if maint {
+		n = "19"
+	}
+	return nice, append([]string{"-n", n, git}, args...)
 }
 
 // CgroupsAvailable is false off Linux.

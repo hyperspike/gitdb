@@ -193,7 +193,7 @@ services:
       toxiproxy: {condition: service_started}
 
   # e2e clients (profile "e2e"; `make test-e2e` runs them): the e2e tests under three git
-  # versions, against the router by its in-network name.
+  # versions, JGit and libgit2, against the router by its in-network name over HTTPS and SSH.
   e2e-git-oldest: &e2e
     profiles: ["e2e"]
     image: gitdb-e2e-git-oldest:dev
@@ -202,6 +202,8 @@ services:
       GITDB_E2E_URL: https://router:8443
       GITDB_E2E_DSN: postgres://postgres:dev@pg1:5432,pg2:5432/gitdb?sslmode=require&target_session_attrs=read-write
       GITDB_E2E_CA: /certs/ca.pem
+      GITDB_E2E_SSH: router:2222
+      GITDB_E2E_SSH_HOSTKEYS: /certs/ssh_host_ed25519_key.pub,/certs/ssh_host_ecdsa_key.pub
       GITDB_E2E_METRICS: http://router:9090/metrics
       GITDB_E2E_CLIENTS: git
       GITDB_E2E_LARGE: ${GITDB_E2E_LARGE:-268435456}
@@ -220,6 +222,20 @@ services:
     environment:
       <<: *e2e-env
       GITDB_E2E_CLIENTS: git,go-git
+  e2e-jgit:
+    <<: *e2e
+    image: gitdb-e2e-jgit:dev
+    build: {<<: *build, target: e2e-jgit}
+    environment:
+      <<: *e2e-env
+      GITDB_E2E_CLIENTS: jgit
+  e2e-libgit2:
+    <<: *e2e
+    image: gitdb-e2e-libgit2:dev
+    build: {<<: *build, target: e2e-libgit2}
+    environment:
+      <<: *e2e-env
+      GITDB_E2E_CLIENTS: libgit2
 
   # S3-compatible object storage for backups and archives, idle until M4. versitygw over a
   # local directory supports what design §9.1 needs: versioned buckets, compliance-mode object

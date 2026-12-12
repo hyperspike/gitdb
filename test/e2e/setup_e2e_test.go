@@ -13,12 +13,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/hyperspike/gitdb/internal/auth"
 )
@@ -33,6 +35,9 @@ type env struct {
 	Run     string // unique per run, so repeated runs don't collide
 	Large   int64  // bytes in the large push
 	Clients map[string]bool
+	// Transports are https and ssh (M3.T1); SSH is the router's SSH address.
+	Transports []string
+	SSH        *sshEnv
 
 	caPEM []byte
 	http  *http.Client
@@ -71,6 +76,14 @@ func setup(t *testing.T) *env {
 	pool.AppendCertsFromPEM(e.caPEM)
 	e.http = &http.Client{Timeout: time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 	e.admin = mintAdmin(t, e.DSN, "e2e-admin-"+e.Run)
+	for tr := range strings.SplitSeq(getenv("GITDB_E2E_TRANSPORTS", "https,ssh"), ",") {
+		e.Transports = append(e.Transports, strings.TrimSpace(tr))
+	}
+	if slices.Contains(e.Transports, "ssh") {
+		hostKeys := strings.Split(getenv("GITDB_E2E_SSH_HOSTKEYS",
+			"../../deploy/compose/certs/ssh_host_ed25519_key.pub,../../deploy/compose/certs/ssh_host_ecdsa_key.pub"), ",")
+		e.SSH = newSSHEnv(t, getenv("GITDB_E2E_SSH", "127.0.0.1:2222"), hostKeys)
+	}
 	return e
 }
 
@@ -130,18 +143,43 @@ func (e *env) api(t *testing.T, tok, method, path string, in, out any) {
 	}
 }
 
-// org is a fresh org with a writer and a reader, each with a token.
+// org is a fresh org with a writer and a reader, each with a token and, when SSH is on, an
+// SSH key behind the aliases sshWriter and sshReader.
 type org struct {
-	name           string
-	writer, reader string // tokens
+	name                 string
+	writer, reader       string // tokens
+	sshWriter, sshReader string // ssh_config aliases
+	users                map[string]string
+}
+
+// url is path's URL on transport tr as who ("writer", "reader", or "" for anonymous, which SSH
+// doesn't have: it returns "").
+func (e *env) url(tr string, o org, path, who string) string {
+	if tr == "ssh" {
+		switch who {
+		case "writer":
+			return e.SSH.url(o.sshWriter, path)
+		case "reader":
+			return e.SSH.url(o.sshReader, path)
+		}
+		return ""
+	}
+	switch who {
+	case "writer":
+		return e.gitURL(path, o.writer)
+	case "reader":
+		return e.gitURL(path, o.reader)
+	}
+	return e.gitURL(path, "")
 }
 
 func (e *env) newOrg(t *testing.T, name string) org {
 	t.Helper()
-	o := org{name: name + "-" + e.Run}
+	o := org{name: name + "-" + e.Run, users: map[string]string{}}
 	e.api(t, e.admin, "POST", "/orgs", map[string]any{"name": o.name}, nil)
-	tok := func(user, role string) string {
-		user += "-" + o.name
+	tok := func(who, role string) string {
+		user := who + "-" + o.name
+		o.users[who] = user
 		e.api(t, e.admin, "POST", "/users", map[string]any{"name": user}, nil)
 		e.api(t, e.admin, "POST", "/orgs/"+o.name+"/grants", map[string]any{"principal": user, "role": role}, nil)
 		var r struct{ Token string }
@@ -149,6 +187,17 @@ func (e *env) newOrg(t *testing.T, name string) org {
 		return r.Token
 	}
 	o.writer, o.reader = tok("writer", "write"), tok("reader", "read")
+	if e.SSH != nil {
+		key := func(who string) string {
+			user := o.users[who]
+			file, signer := e.SSH.newKey(t, user)
+			e.api(t, e.admin, "POST", "/ssh-keys", map[string]any{"principal": user,
+				"public_key": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))}, nil)
+			e.SSH.alias(t, user, file, "")
+			return user
+		}
+		o.sshWriter, o.sshReader = key("writer"), key("reader")
+	}
 	return o
 }
 

@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e dev soak failover tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e dev soak maint-load failover tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -53,6 +53,14 @@ SOAK_REPORT ?= $(CURDIR)/soak-report.md
 soak:
 	@SOAK_DURATION=$(SOAK_DURATION) SOAK_REPORT=$(SOAK_REPORT) \
 		go test -tags 'integration failpoints' -count=1 -v -run TestSoak -timeout 0 ./test/soak/
+
+## maint-load: maintenance under load (M3.T3): the load mix in alternating idle and forced-
+## maintenance phases for MAINTLOAD_DURATION (default 8m); the report goes to MAINTLOAD_REPORT
+MAINTLOAD_DURATION ?= 8m
+MAINTLOAD_REPORT ?= $(CURDIR)/maintload-report.md
+maint-load:
+	@MAINTLOAD_DURATION=$(MAINTLOAD_DURATION) MAINTLOAD_REPORT=$(MAINTLOAD_REPORT) \
+		go test -tags 'integration failpoints' -count=1 -v -run TestMaintenanceUnderLoad -timeout 0 ./test/soak/
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

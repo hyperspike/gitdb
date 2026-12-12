@@ -24,15 +24,20 @@ func useCgroup(attr *syscall.SysProcAttr, dir string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
-// wrapNice runs git under nice and, when present, ionice (idle-ish best effort).
-func wrapNice(git string, args []string) (string, []string) {
+// wrapNice runs git under nice and, when present, ionice: bulk work at nice 10 and the
+// lowest best-effort IO priority, maintenance at nice 19 and idle IO, below it.
+func wrapNice(git string, args []string, maint bool) (string, []string) {
 	nice, err := exec.LookPath("nice")
 	if err != nil {
 		return git, args
 	}
 	pre := []string{"-n", "10"}
+	io := []string{"-c", "2", "-n", "7"}
+	if maint {
+		pre, io = []string{"-n", "19"}, []string{"-c", "3"}
+	}
 	if ionice, err := exec.LookPath("ionice"); err == nil {
-		pre = append(pre, ionice, "-c", "2", "-n", "7")
+		pre = append(append(pre, ionice), io...)
 	}
 	return nice, append(append(pre, git), args...)
 }
