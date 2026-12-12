@@ -478,7 +478,7 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 		for i, u := range updates {
 			rus[i] = gitexec.RefUpdate{Name: u.Name, Old: u.Old, New: u.New}
 		}
-		if err := n.cfg.Git.UpdateRefs(ctx, repoDir, rus, zero); err != nil {
+		if err := n.updateRefs(ctx, repoDir, rus, zero); err != nil {
 			return applied, err
 		}
 	default:

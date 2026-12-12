@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -146,11 +148,29 @@ func (n *Node) Recover(ctx context.Context) error {
 	return nil
 }
 
+// updateRefs is every ref write on a node. The caller holds the repo lock. The write is not
+// killed when ctx is cancelled (a router giving up on Apply): update-ref is short, and
+// killing it mid-transaction is what leaves lock files behind. It has its own minute.
+func (n *Node) updateRefs(ctx context.Context, repoDir string, ups []gitexec.RefUpdate, zero string) error {
+	if k, err := clearStaleLocks(repoDir); err != nil {
+		return err
+	} else if k > 0 {
+		n.cfg.Log.WarnContext(ctx, "removed stale ref locks", "locks", k)
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	return n.cfg.Git.UpdateRefs(wctx, repoDir, ups, zero)
+}
+
 // clearStaleLocks removes the lock files a git process killed mid-write leaves behind: the
 // reftable stack's (tables.list.lock, and a table's lock during compaction), HEAD's and the
-// config's. Without this, every later ref update fails with "cannot lock references". It is
-// safe only where recovery calls it: under the repo lock, once per process, when every git
-// process that could hold such a lock died with the previous one.
+// config's. Without this, every later ref update fails with "cannot lock references".
+//
+// It is safe only under the repo lock. Every git process that writes a repo's refs on this
+// node runs under that lock, and gitexec reaps the whole process group before returning, so
+// a lock file seen while holding the repo lock belongs to a process that is gone. That
+// includes processes of a previous node process: systemd's KillMode=control-group and a
+// container restart kill them with it.
 func clearStaleLocks(repoDir string) (int, error) {
 	locks, err := filepath.Glob(filepath.Join(repoDir, "reftable", "*.lock"))
 	if err != nil {

@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e dev soak tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e dev soak failover tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -46,9 +46,17 @@ dev:
 dev-down:
 	docker compose -f deploy/compose/docker-compose.yml down $(if $(V),-v)
 
-## soak: nemesis-driven soak run (lands in M2)
+## soak: the fault soak (M2.F3) for SOAK_DURATION (default 1h, the nightly run) in SOAK_WINDOW
+## windows (default 5m); the report goes to SOAK_REPORT (default soak-report.md)
+SOAK_DURATION ?= 1h
+SOAK_REPORT ?= $(CURDIR)/soak-report.md
 soak:
-	@echo "make soak: lands in M2" >&2; exit 1
+	@SOAK_DURATION=$(SOAK_DURATION) SOAK_REPORT=$(SOAK_REPORT) \
+		go test -tags 'integration failpoints' -count=1 -v -run TestSoak -timeout 0 ./test/soak/
+
+## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
+failover:
+	@scripts/failover.sh
 
 ## tools: install pinned golangci-lint and build gitdblint into bin/
 tools: $(BIN)/golangci-lint $(BIN)/gitdblint

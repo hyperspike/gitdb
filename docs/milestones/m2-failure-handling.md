@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1–C5, L1–L4, P1, F1, F2 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress**. C1–C5, L1–L4, P1, F1, F2 and F3 (the harness) are done. Still open: the 24h soak and B1, which need the benchmark hardware, and F4, the LazyFS stretch goal. · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -158,7 +158,30 @@ Since the fixes, 8 runs of 600 operations and one of 3,000 operations (39 faults
 - `test/soak`: a long run of the linearizability workload plus random faults and background clones. The fast invariant check runs every 5 minutes and the full check hourly. It writes a report: violations, fault timeline, time to heal after each fault, and push and fetch error rates.
 - Nightly in CI: 1h. Before the M2 exit: 24h on the benchmark hardware.
 
+*As built (F3):* `test/soak` (`make soak`; `SOAK_DURATION` defaults to 1h, `SOAK_WINDOW` to 5m, and the report goes to `SOAK_REPORT`). The workload and the nemesis moved into importable files in `test/linearizability` (`Run`, `Nemesis`, `AdvanceClock`, `Converge`), so the soak and F2 share them. Each window works on fresh repos:
+1. The workload and the nemesis run for the window, and the window's history must be linearizable.
+2. The faults stop, and every replica must be current, with no txn open, within heal_after + 1 min. That is the M2 exit criterion, and the time it took is recorded.
+3. The fast (PG-only) invariant check runs. The full I1/I2 check runs hourly and after the last window.
+
+A background client clones and fscks a repo every second throughout. The report covers violations, error rates, a fault table, convergence times and the fault timeline. When a history is illegal, `Run` now names the repo and the shortest failing prefix and lists the operations before it.
+
+The first soaks found a third bug. A router giving up on Apply cancelled the node's context, gitexec SIGKILLed `update-ref`, and the reftable lock it left blocked every later heal of that repo. This happened on a live node, not a restart, so recovery never saw it. Fix: every ref write (`node.updateRefs`) clears stale ref locks first, which is safe under the repo lock because all ref writers hold it and are reaped before it is released, and it runs detached from the caller's cancellation with its own timeout.
+
+First 20-minute run, in [docs/results/soak-2026-12-12-20m.md](../results/soak-2026-12-12-20m.md):
+- 4 windows, 528 faults, about 38,000 operations;
+- no violations;
+- convergence after the last fault: median 1.3s, max 2.0s;
+- push error rate (failed or ambiguous) 11.8%;
+- read error rate 0.25%, background clone error rate 0.3%.
+
+Open:
+- **One unexplained linearizability failure.** A 1-minute soak window, before the lock fix, failed the linearizability check. Its details were not captured, and it hasn't recurred in more than 12 windows since, nor in 9 F2 runs. The explainer will show it if it does.
+- **One unexplained `TestLinearizable` failure.** It failed once during a full `make test-integration` under `-race`, with its message lost. It passed in every rerun, including three concurrent `-race` runs.
+- **Still to do:** the 1h nightly run needs CI (there is no remote yet), and the 24h run needs the benchmark hardware.
+
 #### M2.F4 LazyFS (stretch goal)
+
+*Not started.* It is a stretch goal and not an exit criterion. It needs LazyFS (C++/FUSE) built into a node image that runs privileged with `/dev/fuse`. Left for after B1, on Linux hardware.
 
 - Run one node on LazyFS, which drops writes that weren't fsynced when told to. Kill it at failpoints between each fsync in Prepare and Promote, then drop the unsynced writes, restart, and check I1 and I2. This tests the fsync ordering in design §5.1 steps 4 and 6 directly.
 
@@ -167,6 +190,8 @@ Since the fixes, 8 runs of 600 operations and one of 3,000 operations (39 faults
 #### M2.B1 Multi-host benchmark
 
 **Deps:** M1, hardware ([plan.md §6](../plan.md#6-decisions-and-dependencies-by-milestone))
+
+*Blocked:* no benchmark hardware yet (plan §6). M2 stays open until this runs.
 
 - Re-run `spike/router-tee` on the hardware first, to close the spike's follow-up and get a baseline.
 - Then the real benchmark from design §10.2: a 2 GiB push to 3 replicas while 500 small pushes and 200 clones run at the same time. Record `Apply` p99 (idle and loaded), per-stream bulk throughput against link rate, router RSS and CPU, node CPU and disk.

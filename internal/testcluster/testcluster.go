@@ -517,18 +517,7 @@ func (c *Cluster) Check(t testing.TB) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	var cfg config.Reconciler
-	c.loadConfig(&cfg, "GITDB_PG_DSN=unused")
-	env := invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history}
-	if !c.opts.StubNodes {
-		git, err := gitexec.New(ctx, gitexec.Options{Home: t.TempDir()})
-		if err != nil {
-			t.Errorf("invariant checker: %v", err)
-			return
-		}
-		env.Nodes = localNodes{c: c, git: git}
-	}
-	r, err := invariant.Run(ctx, env)
+	r, err := c.CheckReport(ctx, !c.opts.StubNodes)
 	if err != nil {
 		t.Errorf("invariant checker: %v", err)
 		return
@@ -536,6 +525,23 @@ func (c *Cluster) Check(t testing.TB) {
 	if !r.OK() {
 		t.Errorf("invariants violated: %s", r)
 	}
+}
+
+// CheckReport runs the invariant checker and returns its report. full adds I1 and I2, which
+// read every replica's repo and need the cluster quiet; without it only PostgreSQL is checked
+// (the soak's fast check, M2.F3).
+func (c *Cluster) CheckReport(ctx context.Context, full bool) (invariant.Report, error) {
+	var cfg config.Reconciler
+	c.loadConfig(&cfg, "GITDB_PG_DSN=unused")
+	env := invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history}
+	if full {
+		git, err := gitexec.New(ctx, gitexec.Options{Home: c.t.TempDir()})
+		if err != nil {
+			return invariant.Report{}, err
+		}
+		env.Nodes = localNodes{c: c, git: git}
+	}
+	return invariant.Run(ctx, env)
 }
 
 // syncBuffer collects every service's logs, printed if the test fails.

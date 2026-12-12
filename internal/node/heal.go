@@ -150,7 +150,7 @@ func (n *Node) converge(ctx context.Context, repo transport.RepoID, repoDir stri
 			ups = append(ups, gitexec.RefUpdate{Name: name, Old: have[name], New: snap.Refs[name]})
 		}
 	}
-	return n.cfg.Git.UpdateRefs(ctx, repoDir, ups, zero)
+	return n.updateRefs(ctx, repoDir, ups, zero)
 }
 
 // maxHaves bounds the have lines a heal sends; past that the sibling just sends more.
