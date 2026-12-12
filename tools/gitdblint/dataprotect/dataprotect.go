@@ -45,8 +45,11 @@ var telemetryPkgs = []string{
 }
 
 var (
-	// sessionSet matches a SET statement at the start of a statement that is not SET LOCAL.
-	sessionSet  = regexp.MustCompile(`(?is)(?:^|;)\s*(?:--[^\n]*\n\s*)*SET\s+(\w+)`)
+	// sessionSet matches a SQL SET statement at the start of a statement. Group 1 is "LOCAL"
+	// for a transaction-local SET, which is allowed. The tail must look like SQL (x = …, x TO …,
+	// ROLE, SESSION AUTHORIZATION, TIME ZONE) so that prose such as "Set failed" isn't flagged.
+	sessionSet = regexp.MustCompile(`(?is)(?:^|;)\s*(?:--[^\n]*\n\s*)*SET\s+(?:(LOCAL|SESSION)\s+)?` +
+		`(?:ROLE\b|SESSION\s+AUTHORIZATION\b|TIME\s+ZONE\b|[\w.]+\s*(?:=|\bTO\b))`)
 	sessionConf = regexp.MustCompile(`(?is)\bset_config\s*\([^)]*,\s*false\s*\)`)
 )
 

@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.5 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.5, M0.8 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -110,6 +110,8 @@ Ported from `spike/router-tee/go` and hardened:
 - Actions: `off`, `error(msg)`, `delay(d)`, `hang` (until the context ends), `crash` (calls a hook: `os.Exit(137)` in a process, or cancelling the service in testcluster), and `count(n)` (fire on the nth hit).
 - Control: a Go API for testcluster, and `GITDB_FAILPOINTS="name=action;…"` plus an admin-port endpoint for e2e.
 - A lint check that every failpoint name is listed in `internal/failpoint/names.go`, so tests can't refer to points that don't exist.
+
+*As built:* `Inject(ctx, name) error`. Rules can be scoped to one service instance (`failpoint.WithScope(ctx, "n1")`, or `n1:node/heartbeat=crash` in `GITDB_FAILPOINTS`), because testcluster runs several nodes in one process. `count(n):action` fires on the nth hit only. After the crash hook returns (in testcluster), `Inject` returns `ErrCrashed` so the caller unwinds. A build without the tag refuses a non-empty `GITDB_FAILPOINTS`, so a misbuilt image fails loudly. gitdblint's `failpointname` analyzer requires the name to be a constant from `internal/failpoint`, and a unit test checks that `Names` lists every constant. The admin handler is `GET /`, `PUT /<name>` (body is the action, `?scope=`) and `DELETE /<name>`.
 
 ### M0.9 Faulty transport
 

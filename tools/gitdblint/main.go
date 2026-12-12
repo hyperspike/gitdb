@@ -5,8 +5,9 @@ import (
 	"golang.org/x/tools/go/analysis/multichecker"
 
 	"github.com/hyperspike/gitdb/tools/gitdblint/dataprotect"
+	"github.com/hyperspike/gitdb/tools/gitdblint/failpointname"
 )
 
 func main() {
-	multichecker.Main(dataprotect.Analyzer)
+	multichecker.Main(dataprotect.Analyzer, failpointname.Analyzer)
 }
