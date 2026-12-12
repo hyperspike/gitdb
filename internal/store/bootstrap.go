@@ -39,7 +39,7 @@ func Bootstrap(ctx context.Context, dsn, name string, ttl time.Duration) (string
 			return ErrBootstrapped
 		}
 		var pid, cid int64
-		if err := tx.QueryRow(ctx, `INSERT INTO principals (kind, name, is_site_admin) VALUES ('user', $1, true) RETURNING id`, name).Scan(&pid); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT gitdb.new_user($1, true)`, name).Scan(&pid); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO credentials (principal_id, kind, lookup, expires_at, description)

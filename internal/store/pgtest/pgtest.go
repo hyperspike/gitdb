@@ -137,6 +137,24 @@ func (s *Server) NewDB(t testing.TB) *DB {
 	return db
 }
 
+// NewEmptyDB creates a database with no schema, for tests that migrate it themselves. It is
+// dropped when the test ends.
+func (s *Server) NewEmptyDB(t testing.TB) *DB {
+	t.Helper()
+	ctx := context.Background()
+	name := fmt.Sprintf("t%d_%s", s.seq.Add(1), sanitize(t.Name()))
+	if _, err := s.admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("pgtest: create database: %v", err)
+	}
+	db := &DB{Name: name, server: s}
+	db.Super = db.Pool(t, "postgres")
+	t.Cleanup(func() {
+		db.Super.Close()
+		_, _ = s.admin.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name))
+	})
+	return db
+}
+
 // DSN returns a DSN for this database as the given role.
 func (db *DB) DSN(user string) string { return db.server.dsn(db.Name, user) }
 

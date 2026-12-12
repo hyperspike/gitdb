@@ -74,6 +74,17 @@ type Store interface {
 	RepoByPath(ctx context.Context, org int64, path string) (Repo, error)
 	SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error)
 	SSHStore
+	ListMembers(ctx context.Context, actor *auth.Principal, org int64) ([]Member, error)
+	AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
+	RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
+}
+
+// Member is an org member as the API shows it. Source says how they joined: personal (their
+// own org), manual, grant, team or idp.
+type Member struct {
+	Name      string    `json:"name"`
+	Source    string    `json:"source"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Nodes creates repos on storage nodes; *transport.Registry satisfies it.
@@ -131,6 +142,10 @@ func New(cfg Config) *API {
 	h("PUT /api/v1/orgs/{org}/repos/{repo}/protection", a.setProtection)
 	h("POST /api/v1/orgs/{org}/service-accounts", a.createServiceAccount)
 	h("POST /api/v1/orgs/{org}/grants", a.createGrant)
+	h("GET /api/v1/orgs/{org}/members", a.listMembers)
+	h("PUT /api/v1/orgs/{org}/members/{name}", a.addMember)
+	h("DELETE /api/v1/orgs/{org}/members/{name}", a.removeMember)
+	h("DELETE /api/v1/orgs/{org}/membership", a.leave)
 	h("DELETE /api/v1/orgs/{org}/grants/{id}", a.deleteGrant)
 	return a
 }
@@ -576,4 +591,50 @@ func (a *API) setProtection(r *request) (any, error) {
 		return nil, err
 	}
 	return map[string]string{"status": res}, nil
+}
+
+func (a *API) listMembers(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	ms, err := a.cfg.Store.ListMembers(r.ctx, r.actor, o.ID)
+	if ms == nil && err == nil {
+		ms = []Member{}
+	}
+	return ms, err
+}
+
+func (a *API) member(r *request) (Org, int64, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return Org{}, 0, err
+	}
+	id, err := a.cfg.Store.PrincipalID(r.ctx, r.actor, r.PathValue("name"))
+	return o, id, err
+}
+
+func (a *API) addMember(r *request) (any, error) {
+	o, id, err := a.member(r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.AddMember(r.ctx, r.actor, o.ID, id)
+}
+
+func (a *API) removeMember(r *request) (any, error) {
+	o, id, err := a.member(r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.RemoveMember(r.ctx, r.actor, o.ID, id)
+}
+
+// leave removes the caller from an org; it needs no admin.
+func (a *API) leave(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.RemoveMember(r.ctx, r.actor, o.ID, r.actor.ID)
 }

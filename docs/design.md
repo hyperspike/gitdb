@@ -668,6 +668,8 @@ GitDB stands alone, but it uses the identity providers an organisation already h
 | **Service account** | Long-lived automation, internal services such as a forge or code search, and deploy keys | Tokens and SSH keys registered to it, or federated workload tokens (below) |
 | *Federated workload* | One CI job, or one Kubernetes pod | Presents a short-lived OIDC JWT from its own platform (GitHub Actions, GitLab CI, or a Kubernetes projected service-account token). A trust policy maps it to a service account. No row is stored per job. |
 
+**Users belong to orgs.** Every user has a **personal org**, named after their login, created with them and administered by them; users and orgs share one namespace, because both are the first segment of a repo path. A user also belongs to any org that adds them, and joins an org implicitly through an org-level grant or a place on one of its teams. Membership says whom an org vouches for (an org's SSH CA certifies only its members, §11.5) and which orgs a user sees; it grants no repo access by itself, which stays with grants (§11.3). A repo grant to a non-member makes an *outside collaborator*. Leaving an org removes the org's grants and team places with it, but not repo grants. A personal org has one member and can't be left. A service account belongs to the org that owns it.
+
 A **deploy key** is an SSH key on a service account, scoped to one repo. Federation gives CI jobs and in-cluster services one mechanism and no stored secrets: the platform issues the credential, and GitDB only stores the policy saying which claims it accepts.
 
 ### 11.2 Credentials
@@ -726,6 +728,7 @@ CREATE TABLE orgs (
   default_protection_level text NOT NULL DEFAULT 'standard',  -- §11.6
   kek_ref     text,                                 -- Transit key name or KMS key ARN (§11.8); NULL until first backup
   erased_at   timestamptz,                          -- §11.10
+  personal_principal_id bigint UNIQUE REFERENCES principals(id),  -- a user's personal org (§11.1)
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 -- repos.org_id, public_read and protection_level are defined in §4.
@@ -755,6 +758,14 @@ CREATE TABLE teams (
   idp_group  text,                                 -- membership synced from the OIDC groups claim
   UNIQUE (org_id, name)
 );
+CREATE TABLE org_members (                       -- §11.1; orgs.personal_principal_id marks a personal org
+  org_id        bigint NOT NULL REFERENCES orgs(id),
+  principal_id  bigint NOT NULL REFERENCES principals(id),   -- users only
+  source        text   NOT NULL CHECK (source IN ('personal','manual','grant','team','idp')),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, principal_id)
+);
+
 CREATE TABLE team_members (
   team_id       bigint NOT NULL REFERENCES teams(id),
   principal_id  bigint NOT NULL REFERENCES principals(id),
@@ -856,7 +867,7 @@ CREATE TABLE secret_findings (                    -- §11.9
 );
 ```
 
-An org admin can trust an issuer or CA only for their own org (`owner_org_id`). The policies it maps to can only name that org's service accounts, and a CA scoped to an org can only certify that org's users: users don't belong to an org, so a certificate from an org's CA reaches only that org's repos. Site-wide issuers, such as the IdP used for `gitdb login`, are managed by site admins.
+An org admin can trust an issuer or CA only for their own org (`owner_org_id`). The policies it maps to can only name that org's service accounts, and a CA scoped to an org can only certify that org's members (§11.1). A certificate from an org's CA also reaches only that org's repos, so an org's CA can't vouch for a member in their other orgs. Site-wide issuers, such as the IdP used for `gitdb login`, are managed by site admins.
 
 ### 11.6 Data classification
 

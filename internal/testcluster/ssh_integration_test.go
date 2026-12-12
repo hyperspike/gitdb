@@ -268,6 +268,21 @@ func TestSSHCertificates(t *testing.T) {
 	src.CriticalOptions = map[string]string{"source-address": "10.9.9.0/24,127.0.0.1/32"}
 	ok("source-address here", src)
 	denied("org CA outside its org", c.SSHURL(0, "other/lib"), valid(16, "acme-bob"))
+	// An org's CA certifies only the org's members: a repo grant alone (an outside
+	// collaborator) isn't enough.
+	carl := c.User("acme-carl", "", "")
+	if _, err := c.DB.Super.Exec(context.Background(), `INSERT INTO grants (principal_id, repo_id, role)
+		SELECT $1, id, 'read' FROM repos WHERE path = 'acme/api'`, carl); err != nil {
+		t.Fatal(err)
+	}
+	denied("non-member", url, valid(18, "acme-carl"))
+	if _, err := c.DB.Super.Exec(context.Background(), `INSERT INTO org_members (org_id, principal_id, source)
+		SELECT id, $1, 'manual' FROM orgs WHERE name = 'acme'`, carl); err != nil {
+		t.Fatal(err)
+	}
+	c.Clock().Advance(2 * time.Minute)
+	now = c.Clock().Now()
+	ok("member", valid(19, "acme-carl"))
 	other := newSSHCA(t)
 	if out, err := g.ssh(key, other.issue(key, valid(17, "acme-bob"))...).try(t.TempDir(), "ls-remote", url); err == nil {
 		t.Fatalf("untrusted CA accepted:\n%s", out)

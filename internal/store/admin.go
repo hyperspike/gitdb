@@ -278,3 +278,28 @@ func (s AdminStore) RevokeSSHCert(ctx context.Context, actor *auth.Principal, is
 	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_revoke_ssh_cert($1, $2, $3, $4, $5)`, actor.ID, cred(actor), issuer, keyID, serial)
 	return adminErr(err)
 }
+
+// ListMembers implements adminapi.Store.
+func (s AdminStore) ListMembers(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.Member, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT name, source, created_at FROM gitdb.admin_list_members($1, $2, $3)`, actor.ID, cred(actor), org)
+	if err != nil {
+		return nil, adminErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Member, error) {
+		var m adminapi.Member
+		return m, r.Scan(&m.Name, &m.Source, &m.CreatedAt)
+	})
+	return out, adminErr(err)
+}
+
+// AddMember implements adminapi.Store.
+func (s AdminStore) AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_add_member($1, $2, $3, $4)`, actor.ID, cred(actor), org, principal)
+	return adminErr(err)
+}
+
+// RemoveMember implements adminapi.Store.
+func (s AdminStore) RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_remove_member($1, $2, $3, $4)`, actor.ID, cred(actor), org, principal)
+	return adminErr(err)
+}

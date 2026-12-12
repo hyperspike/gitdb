@@ -1,6 +1,6 @@
 # M3 — Full protocol, identity and maintenance
 
-Status: **In progress**. S1–S3 are done. ·  Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
+Status: **In progress**. S1–S3 and A0 are done. ·  Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
 
 **Goal:** everything a developer or a CI system needs every day, and repos that stay fast as they age. This milestone adds SSH, the rest of the identity model (design §11), ref rules and hooks, maintenance and fork networks.
 
@@ -35,7 +35,7 @@ Status: **In progress**. S1–S3 are done. ·  Plan: [plan.md §5](../plan.md#m3
 - **Certificates:** the signing CA must be in `trusted_issuers` (`kind='ssh_ca'`). Checks: `valid_after`/`valid_before` within `clock_skew`, the valid principals name a GitDB user allowed by `principal_pattern`, the CA's `owner_org_id` limits it to that org's users, `source-address` is honoured if present, the key ID and serial aren't in `ssh_revocations`, and `force-command` is rejected.
 - Both the "key not registered" and the "no access" error say the same thing, so neither existence nor access leaks.
 
-*As built (S2):* migration `0005_ssh` adds `gitdb.lookup_ssh_ca`, `gitdb.lookup_ssh_cert_user` and admin functions for SSH keys, CAs and revocations; the router still has no grant on the identity tables. A key is looked up by the raw SHA-256 of its wire form through `gitdb.lookup_credential`, so its scope applies exactly as a token's; a token's lookup can't be presented as a key or the reverse. Certificates: the CA is found by its key's fingerprint (`trusted_issuers.issuer`), the validity window is checked with `clock_skew` either side, `force-command` and any critical option other than `source-address` refuse the certificate, and the CA signature is checked by `ssh.CertChecker`. The first valid principal naming an active user that the CA's `principal_pattern` (a `path.Match` glob) allows is used; revocation by key ID or serial is checked with it. **Org CAs:** users don't belong to an org, so "a CA scoped to an org can only certify that org's users" is enforced as *a certificate from an org's CA reaches only that org's repos* (`Principal.OrgLimit`); the commit-time re-check still applies. Every refusal at login is the same `Permission denied (publickey)`; after login, a missing repo and one the user can't read both say `repository not found`. Lookups are cached for `authz_cache_ttl`. Admin: `POST/GET /api/v1/ssh-keys`, `DELETE /api/v1/ssh-keys/{id}` (revokes, like a token; `ref_log` keeps the row), `POST /api/v1/issuers` (`kind: ssh_ca` for now; O2 adds OIDC), `POST /api/v1/issuers/{id}/revocations`, and `gitdb ssh-key add|list|remove`, `gitdb issuer add --ssh-ca`, `gitdb ssh-cert revoke`. Rate limiting of failures is A2. Tests: `TestSSHDeployKey`, `TestSSHCertificates` (valid, second principal, skew, pattern, unknown user, expired, `force-command`, `source-address` both ways, org limit, untrusted CA, revocation by key ID and serial), `TestSSHAdmin` (the CLI path, authority and audit).
+*As built (S2):* migration `0005_ssh` adds `gitdb.lookup_ssh_ca`, `gitdb.lookup_ssh_cert_user` and admin functions for SSH keys, CAs and revocations; the router still has no grant on the identity tables. A key is looked up by the raw SHA-256 of its wire form through `gitdb.lookup_credential`, so its scope applies exactly as a token's; a token's lookup can't be presented as a key or the reverse. Certificates: the CA is found by its key's fingerprint (`trusted_issuers.issuer`), the validity window is checked with `clock_skew` either side, `force-command` and any critical option other than `source-address` refuse the certificate, and the CA signature is checked by `ssh.CertChecker`. The first valid principal naming an active user that the CA's `principal_pattern` (a `path.Match` glob) allows is used; revocation by key ID or serial is checked with it. **Org CAs:** an org's CA certifies only the org's members (A0, checked in `gitdb.lookup_ssh_cert_user`), and its certificates reach only that org's repos (`Principal.OrgLimit`), so the CA can't vouch for a member in their other orgs. Every refusal at login is the same `Permission denied (publickey)`; after login, a missing repo and one the user can't read both say `repository not found`. Lookups are cached for `authz_cache_ttl`. Admin: `POST/GET /api/v1/ssh-keys`, `DELETE /api/v1/ssh-keys/{id}` (revokes, like a token; `ref_log` keeps the row), `POST /api/v1/issuers` (`kind: ssh_ca` for now; O2 adds OIDC), `POST /api/v1/issuers/{id}/revocations`, and `gitdb ssh-key add|list|remove`, `gitdb issuer add --ssh-ca`, `gitdb ssh-cert revoke`. Rate limiting of failures is A2. Tests: `TestSSHDeployKey`, `TestSSHCertificates` (valid, second principal, skew, pattern, unknown user, expired, `force-command`, `source-address` both ways, org limit, untrusted CA, revocation by key ID and serial), `TestSSHAdmin` (the CLI path, authority and audit).
 
 #### M3.S3 Host key rotation
 
@@ -66,6 +66,19 @@ Status: **In progress**. S1–S3 are done. ·  Plan: [plan.md §5](../plan.md#m3
 - Documented setups for GitHub Actions (`token.actions.githubusercontent.com`), GitLab CI (`id_tokens`) and Kubernetes projected service-account tokens (the cluster's issuer, with `aud=gitdb`).
 
 ### Access control
+
+#### M3.A0 Org membership
+
+**Deps:** M1.I3
+
+Added 2026-12-12 at the user's request: users belong to orgs (design §11.1).
+
+- `org_members` and `orgs.personal_principal_id`. Every user gets a personal org named after their login, which they administer. Users and orgs share one namespace.
+- Membership comes from an admin, an org-level grant or a team place, and leaving takes the org's grants and team places along. Membership grants no repo access.
+- An org's SSH CA certifies only members.
+- Admin API and CLI: `gitdb org member list|add|remove`, `gitdb org leave`.
+
+*As built (A0):* migration `0006_org_members`. Triggers keep the invariants: an org-level grant to a user or a team place inserts the membership (`source` `grant`, `team` or `idp`), only users are members, a personal org takes no other member, and deleting a membership deletes the user's grants on the org and places on its teams (repo grants stay: outside collaborators). `gitdb.new_user` creates the user, the personal org, the membership and the admin grant; the admin API and `gitdb-admin bootstrap` both use it, and O1's auto-provisioning will. A login already taken as an org name is refused (409), and so is an org named like a user. `admin_list_orgs` also lists orgs the caller belongs to or, for a service account, is owned by. Backfill: a personal org for every user whose login is free as an org name, and membership from existing org grants and teams. Tests: `TestOrgMembership` (CLI and git), `TestOrgMembersBackfill` (migrating from version 5), and a non-member case in `TestSSHCertificates`.
 
 #### M3.A1 Ref rules
 

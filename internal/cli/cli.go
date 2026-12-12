@@ -28,6 +28,10 @@ const usage = `usage: gitdb <command> [args]
   whoami
   org create <org> [--protection standard|restricted]
   org list
+  org member list <org>
+  org member add <org> <user>
+  org member remove <org> <user>
+  org leave <org>
   repo create <org>/<name> [--public]
   repo list <org>
   repo delete <org>/<name>
@@ -100,6 +104,10 @@ func Run(ctx context.Context, args []string, env Env) error {
 		cmd += " " + args[1]
 		args = args[2:]
 	} else {
+		args = args[1:]
+	}
+	if cmd == "org member" && len(args) > 0 {
+		cmd += " " + args[0]
 		args = args[1:]
 	}
 	switch cmd {
@@ -284,6 +292,25 @@ func Run(ctx context.Context, args []string, env Env) error {
 			body["serial"] = n
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers/"+url.PathEscape(*issuer)+"/revocations", body))
+	case "org member list":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(args[0])+"/members", nil))
+	case "org member add", "org member remove":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		method := http.MethodPut
+		if strings.HasSuffix(cmd, "remove") {
+			method = http.MethodDelete
+		}
+		return c.print(c.call(ctx, method, "/api/v1/orgs/"+url.PathEscape(args[0])+"/members/"+url.PathEscape(args[1]), nil))
+	case "org leave":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+url.PathEscape(args[0])+"/membership", nil))
 	case "grant add":
 		fs := newFlags("grant add")
 		principal := fs.String("principal", "", "user login or org/service-account")

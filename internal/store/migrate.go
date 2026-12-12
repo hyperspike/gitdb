@@ -16,7 +16,7 @@ import (
 
 // SchemaVersion is the schema version this build knows: the number of the newest migration.
 // A test checks it against the embedded migrations.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
@@ -65,6 +65,24 @@ func Migrate(ctx context.Context, dsn string) (applied []int64, err error) {
 		applied = append(applied, r.Source.Version)
 	}
 	return applied, nil
+}
+
+// MigrateTo applies pending migrations up to and including version, for tests of a
+// migration's backfill.
+func MigrateTo(ctx context.Context, dsn string, version int64) (err error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return err
+	}
+	defer closeAndJoin(db, &err)
+	p, err := newProvider(db)
+	if err != nil {
+		return err
+	}
+	if _, err := p.UpTo(ctx, version); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	return nil
 }
 
 // Status lists every known migration and whether it has been applied.

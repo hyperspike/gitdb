@@ -34,7 +34,7 @@ var (
 	rlsTables = append(append([]string{}, orgFenced...), "replicas", "nodes")
 	// Tables with an org_id column that are identity tables, readable by the router only
 	// through SECURITY DEFINER functions, so not fenced.
-	orgIDNotFenced = map[string]bool{"teams": true, "grants": true}
+	orgIDNotFenced = map[string]bool{"teams": true, "grants": true, "org_members": true}
 )
 
 var nullLog = slog.New(slog.NewTextHandler(io.Discard, nil))
