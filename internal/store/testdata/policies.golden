@@ -34,6 +34,12 @@ public.nodes reconciler_all PERMISSIVE ALL {gitdb_reconciler}
 public.nodes router_read PERMISSIVE SELECT {gitdb_router}
   using: true
   check: 
+public.org_erasures owner_all PERMISSIVE ALL {gitdb_owner}
+  using: true
+  check: true
+public.org_erasures reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
 public.org_keks reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true

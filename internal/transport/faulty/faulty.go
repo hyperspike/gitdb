@@ -26,6 +26,8 @@ const (
 	ScanRepo       Method = "ScanRepo"
 	SyncPool       Method = "SyncPool"
 	LeavePool      Method = "LeavePool"
+	DeleteRepo     Method = "DeleteRepo"
+	DeletePool     Method = "DeletePool"
 	Backup         Method = "Backup"
 	Restore        Method = "Restore"
 	Prepare        Method = "Prepare"
@@ -314,6 +316,16 @@ func (cl *client) Backup(ctx context.Context, req transport.BackupRequest) (tran
 
 func (cl *client) LeavePool(ctx context.Context, repo transport.RepoID) error {
 	_, err := control(ctx, cl, LeavePool, func() (struct{}, error) { return struct{}{}, cl.c.LeavePool(ctx, repo) })
+	return err
+}
+
+func (cl *client) DeleteRepo(ctx context.Context, repo transport.RepoID) error {
+	_, err := control(ctx, cl, DeleteRepo, func() (struct{}, error) { return struct{}{}, cl.c.DeleteRepo(ctx, repo) })
+	return err
+}
+
+func (cl *client) DeletePool(ctx context.Context, pool int64) error {
+	_, err := control(ctx, cl, DeletePool, func() (struct{}, error) { return struct{}{}, cl.c.DeletePool(ctx, pool) })
 	return err
 }
 

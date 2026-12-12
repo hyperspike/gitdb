@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1, B2 and B3 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1, B2, B3 and B5 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -104,6 +104,45 @@ Status: **In progress** — B1, B2 and B3 code-complete 2026-12-12 against compo
 - **Principal erasure:** `gitdb-admin principal erase <id>` sets the name to `erased-<id>`, sets `erased_at`, and deletes the principal's `oidc_identities` and `credentials`. A test checks that `audit_log`, `ref_log` and `secret_findings` keep only the surrogate id.
 - **History-rewrite erasure:** a test that force-pushes a rewrite and checks the old objects are gone from every replica after `prune_grace` (fake clock), and from backups after retention.
 - KEK-store snapshot retention is checked to be shorter than the published erasure window.
+
+*As built (B5):* Runbook in [docs/ops/erasure.md](../ops/erasure.md). Migration 0018.
+- **Principal erasure.** `gitdb-admin principal erase <id> --yes` calls `gitdb.erase_principal`, run as the migrator.
+  - It renames the principal to `erased-<id>`, sets `erased_at` and `disabled_at`, and deletes its OIDC identities and credentials.
+  - A personal org and its repo paths are renamed too, since they carry the login.
+  - The credential foreign keys of `ref_log`, `audit_log` and `secret_findings` are now `ON DELETE SET NULL`. They are added `NOT VALID`: existing rows already satisfy them, and validating would scan fenced tables without an org context.
+  - The system principal can't be erased.
+  - `TestPrincipalErasure` (store) checks that the three history tables keep only the surrogate id, and that the login appears nowhere: principals, orgs, repo paths, audit targets, `ref_log` updates or OIDC subjects.
+- **Tenant erasure.**
+  - **The request.** `gitdb-admin org erase <org> --yes --by` calls `gitdb.request_org_erasure`. It closes everything in one transaction:
+    - the org is marked erased;
+    - repos are soft-deleted and renamed, so nothing is served from that moment;
+    - service accounts are disabled and their credentials revoked;
+    - memberships, teams and grants are deleted;
+    - `org_erasures` gets the request.
+  - **The `erasure` loop** in the reconciler then runs each step and records its time:
+    - **Replicas.** A new node RPC `DeleteRepo` (rename aside, then remove, under the maintenance and repo locks) runs on every replica on a node that isn't dead; then the `replicas` rows go.
+    - **Pools.** A new `DeletePool` RPC removes a pool that only the org used. A pool shared with another org's fork is synced without the erased members and repacked.
+    - **Backups.** Every object under the repos' prefixes, then the `backups`, `backup_jobs` and `restore_jobs` rows.
+    - **KEK.** `OrgKEKs.Destroy`, and `org_keks.destroyed_at` is set.
+    - **Finish.** `gitdb.finish_org_erasure` renames the org `erased-org-<id>` and writes `org.erased`.
+  - Each step is idempotent and retried every minute until it succeeds (`gitdb_org_erasures_total`, `org_erasures.last_error`).
+  - `gitdb-admin org erasure <org>` prints each step's time against `erasure_window`, plus the date when PostgreSQL backups lose the org.
+  - `TestOrgErasure` (testcluster) uses an org with a private fork pool and a fork shared with another org. It checks:
+    - the repos are unreachable before any reconciler pass;
+    - every repo directory, the private pool and acme's refs in the shared pool are gone from every node;
+    - the other org's fork still clones and `check` is clean;
+    - no acme object or row is left in the bucket or `backups`, while beta's bundles remain;
+    - the KEK is gone, and an hour of backup passes doesn't re-create it;
+    - the org is renamed, and both audit rows are present.
+- **History-rewrite erasure needed bundle retention, which B1 hadn't built.**
+  - `backup_retention` (30d) and a `backup-expire` loop delete the bundles no restore point inside retention needs: the object, its manifest, then the row. A repo deleted for longer than the retention loses every bundle (`gitdb_backups_expired_total`).
+  - A chain that ends in incrementals on a full older than `backup_full_interval` gets a consolidating full even with no push, so the chain before it can expire.
+  - `TestHistoryRewriteErasure` (testcluster) force-pushes away a commit. It checks that the commit is pruned from every replica after `prune_grace` and that the old chain leaves the bucket after retention. The test scales the bounds down (full 3h, retention 6h) because clockwork fires a 1s ticker once per fake second.
+- **Bounds checked at start.** The reconciler refuses to start when `kek_snapshot_retention` (1d, the KEK store's declared snapshot retention) isn't shorter than `erasure_window` (7d), or when `kek_rotation` doesn't exceed `backup_retention`. Both settings are in design §13.
+- **Deleted repos' bytes.** A `purge-deleted` loop now runs `DeleteRepo` on the replicas of repos deleted with `admin_delete_repo`, then drops their rows; the repo row stays for audit (`TestPurgeDeletedRepo`).
+- **Open.**
+  - A shared cross-org pool keeps the erased org's unshared objects as cruft for `prune_grace` (14d), longer than `erasure_window`. Pruning sooner would race the other members' pushes (F15).
+  - Replicas left `removing` after a drain or replacement still keep their data. Purging them needs a grace period that the drain tests can observe.
 
 #### M4.B4 Fault rows
 

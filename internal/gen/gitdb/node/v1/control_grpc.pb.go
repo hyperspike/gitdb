@@ -29,6 +29,8 @@ const (
 	ControlService_ScanRepo_FullMethodName       = "/gitdb.node.v1.ControlService/ScanRepo"
 	ControlService_SyncPool_FullMethodName       = "/gitdb.node.v1.ControlService/SyncPool"
 	ControlService_LeavePool_FullMethodName      = "/gitdb.node.v1.ControlService/LeavePool"
+	ControlService_DeleteRepo_FullMethodName     = "/gitdb.node.v1.ControlService/DeleteRepo"
+	ControlService_DeletePool_FullMethodName     = "/gitdb.node.v1.ControlService/DeletePool"
 	ControlService_Backup_FullMethodName         = "/gitdb.node.v1.ControlService/Backup"
 	ControlService_Restore_FullMethodName        = "/gitdb.node.v1.ControlService/Restore"
 )
@@ -69,6 +71,12 @@ type ControlServiceClient interface {
 	// LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
 	// alternates link (design §8.2).
 	LeavePool(ctx context.Context, in *LeavePoolRequest, opts ...grpc.CallOption) (*LeavePoolResponse, error)
+	// DeleteRepo removes a repo's data from the node: a deleted repo's replica, or an erased
+	// org's (design §11.10). A repo that isn't there is already deleted.
+	DeleteRepo(ctx context.Context, in *DeleteRepoRequest, opts ...grpc.CallOption) (*DeleteRepoResponse, error)
+	// DeletePool removes a pool that no live repo uses any more (design §11.10). A pool that
+	// isn't there is already deleted.
+	DeletePool(ctx context.Context, in *DeletePoolRequest, opts ...grpc.CallOption) (*DeletePoolResponse, error)
 	// Backup bundles a current replica's refs and objects (all, or those past the previous
 	// backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
 	// to object storage (design §9.2).
@@ -187,6 +195,26 @@ func (c *controlServiceClient) LeavePool(ctx context.Context, in *LeavePoolReque
 	return out, nil
 }
 
+func (c *controlServiceClient) DeleteRepo(ctx context.Context, in *DeleteRepoRequest, opts ...grpc.CallOption) (*DeleteRepoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteRepoResponse)
+	err := c.cc.Invoke(ctx, ControlService_DeleteRepo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlServiceClient) DeletePool(ctx context.Context, in *DeletePoolRequest, opts ...grpc.CallOption) (*DeletePoolResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeletePoolResponse)
+	err := c.cc.Invoke(ctx, ControlService_DeletePool_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *controlServiceClient) Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BackupResponse)
@@ -243,6 +271,12 @@ type ControlServiceServer interface {
 	// LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
 	// alternates link (design §8.2).
 	LeavePool(context.Context, *LeavePoolRequest) (*LeavePoolResponse, error)
+	// DeleteRepo removes a repo's data from the node: a deleted repo's replica, or an erased
+	// org's (design §11.10). A repo that isn't there is already deleted.
+	DeleteRepo(context.Context, *DeleteRepoRequest) (*DeleteRepoResponse, error)
+	// DeletePool removes a pool that no live repo uses any more (design §11.10). A pool that
+	// isn't there is already deleted.
+	DeletePool(context.Context, *DeletePoolRequest) (*DeletePoolResponse, error)
 	// Backup bundles a current replica's refs and objects (all, or those past the previous
 	// backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
 	// to object storage (design §9.2).
@@ -290,6 +324,12 @@ func (UnimplementedControlServiceServer) SyncPool(context.Context, *SyncPoolRequ
 }
 func (UnimplementedControlServiceServer) LeavePool(context.Context, *LeavePoolRequest) (*LeavePoolResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LeavePool not implemented")
+}
+func (UnimplementedControlServiceServer) DeleteRepo(context.Context, *DeleteRepoRequest) (*DeleteRepoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteRepo not implemented")
+}
+func (UnimplementedControlServiceServer) DeletePool(context.Context, *DeletePoolRequest) (*DeletePoolResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePool not implemented")
 }
 func (UnimplementedControlServiceServer) Backup(context.Context, *BackupRequest) (*BackupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Backup not implemented")
@@ -498,6 +538,42 @@ func _ControlService_LeavePool_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ControlService_DeleteRepo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteRepoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).DeleteRepo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_DeleteRepo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).DeleteRepo(ctx, req.(*DeleteRepoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ControlService_DeletePool_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePoolRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).DeletePool(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_DeletePool_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).DeletePool(ctx, req.(*DeletePoolRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ControlService_Backup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BackupRequest)
 	if err := dec(in); err != nil {
@@ -580,6 +656,14 @@ var ControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LeavePool",
 			Handler:    _ControlService_LeavePool_Handler,
+		},
+		{
+			MethodName: "DeleteRepo",
+			Handler:    _ControlService_DeleteRepo_Handler,
+		},
+		{
+			MethodName: "DeletePool",
+			Handler:    _ControlService_DeletePool_Handler,
 		},
 		{
 			MethodName: "Backup",

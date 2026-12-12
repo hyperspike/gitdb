@@ -11,6 +11,15 @@
 
 `kek_rotation` (90d) rotates each org's KEK and re-wraps its `backups` rows.
 
+**Retention.** `backup_retention` (30d) applies to every repo:
+
+- **What is kept.** The restore points inside retention, meaning every bundle made after the cutoff plus the last one made at or before it. So is every chain those points need.
+- **What goes.** The `backup-expire` loop (hourly) deletes the bundles older than the last full at or before the cutoff: each object, its manifest, then its row.
+- **Consolidating full.** A repo whose chain ends in incrementals on a full older than `backup_full_interval` gets a new full even without a push, so its old chain can expire. This is what makes a history rewrite leave the bucket ([erasure.md](erasure.md)).
+- **Deleted repos.** A repo deleted for longer than `backup_retention` loses all its bundles.
+
+Set the bucket's object lock to the same retention.
+
 **Watching it.**
 
 - `gitdb_backup_oldest_unbacked_seconds` is the age of the oldest pushed change that is in no backup. This is the RPO alert: page when it passes about twice `backup_interval`.
@@ -33,7 +42,7 @@ The plan lists every ref it will create, update or delete. Refs created after th
 
 Restores land on backup points only. Pushes after the last backup are not in any bundle, though `ref_log` still says which refs they moved.
 
-**Crypto-shredding.** Destroying an org's KEK makes every bundle of that org unreadable for good: restores and restore tests of its repos fail with a KEK error, and other orgs are untouched. Org erasure (M4.B5) does this. Never destroy a KEK by hand for any other reason.
+**Crypto-shredding.** Destroying an org's KEK makes every bundle of that org unreadable for good: restores and restore tests of its repos fail with a KEK error, and other orgs are untouched. Org erasure (`gitdb-admin org erase`, [erasure.md](erasure.md)) does this. Never destroy a KEK by hand for any other reason.
 
 PostgreSQL's own backups and point-in-time recovery are in [pg-pitr.md](pg-pitr.md).
 

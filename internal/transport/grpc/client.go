@@ -240,6 +240,18 @@ func (c *Client) LeavePool(ctx context.Context, repo transport.RepoID) error {
 	return c.wrap("leave pool", err)
 }
 
+// DeleteRepo implements transport.NodeClient.
+func (c *Client) DeleteRepo(ctx context.Context, repo transport.RepoID) error {
+	_, err := c.ctrl.DeleteRepo(ctx, &nodev1.DeleteRepoRequest{RepoId: int64(repo)})
+	return c.wrap("delete repo", err)
+}
+
+// DeletePool implements transport.NodeClient.
+func (c *Client) DeletePool(ctx context.Context, pool int64) error {
+	_, err := c.ctrl.DeletePool(ctx, &nodev1.DeletePoolRequest{PoolId: pool})
+	return c.wrap("delete pool", err)
+}
+
 // Backup implements transport.NodeClient. Like SyncPool it has no default deadline: a full
 // bundle of a large repo takes a while.
 func (c *Client) Backup(ctx context.Context, req transport.BackupRequest) (transport.BackupResult, error) {

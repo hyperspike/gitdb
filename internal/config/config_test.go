@@ -20,13 +20,12 @@ var (
 	}
 	// Facts about the deployment, not settings a service reads.
 	notSettings = map[string]bool{
-		"Git version on nodes":           true,
-		"Internal transport":             true,
-		"Node listeners":                 true,
-		"Front-door balancing":           true,
-		"Disk encryption":                true,
-		"Backup retention (object lock)": true,
-		"Restore-test sample":            true,
+		"Git version on nodes": true,
+		"Internal transport":   true,
+		"Node listeners":       true,
+		"Front-door balancing": true,
+		"Disk encryption":      true,
+		"Restore-test sample":  true,
 	}
 	backticked = regexp.MustCompile("`([a-z0-9_]+)`")
 	paren      = regexp.MustCompile(`\([^)]*\)`)

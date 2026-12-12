@@ -102,6 +102,19 @@ type Org struct {
 	PersonalPrincipalID    *int64
 }
 
+type OrgErasure struct {
+	OrgID            int64
+	RequestedAt      pgtype.Timestamptz
+	RequestedBy      string
+	ReposClosedAt    pgtype.Timestamptz
+	ReplicasPurgedAt pgtype.Timestamptz
+	PoolsReleasedAt  pgtype.Timestamptz
+	BackupsDroppedAt pgtype.Timestamptz
+	KekDestroyedAt   pgtype.Timestamptz
+	CompletedAt      pgtype.Timestamptz
+	LastError        *string
+}
+
 type OrgKek struct {
 	OrgID       int64
 	KekRef      string

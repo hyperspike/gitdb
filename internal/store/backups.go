@@ -39,7 +39,13 @@ func (s ReconcilerStore) ClaimBackups(ctx context.Context, now time.Time, every,
 		     WHERE rp.repo_id = r.id AND rp.state = 'healthy' AND rp.applied_generation = r.generation
 		     ORDER BY rp.node_id LIMIT 1) pick
 		 WHERE r.deleted_at IS NULL AND r.generation > 0
-		   AND (l.repo_id IS NULL OR (r.generation > l.generation AND l.created_at <= $1::timestamptz - $2::bigint * interval '1 microsecond'))
+		   AND (l.repo_id IS NULL
+		        OR (r.generation > l.generation AND l.created_at <= $1::timestamptz - $2::bigint * interval '1 microsecond')
+		        -- A consolidating full: the chain ends in incrementals and its full is older than
+		        -- full, so retention can let the old chain go (design §11.10).
+		        OR (lf.created_at <= $1::timestamptz - $3::bigint * interval '1 microsecond'
+		            AND l.created_at <= $1::timestamptz - $2::bigint * interval '1 microsecond'
+		            AND EXISTS (SELECT 1 FROM backups b WHERE b.repo_id = r.id AND b.kind = 'incremental' AND b.generation > lf.generation)))
 		   AND (j.repo_id IS NULL OR ((j.started_at IS NULL OR j.started_at <= $1::timestamptz - $5::bigint * interval '1 microsecond')
 		                              AND j.retry_at <= $1::timestamptz))
 		 ORDER BY l.created_at NULLS FIRST, r.id LIMIT $7`,
@@ -203,4 +209,40 @@ func (s ReconcilerStore) BackupStatus(ctx context.Context, _ time.Time, every ti
 	st.OldestUnbacked = time.Duration(oldest * float64(time.Second))
 	st.Overdue = int(overdue)
 	return st, err
+}
+
+// ExpiredBackups implements reconciler.BackupStore. A repo's restore points inside retention
+// are its bundles made after cutoff and the last one made at or before it; every chain they
+// need starts at or after the last full made at or before cutoff, so anything older goes. A
+// repo deleted before cutoff has nothing left to restore.
+func (s ReconcilerStore) ExpiredBackups(ctx context.Context, cutoff time.Time, limit int) ([]reconciler.ExpiredBackup, error) {
+	rows, err := s.Pool.Query(ctx, `WITH anchor AS (
+		  SELECT DISTINCT ON (repo_id) repo_id, created_at, generation FROM backups
+		   WHERE kind = 'full' AND created_at <= $1 ORDER BY repo_id, created_at DESC, generation DESC)
+		SELECT b.repo_id, b.generation, b.kind, b.object_key
+		  FROM backups b
+		  JOIN repos r ON r.id = b.repo_id
+		  LEFT JOIN anchor a ON a.repo_id = b.repo_id
+		 WHERE (r.deleted_at IS NOT NULL AND r.deleted_at <= $1)
+		    OR (a.repo_id IS NOT NULL AND (b.created_at, b.generation) < (a.created_at, a.generation))
+		 ORDER BY b.created_at LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (reconciler.ExpiredBackup, error) {
+		var (
+			b         reconciler.ExpiredBackup
+			repo, gen int64
+		)
+		err := r.Scan(&repo, &gen, &b.Kind, &b.Key)
+		b.Repo, b.Generation = transport.RepoID(repo), transport.Generation(gen)
+		return b, err
+	})
+}
+
+// DropBackup implements reconciler.BackupStore.
+func (s ReconcilerStore) DropBackup(ctx context.Context, b reconciler.ExpiredBackup) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM backups WHERE repo_id = $1 AND generation = $2 AND kind = $3`,
+		int64(b.Repo), int64(b.Generation), b.Kind)
+	return err
 }

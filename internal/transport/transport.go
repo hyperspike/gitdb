@@ -225,6 +225,8 @@ type NodeClient interface {
 	ScanRepo(ctx context.Context, req ScanRequest) (ScanResult, error)
 	SyncPool(ctx context.Context, req PoolSync) (int, error)
 	LeavePool(ctx context.Context, repo RepoID) error
+	DeleteRepo(ctx context.Context, repo RepoID) error
+	DeletePool(ctx context.Context, pool int64) error
 	Backup(ctx context.Context, req BackupRequest) (BackupResult, error)
 	Restore(ctx context.Context, req RestoreRequest) (RestoreResult, error)
 
@@ -275,6 +277,10 @@ type NodeServer interface {
 	SyncPool(ctx context.Context, req PoolSync) (int, error)
 	// LeavePool gives a pool member a full local copy and unlinks it (design §8.2).
 	LeavePool(ctx context.Context, repo RepoID) error
+	// DeleteRepo removes a repo's data; a missing repo is not an error (design §11.10).
+	DeleteRepo(ctx context.Context, repo RepoID) error
+	// DeletePool removes a pool no live member uses; a missing pool is not an error.
+	DeletePool(ctx context.Context, pool int64) error
 	// Backup writes an encrypted bundle and its manifest to object storage (design §9.2).
 	Backup(ctx context.Context, req BackupRequest) (BackupResult, error)
 	// Restore downloads, decrypts and indexes a backup chain (design §9.2).

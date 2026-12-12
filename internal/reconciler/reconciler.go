@@ -45,6 +45,7 @@ type Store interface {
 	PoolStore
 	BackupStore
 	RestoreStore
+	ErasureStore
 }
 
 // Placement is a new healing replica.
@@ -120,6 +121,9 @@ type Config struct {
 	OrgKEKs                                           keys.OrgKEKs
 	BackupInterval, BackupFullInterval, BackupTimeout time.Duration
 	KEKRotation                                       time.Duration
+	// BackupRetention is backup_retention: bundles no restore point inside it needs are
+	// deleted (0: 30d).
+	BackupRetention time.Duration
 	// Objects is the bucket (read credentials), for restores and restore tests; nodes get
 	// presigned URLs from it (M4.B2).
 	Objects objstore.Store
@@ -154,6 +158,8 @@ type metrics struct {
 	kekRotations  prometheus.Counter
 	restores      *prometheus.CounterVec
 	restoreTests  *prometheus.CounterVec
+	erasures      *prometheus.CounterVec
+	expired       prometheus.Counter
 }
 
 // New returns a Reconciler.
@@ -227,10 +233,14 @@ func New(cfg Config) *Reconciler {
 			Help: "Repo restores from backup the reconciler ran, by result (design §9.2)."}, []string{"result"}),
 		restoreTests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_restore_tests_total",
 			Help: "Daily restore tests of sampled backups, by result; a failure is the alert (design §9.2)."}, []string{"result"}),
+		expired: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backups_expired_total",
+			Help: "Backup bundles deleted past backup_retention (design §11.10)."}),
+		erasures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_org_erasures_total",
+			Help: "Org erasure passes, by result; an erasure retries until every step is done (design §11.10)."}, []string{"result"}),
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed,
 		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations,
-		m.restores, m.restoreTests} {
+		m.restores, m.restoreTests, m.erasures, m.expired} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}
@@ -258,13 +268,16 @@ func (r *Reconciler) Loops() []Loop {
 	}
 	loops = append(loops, Loop{Name: "secret-rescan", Interval: rescanEvery, Run: r.Rescan},
 		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain},
-		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools})
+		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools},
+		Loop{Name: "erasure", Interval: time.Minute, Run: r.Erasures},
+		Loop{Name: "purge-deleted", Interval: time.Minute, Run: r.PurgeDeleted})
 	if r.cfg.OrgKEKs != nil {
 		loops = append(loops, Loop{Name: "backup", Interval: time.Minute, Run: r.Backups},
 			Loop{Name: "rotate-keks", Interval: time.Hour, Run: r.RotateKEKs})
 		if r.cfg.Objects != nil {
 			loops = append(loops, Loop{Name: "restore", Interval: 5 * time.Second, Run: r.Restores},
-				Loop{Name: "restore-test", Interval: time.Hour, Run: r.RestoreTests})
+				Loop{Name: "restore-test", Interval: time.Hour, Run: r.RestoreTests},
+				Loop{Name: "backup-expire", Interval: time.Hour, Run: r.ExpireBackups})
 		}
 	}
 	if r.cfg.KEK != nil && r.cfg.SessionKeyRotation > 0 {

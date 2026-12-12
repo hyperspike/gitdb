@@ -1097,12 +1097,13 @@ Replication factor is 3 and Q = 2.
 | `secret_scan_budget` / `secret_scan_max_blob` | 20s (within `hook_timeout`) / 1 MiB |
 | `secret_scan_max_paths` / `secret_scan_max_lines` | 3,150 / 350,000 |
 | `kek_rotation` | 90d (must exceed backup retention) |
+| `erasure_window` / `kek_snapshot_retention` | 7d / 1d (the KEK store's snapshots must expire inside the window) |
 | `audit_retention` / `access_log_retention` / `pg_backup_retention` | 1y / 90d / 30d (to confirm, open question 7) |
 | Disk encryption | LUKS2, `aes-xts-plain64`, 4K sectors, workqueue bypass, kernel ≥ 6.10 |
 | `prepare_workers_per_disk` | 4 |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
-| Backup retention (object lock) | 30d |
+| `backup_retention` | 30d (object lock to match) |
 | Restore-test sample | 1% of repos per day, at least 20 |
 | `archive_after` / `archive_grace` (v2) | 90d without access / 7d |
 | `rehydrate_wait` (v2) | 60s |

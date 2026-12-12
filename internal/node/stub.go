@@ -137,6 +137,16 @@ func (s *Stub) LeavePool(ctx context.Context, repo transport.RepoID) error {
 	return s.record(ctx, Call{Method: "LeavePool", Repo: repo}, false)
 }
 
+// DeleteRepo implements transport.NodeServer.
+func (s *Stub) DeleteRepo(ctx context.Context, repo transport.RepoID) error {
+	return s.record(ctx, Call{Method: "DeleteRepo", Repo: repo}, false)
+}
+
+// DeletePool implements transport.NodeServer.
+func (s *Stub) DeletePool(ctx context.Context, _ int64) error {
+	return s.record(ctx, Call{Method: "DeletePool"}, false)
+}
+
 // Restore implements transport.NodeServer: an empty result.
 func (s *Stub) Restore(ctx context.Context, req transport.RestoreRequest) (transport.RestoreResult, error) {
 	return transport.RestoreResult{}, s.record(ctx, Call{Method: "Restore", Repo: req.Repo, Tx: req.Tx}, false)

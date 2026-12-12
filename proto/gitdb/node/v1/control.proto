@@ -36,6 +36,12 @@ service ControlService {
   // LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
   // alternates link (design §8.2).
   rpc LeavePool(LeavePoolRequest) returns (LeavePoolResponse);
+  // DeleteRepo removes a repo's data from the node: a deleted repo's replica, or an erased
+  // org's (design §11.10). A repo that isn't there is already deleted.
+  rpc DeleteRepo(DeleteRepoRequest) returns (DeleteRepoResponse);
+  // DeletePool removes a pool that no live repo uses any more (design §11.10). A pool that
+  // isn't there is already deleted.
+  rpc DeletePool(DeletePoolRequest) returns (DeletePoolResponse);
   // Backup bundles a current replica's refs and objects (all, or those past the previous
   // backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
   // to object storage (design §9.2).
@@ -221,6 +227,18 @@ message LeavePoolRequest {
 }
 
 message LeavePoolResponse {}
+
+message DeleteRepoRequest {
+  int64 repo_id = 1;
+}
+
+message DeleteRepoResponse {}
+
+message DeletePoolRequest {
+  int64 pool_id = 1;
+}
+
+message DeletePoolResponse {}
 
 message BackupRequest {
   int64 repo_id = 1;

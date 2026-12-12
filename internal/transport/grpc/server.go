@@ -192,6 +192,20 @@ func (s *controlServer) LeavePool(ctx context.Context, r *nodev1.LeavePoolReques
 	return &nodev1.LeavePoolResponse{}, nil
 }
 
+func (s *controlServer) DeleteRepo(ctx context.Context, r *nodev1.DeleteRepoRequest) (*nodev1.DeleteRepoResponse, error) {
+	if err := s.h.DeleteRepo(ctx, transport.RepoID(r.GetRepoId())); err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.DeleteRepoResponse{}, nil
+}
+
+func (s *controlServer) DeletePool(ctx context.Context, r *nodev1.DeletePoolRequest) (*nodev1.DeletePoolResponse, error) {
+	if err := s.h.DeletePool(ctx, r.GetPoolId()); err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.DeletePoolResponse{}, nil
+}
+
 func (s *controlServer) Backup(ctx context.Context, r *nodev1.BackupRequest) (*nodev1.BackupResponse, error) {
 	res, err := s.h.Backup(ctx, transport.BackupRequest{Repo: transport.RepoID(r.GetRepoId()), Org: r.GetOrgId(),
 		ObjectFormat: objectFormatFromPB(r.GetObjectFormat()), Generation: transport.Generation(r.GetGeneration()),

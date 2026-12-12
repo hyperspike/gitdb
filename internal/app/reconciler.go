@@ -39,6 +39,9 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	instance := instanceName(cfg.Common, "reconciler")
 	d.defaults("gitdb-reconciler", instance, cfg.Common)
 	log := d.Log
+	if err := checkRetention(cfg); err != nil {
+		return err
+	}
 
 	pool, err := openStore(ctx, cfg.Common, log)
 	if err != nil {
@@ -99,7 +102,7 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 		HeartbeatTTL: cfg.HeartbeatTTL.D(), DeadAfter: cfg.DeadAfter.D(),
 		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(), RulesVersion: rules,
 		OrgKEKs: orgKEKs, BackupInterval: cfg.BackupInterval.D(), BackupFullInterval: cfg.BackupFullInterval.D(),
-		KEKRotation: cfg.KEKRotation.D(), Objects: objects,
+		BackupRetention: cfg.BackupRetention.D(), KEKRotation: cfg.KEKRotation.D(), Objects: objects,
 	})
 	leader := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_reconciler_leader",
 		Help: "1 while this reconciler holds the advisory lock and runs the loops."})
@@ -205,4 +208,18 @@ func lead(ctx context.Context, pool *pgxpool.Pool, clock clockwork.Clock, poll t
 			}
 		}
 	}
+}
+
+// checkRetention refuses settings that would break a published bound (design §11.8, §11.10):
+// a KEK rotated within backup retention would leave three versions live, and a KEK-store
+// snapshot that outlives the erasure window keeps a destroyed KEK readable past it.
+func checkRetention(cfg config.Reconciler) error {
+	if r := cfg.KEKRotation.D(); r > 0 && r <= cfg.BackupRetention.D() {
+		return fmt.Errorf("kek_rotation (%s) must exceed backup_retention (%s)", cfg.KEKRotation, cfg.BackupRetention)
+	}
+	if cfg.KEKSnapshotRetention.D() >= cfg.ErasureWindow.D() {
+		return fmt.Errorf("kek_snapshot_retention (%s) must be shorter than erasure_window (%s): a destroyed KEK would survive in the KEK store's snapshots",
+			cfg.KEKSnapshotRetention, cfg.ErasureWindow)
+	}
+	return nil
 }

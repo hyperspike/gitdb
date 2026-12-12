@@ -58,6 +58,9 @@ var Defaults = map[string]string{
 	"bulk_conn_window":           "64 MiB",
 	"backup_interval":            "1h",
 	"backup_full_interval":       "7d",
+	"backup_retention":           "30d",
+	"erasure_window":             "7d",
+	"kek_snapshot_retention":     "1d",
 }
 
 // PG is the PostgreSQL connection (design §4).
@@ -228,6 +231,13 @@ type Reconciler struct {
 	KEKRotation        Duration `key:"kek_rotation" design:"kek_rotation"`
 	BackupInterval     Duration `key:"backup_interval" design:"backup_interval"`
 	BackupFullInterval Duration `key:"backup_full_interval" design:"backup_full_interval"`
-	AuditRetention     Duration `key:"audit_retention" design:"audit_retention"`
-	PGBackupRetention  Duration `key:"pg_backup_retention" design:"pg_backup_retention"`
+	BackupRetention    Duration `key:"backup_retention" design:"backup_retention"`
+	// ErasureWindow is the published bound for erasing a tenant from live systems (design
+	// §11.10). KEKSnapshotRetention is how long the KEK store keeps its own snapshots (Raft
+	// snapshots, KMS backups): a destroyed KEK survives in them that long, so it must be
+	// shorter than the window. The reconciler refuses to start otherwise.
+	ErasureWindow        Duration `key:"erasure_window" design:"erasure_window"`
+	KEKSnapshotRetention Duration `key:"kek_snapshot_retention" design:"kek_snapshot_retention"`
+	AuditRetention       Duration `key:"audit_retention" design:"audit_retention"`
+	PGBackupRetention    Duration `key:"pg_backup_retention" design:"pg_backup_retention"`
 }

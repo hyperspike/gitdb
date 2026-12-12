@@ -54,6 +54,14 @@ commands:
                      generation so they heal to PostgreSQL's refs (docs/ops/pg-pitr.md). Run
                      it with the routers stopped; dials the nodes like check --full.
                      flags: --repo <id>  --dry-run
+  principal erase <id>  erase a principal's personal data (design §11.10): the name becomes
+                     erased-<id> (and its personal org's), its OIDC identities and credentials
+                     are deleted; history keeps only the id. Run as the migrator.
+                     flags: --yes (required)
+  org erase <org>    erase a tenant: its repos close at once, then the reconciler deletes
+                     every replica, releases its pools, deletes its backups and destroys its
+                     KEK. Run as the migrator.  flags: --yes (required)  --by <who>
+  org erasure <org>  show an erasure's steps against the published windows
 
 The database is given by --dsn or GITDB_ADMIN_DSN.
 `
@@ -90,6 +98,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(args) >= 1 && args[0] == "node" {
 		return nodeCmd(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "principal" {
+		return principalCmd(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "org" {
+		return orgCmd(ctx, args[1:], out)
 	}
 	if len(args) < 2 || args[0] != "migrate" {
 		return flag.ErrHelp

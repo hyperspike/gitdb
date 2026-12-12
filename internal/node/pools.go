@@ -191,6 +191,55 @@ func (n *Node) linkPool(repoDir string, pool int64) (bool, error) {
 	return true, syncDir(info)
 }
 
+// DeleteRepo implements transport.NodeServer. Under the maintenance lock and then the repo
+// lock (the order maintenance takes them), the repo directory is renamed aside, so nothing
+// opens a half-removed repo, and then removed. Prepared txns of the repo are left to the
+// txn sweep, which finds no repo to promote into.
+func (n *Node) DeleteRepo(ctx context.Context, repo transport.RepoID) error {
+	if err := n.inject(ctx, false); err != nil {
+		return err
+	}
+	if repo <= 0 {
+		return fmt.Errorf("%w: repo %d", transport.ErrRejected, repo)
+	}
+	unlockMaint := n.maint.locks.lock(repo)
+	defer unlockMaint()
+	unlock := n.locks.lock(repo)
+	defer unlock()
+	return removeDir(n.RepoDir(repo))
+}
+
+// DeletePool implements transport.NodeServer. The reconciler calls it only once no live repo
+// is a member, so no alternates file here still points into it.
+func (n *Node) DeletePool(ctx context.Context, pool int64) error {
+	if err := n.inject(ctx, false); err != nil {
+		return err
+	}
+	if pool <= 0 {
+		return fmt.Errorf("%w: pool %d", transport.ErrRejected, pool)
+	}
+	unlock := n.maint.locks.lock(poolKey(pool))
+	defer unlock()
+	return removeDir(n.PoolDir(pool))
+}
+
+// removeDir renames dir aside, so nothing opens it half-removed, removes it and syncs its
+// parent. A missing dir is already removed.
+func removeDir(dir string) error {
+	parent := filepath.Dir(dir)
+	trash := filepath.Join(parent, ".deleting-"+filepath.Base(dir))
+	if err := os.Rename(dir, trash); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.RemoveAll(trash); err != nil {
+		return err
+	}
+	if _, err := os.Stat(parent); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return syncDir(parent)
+}
+
 // LeavePool implements transport.NodeServer. Under the repo lock, so no Promote or Apply
 // lands between the copy and the unlink.
 func (n *Node) LeavePool(ctx context.Context, repo transport.RepoID) error {

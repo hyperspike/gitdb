@@ -47,7 +47,8 @@ type BackupStatus struct {
 // BackupStore is the backup loops' part of Store.
 type BackupStore interface {
 	// ClaimBackups leases up to limit repos due a backup: changed since their last backup,
-	// which is older than every (or never made), with a current replica on a live node, not
+	// which is older than every (or never made), or ending in incrementals on a full older
+	// than full (a consolidating full, so retention can expire the old chain), with a current replica on a live node, not
 	// leased in the last lease, and past their retry time. The kind is full when the repo has
 	// no full bundle, the last is older than full, or chain incrementals follow it.
 	ClaimBackups(ctx context.Context, now time.Time, every, full time.Duration, chain int, lease, alive time.Duration, limit int) ([]BackupJob, error)
@@ -68,6 +69,18 @@ type BackupStore interface {
 	FinishKEKRotation(ctx context.Context, org int64, now time.Time) error
 	// BackupStatus reads the RPO numbers at now.
 	BackupStatus(ctx context.Context, now time.Time, every time.Duration) (BackupStatus, error)
+	// ExpiredBackups returns up to limit bundles no restore point after cutoff needs.
+	ExpiredBackups(ctx context.Context, cutoff time.Time, limit int) ([]ExpiredBackup, error)
+	// DropBackup deletes an expired bundle's row.
+	DropBackup(ctx context.Context, b ExpiredBackup) error
+}
+
+// ExpiredBackup is a bundle past retention.
+type ExpiredBackup struct {
+	Repo       transport.RepoID
+	Generation transport.Generation
+	Kind       string
+	Key        string
 }
 
 const (
