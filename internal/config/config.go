@@ -36,11 +36,14 @@ var Defaults = map[string]string{
 	"session_key_rotation":       "24h",
 	"hostkey_overlap":            "30d",
 	"authz_cache_ttl":            "30s",
+	"auth_failure_burst":         "50",
+	"auth_failure_refill":        "1s",
 	"session_ttl":                "12h",
 	"token_max_ttl":              "1y",
 	"federated_token_max_ttl":    "1h",
 	"clock_skew":                 "60s",
 	"jwks_refresh":               "15m",
+	"hook_timeout":               "30s",
 	"secret_scan_budget":         "20s",
 	"secret_scan_max_blob":       "1 MiB",
 	"secret_scan_max_paths":      "3150",
@@ -120,6 +123,7 @@ type Router struct {
 	ReadLocalitySlack int      `key:"read_locality_slack" design:"read_locality_slack"`
 
 	MaxPackInputSize Size     `key:"max_pack_input_size" design:"max_pack_input_size"`
+	HookTimeout      Duration `key:"hook_timeout" design:"hook_timeout"`
 	BulkChunkSize    Size     `key:"bulk_chunk_size" design:"bulk_chunk_size"`
 	TeeReplicaBuffer Size     `key:"tee_replica_buffer" design:"tee_replica_buffer"`
 	TeeDropAfter     Duration `key:"tee_drop_after" design:"tee_drop_after"`
@@ -136,6 +140,8 @@ type Router struct {
 	// PlatformKEKFile unwraps router_keys (design §11.8); unset, the router has no session keys.
 	PlatformKEKFile      string   `key:"platform_kek_file" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
 	AuthzCacheTTL        Duration `key:"authz_cache_ttl" design:"authz_cache_ttl"`
+	AuthFailureBurst     int      `key:"auth_failure_burst" design:"auth_failure_burst"`
+	AuthFailureRefill    Duration `key:"auth_failure_refill" design:"auth_failure_refill"`
 	SessionTTL           Duration `key:"session_ttl" design:"session_ttl"`
 	TokenMaxTTL          Duration `key:"token_max_ttl" design:"token_max_ttl"`
 	FederatedTokenMaxTTL Duration `key:"federated_token_max_ttl" design:"federated_token_max_ttl"`
@@ -166,6 +172,10 @@ type Node struct {
 	BulkStreamWindow      Size     `key:"bulk_stream_window" design:"bulk_stream_window"`
 	BulkConnWindow        Size     `key:"bulk_conn_window" design:"bulk_conn_window"`
 	MaxPackInputSize      Size     `key:"max_pack_input_size" design:"max_pack_input_size"`
+
+	// The operator's custom hook (M3.H2): a PolicyHookService gRPC target. Unset runs none.
+	PolicyHookAddr   string `key:"policy_hook_addr" help:"custom policy hook gRPC target, e.g. unix:///run/gitdb-hook.sock"`
+	PolicyHookCAFile string `key:"policy_hook_ca_file" help:"CA for the policy hook's TLS certificate; unset dials in plaintext"`
 
 	SecretScanBudget   Duration `key:"secret_scan_budget" design:"secret_scan_budget"`
 	SecretScanMaxBlob  Size     `key:"secret_scan_max_blob" design:"secret_scan_max_blob"`

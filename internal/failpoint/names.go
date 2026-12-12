@@ -28,6 +28,9 @@ const (
 	RouterCommitLostAck = "router/commit-lost-ack"
 	// RouterCommitLostBefore fails the commit transaction just before COMMIT (F12).
 	RouterCommitLostBefore = "router/commit-lost-before"
+	// RouterAuthzListen fires before the router (re)connects its LISTEN gitdb_authz; an error
+	// keeps it disconnected, so notifications are missed (F31).
+	RouterAuthzListen = "router/authz-listen"
 )
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
@@ -35,5 +38,5 @@ var Names = []string{
 	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS,
 	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
 	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
-	RouterCommitLostAck, RouterCommitLostBefore,
+	RouterCommitLostAck, RouterCommitLostBefore, RouterAuthzListen,
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/router"
 	"github.com/hyperspike/gitdb/internal/sshserver"
@@ -191,6 +192,27 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 			}
 		}
 	})
+	// Cache invalidation (design §11.4): one LISTEN connection; a reconnect flushes (F31).
+	authzEvents := prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_authz_notifications_total",
+		Help: "gitdb_authz notifications received (design §11.4)."})
+	authzConnects := prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_authz_listen_connects_total",
+		Help: "Times the authz LISTEN connection (re)connected; each flushes the auth caches."})
+	if d.Registry != nil {
+		d.Registry.MustRegister(authzEvents, authzConnects)
+	}
+	listener := &store.AuthzListener{Pool: pool, Log: log,
+		OnEvent: func(ev auth.AuthzEvent) {
+			authzEvents.Inc()
+			rt.authn.Invalidate(ev)
+			rt.authz.Invalidate(ev)
+		},
+		OnConnect: func() {
+			authzConnects.Inc()
+			rt.authn.Flush()
+			rt.authz.Flush()
+		},
+	}
+	g.Go(func() error { return listener.Run(failpoint.WithScope(gctx, instance)) })
 	if ring != nil {
 		g.Go(func() error {
 			t := d.Clock.NewTicker(time.Minute)
@@ -221,6 +243,7 @@ type frontDoor struct {
 	handler http.Handler
 	git     *router.Router
 	authn   *auth.Authenticator
+	authz   *auth.Authorizer
 }
 
 // newSSH returns the SSH front door, or nil when no host keys are configured.
@@ -273,12 +296,14 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	}
 	as := store.AuthStore{Pool: pool}
 	authn := auth.NewAuthenticator(as, cfg.AuthzCacheTTL.D(), d.Clock)
+	authn.SetLimiter(auth.NewFailureLimiter(cfg.AuthFailureBurst, cfg.AuthFailureRefill.D(), d.Clock))
+	authz := auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock)
 	git := router.New(router.Config{
 		ID: instance, Store: store.RouterStore{Pool: pool}, Nodes: reg, Tee: t,
 		Auth:  authn,
-		Authz: auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock),
+		Authz: authz,
 		Clock: d.Clock, Log: d.Log, Registerer: d.Registry,
-		WriteQuorum: cfg.WriteQuorum, ApplyTimeout: cfg.ApplyTimeout.D(), ControlTimeout: cfg.ControlRPCTimeout.D(),
+		WriteQuorum: cfg.WriteQuorum, ApplyTimeout: cfg.ApplyTimeout.D(), HookTimeout: cfg.HookTimeout.D(), ControlTimeout: cfg.ControlRPCTimeout.D(),
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
 		BreakerFailures:  cfg.BreakerFailures, BreakerCooldown: cfg.BreakerCooldown.D(),
@@ -289,7 +314,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(),
 	}))
 	mux.Handle("/", git)
-	return frontDoor{handler: mux, git: git, authn: authn}, nil
+	return frontDoor{handler: mux, git: git, authn: authn, authz: authz}, nil
 }
 
 // refreshRing reloads router_keys into ring (M2.C5). On failure the ring keeps its keys: they

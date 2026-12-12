@@ -70,6 +70,8 @@ type Config struct {
 	MaxInputSize int64
 	// Peers dials sibling nodes for Heal. Without it, Heal fails with ErrUnavailable.
 	Peers Peers
+	// Policy is the operator's custom hook (policy_hook_addr); nil runs none.
+	Policy PolicyHook
 }
 
 // Node is the storage node: it implements transport.NodeServer over git repos on local disk
@@ -294,7 +296,7 @@ func (n *Node) Prepare(ctx context.Context, hdr transport.PrepareHeader, body io
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	q := &gitexec.Quarantine{Dir: dir, Alternates: []string{filepath.Join(repoDir, "objects")}}
+	q := n.quarantine(repoDir, hdr.Tx)
 	limit := n.cfg.MaxInputSize
 	if hdr.MaxInputSize > 0 && (limit <= 0 || hdr.MaxInputSize < limit) {
 		limit = hdr.MaxInputSize
@@ -496,19 +498,6 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 		return n.cfg.Store.Applied(ctx, repo)
 	}
 	return gen, nil
-}
-
-// RunHooks implements transport.NodeServer. Policy hooks arrive in M3; M1 accepts.
-func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transport.HookResult, error) {
-	if err := n.inject(ctx, false); err != nil {
-		return transport.HookResult{}, err
-	}
-	if rec, err := n.readTx(req.Tx); err != nil {
-		return transport.HookResult{}, err
-	} else if rec == nil {
-		return transport.HookResult{}, fmt.Errorf("%w: txn %s is not prepared here", transport.ErrConflict, req.Tx)
-	}
-	return transport.HookResult{}, nil
 }
 
 // RunMaintenance implements transport.NodeServer. Maintenance arrives in M3.

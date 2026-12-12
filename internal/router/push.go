@@ -83,8 +83,9 @@ func (p *progress) printf(format string, args ...any) {
 	_, _ = fmt.Fprintf(pktline.NewSideband(p.w, pktline.BandProgress), format, args...)
 }
 
-// push runs the write path for one receive-pack request (design §5.1 steps 1–9).
-func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pushRequest, prog *progress) pushResult {
+// push runs the write path for one receive-pack request (design §5.1 steps 1–9). role is the
+// pusher's effective role on the repo, for ref rules.
+func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role auth.Role, req *pushRequest, prog *progress) pushResult {
 	crashed := false
 	res := pushResult{cmds: req.Commands}
 	atomic := req.Caps.Has("atomic")
@@ -112,11 +113,18 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 	q := r.cfg.WriteQuorum
 	deadline := time.Now().Add(r.cfg.ReadWait)
 	var (
-		gen      transport.Generation
-		live     []*command
-		cur      []Replica
-		replicas []Replica
+		gen        transport.Generation
+		live       []*command
+		blockForce []string
+		known      [][]byte // PG's tips at gen: what the scan and hooks treat as existing
+		cur        []Replica
+		replicas   []Replica
 	)
+	rules, err := r.cfg.Store.RefRules(ctx, repo)
+	if err != nil {
+		r.cfg.Log.ErrorContext(ctx, "push: read ref rules", "err", err)
+		return failAll(msgInternal)
+	}
 	for {
 		var refs []Ref
 		var err error
@@ -126,6 +134,11 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 			return failAll(msgInternal)
 		}
 		live = precheck(repo, req.Commands, refs)
+		live, blockForce = admitRefs(rules, role, p, live)
+		known = known[:0]
+		for _, ref := range refs {
+			known = append(known, ref.Target)
+		}
 		if atomic && anyRejected(req.Commands) {
 			return failAtomic()
 		}
@@ -234,12 +247,40 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 	}
 
 	// Step 5: policy hooks on the first prepared replica, one retry on another.
-	if rej := r.runHooks(ctx, repo, tx, cmds, req.Options, prepared); rej != "" {
+	hres, ok := r.runHooks(ctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
+		ProtectionLevel: "standard", PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path}, prepared)
+	if !ok {
+		r.m.pushes.WithLabelValues("hooks_unavailable").Inc()
+		return failAll(msgRetry)
+	}
+	if len(hres.Rejections) > 0 {
 		r.m.pushes.WithLabelValues("hook_rejected").Inc()
-		if rej == msgRetry {
-			return failAll(msgRetry)
+		byRef := map[string]string{}
+		for _, rj := range hres.Rejections {
+			msg := msgHook + ": " + rj.Message
+			if rj.Reason == reasonNonFF {
+				msg = msgRefNoForce
+			}
+			if rj.Ref == "" {
+				return failAll(msg) // the whole push, as a failing pre-receive
+			}
+			byRef[rj.Ref] = msg
 		}
-		return failAll(rej)
+		for _, c := range live {
+			c.Result = byRef[c.Name]
+		}
+		if atomic {
+			for _, c := range res.cmds {
+				if c.Result == "" {
+					c.Result = msgAtomic
+				}
+			}
+			return res
+		}
+		live = slices.DeleteFunc(live, func(c *command) bool { return c.Result != "" })
+		if len(live) == 0 {
+			return res
+		}
 	}
 
 	// Step 6: promote; Q must report PROMOTED.
@@ -394,9 +435,10 @@ func (r *Router) fanOut(ctx context.Context, nodes []transport.NodeID, fn func(c
 	return out
 }
 
-// runHooks asks one prepared replica to run policy hooks (design §5.1 step 5). It returns ""
-// to accept, msgRetry when no replica could run them, or the rejection message.
-func (r *Router) runHooks(ctx context.Context, repo Repo, tx transport.TxID, cmds []transport.Command, _ []string, prepared []transport.NodeID) string {
+// runHooks asks the first prepared replica to run policy hooks (design §5.1 step 5), each try
+// bounded by hook_timeout. An error or a timeout is an infrastructure failure, not a verdict,
+// so it retries once on another prepared replica. ok is false when no replica answered.
+func (r *Router) runHooks(ctx context.Context, req transport.HookRequest, prepared []transport.NodeID) (res transport.HookResult, ok bool) {
 	tries := 0
 	for _, id := range prepared {
 		if tries == 2 {
@@ -407,17 +449,19 @@ func (r *Router) runHooks(ctx context.Context, repo Repo, tx transport.TxID, cmd
 			continue
 		}
 		tries++
-		res, err := cl.RunHooks(ctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, ProtectionLevel: "standard"})
+		hctx, cancel := ctx, context.CancelFunc(func() {})
+		if r.cfg.HookTimeout > 0 {
+			hctx, cancel = context.WithTimeout(ctx, r.cfg.HookTimeout)
+		}
+		res, err := cl.RunHooks(hctx, req)
+		cancel()
 		if err != nil {
 			r.cfg.Log.WarnContext(ctx, "push: hooks failed", "node", id, "err", err)
 			continue
 		}
-		if len(res.Rejections) > 0 {
-			return msgHook + ": " + res.Rejections[0].Message
-		}
-		return ""
+		return res, true
 	}
-	return msgRetry
+	return transport.HookResult{}, false
 }
 
 // apply sends Apply(gen) to the promoted nodes and returns after the first success or

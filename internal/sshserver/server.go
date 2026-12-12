@@ -170,6 +170,13 @@ func (s *Server) authenticate(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Pe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 	defer cancel()
+	// Failures are rate-limited per address and per key (design §11.4). A client offers each
+	// of its keys in turn, so each unknown one counts.
+	limit := []string{auth.AddrKey(meta.RemoteAddr().String()), "key:" + ssh.FingerprintSHA256(key)}
+	if s.cfg.Auth.Limiter().Blocked(limit...) {
+		s.m.authFail.WithLabelValues("rate_limited").Inc()
+		return nil, errDenied
+	}
 	var (
 		p   *auth.Principal
 		err error
@@ -186,6 +193,8 @@ func (s *Server) authenticate(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Pe
 	if err != nil {
 		if !errors.Is(err, auth.ErrUnauthenticated) && !errors.Is(err, errDenied) {
 			s.cfg.Log.Error("ssh authenticate", "err", err)
+		} else {
+			s.cfg.Auth.Limiter().Failed(limit...)
 		}
 		return nil, errDenied
 	}

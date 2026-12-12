@@ -178,5 +178,10 @@ func scopeJSON(s *tokenScope) (json.RawMessage, error) {
 	if s.MaxRole != "" && auth.ParseRole(s.MaxRole) == auth.NoAccess {
 		return nil, bad("bad scope max_role %q", s.MaxRole)
 	}
+	for _, p := range s.RefPatterns {
+		if err := auth.CheckRefPattern(p); err != nil {
+			return nil, bad("bad scope: %v", err)
+		}
+	}
 	return json.Marshal(s)
 }

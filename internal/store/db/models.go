@@ -88,6 +88,14 @@ type Org struct {
 	KekRef                 *string
 	ErasedAt               pgtype.Timestamptz
 	CreatedAt              pgtype.Timestamptz
+	PersonalPrincipalID    *int64
+}
+
+type OrgMember struct {
+	OrgID       int64
+	PrincipalID int64
+	Source      string
+	CreatedAt   pgtype.Timestamptz
 }
 
 type Pool struct {

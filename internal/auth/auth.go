@@ -78,6 +78,10 @@ type Store interface {
 // expired. The HTTP answer is 401.
 var ErrUnauthenticated = errors.New("auth: invalid credentials")
 
+// ErrRateLimited means too many authentication failures came from this address or with this
+// credential prefix (design §11.4). The HTTP answer is 429.
+var ErrRateLimited = errors.New("auth: too many failed attempts, try again later")
+
 // Credentials extracts the presented secret: HTTP Basic (the password; the username is
 // ignored) or Bearer. ok is false when none was presented.
 func Credentials(r *http.Request) (secret string, ok bool) {
@@ -96,6 +100,8 @@ type Authenticator struct {
 	ttl   time.Duration
 	clock clockwork.Clock
 
+	limiter *FailureLimiter
+
 	mu      sync.Mutex
 	cache   map[string]authEntry
 	cas     map[string]caEntry
@@ -110,6 +116,26 @@ type authEntry struct {
 // NewAuthenticator returns an Authenticator caching for ttl (authz_cache_ttl).
 func NewAuthenticator(s Store, ttl time.Duration, clock clockwork.Clock) *Authenticator {
 	return &Authenticator{store: s, ttl: ttl, clock: clock, cache: map[string]authEntry{}, cas: map[string]caEntry{}, touched: map[int64]time.Time{}}
+}
+
+// SetLimiter rate-limits authentication failures; nil turns limiting off.
+func (a *Authenticator) SetLimiter(l *FailureLimiter) { a.limiter = l }
+
+// Limiter returns the failure limiter, possibly nil (which never blocks).
+func (a *Authenticator) Limiter() *FailureLimiter { return a.limiter }
+
+// AuthenticateFrom is Authenticate for a client at addr, with failures rate-limited per
+// address and per secret prefix. A blocked caller gets ErrRateLimited before any lookup.
+func (a *Authenticator) AuthenticateFrom(ctx context.Context, secret, addr string) (*Principal, error) {
+	keys := []string{AddrKey(addr), SecretKey(secret)}
+	if a.limiter.Blocked(keys...) {
+		return nil, ErrRateLimited
+	}
+	p, err := a.Authenticate(ctx, secret)
+	if errors.Is(err, ErrUnauthenticated) {
+		a.limiter.Failed(keys...)
+	}
+	return p, err
 }
 
 // Authenticate checks a token. A malformed token never reaches the database.

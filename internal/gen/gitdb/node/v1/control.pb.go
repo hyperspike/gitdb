@@ -541,7 +541,13 @@ type RunHooksRequest struct {
 	BlockForce      []string        `protobuf:"bytes,4,rep,name=block_force,json=blockForce,proto3" json:"block_force,omitempty"`
 	ProtectionLevel ProtectionLevel `protobuf:"varint,5,opt,name=protection_level,json=protectionLevel,proto3,enum=gitdb.node.v1.ProtectionLevel" json:"protection_level,omitempty"`
 	// Tips already in PostgreSQL, so the scan covers only new objects (design §11.9).
-	KnownTips     [][]byte `protobuf:"bytes,6,rep,name=known_tips,json=knownTips,proto3" json:"known_tips,omitempty"`
+	KnownTips [][]byte `protobuf:"bytes,6,rep,name=known_tips,json=knownTips,proto3" json:"known_tips,omitempty"`
+	// The client's push options, passed to custom hooks as GIT_PUSH_OPTION_* (design §11.3).
+	PushOptions []string `protobuf:"bytes,7,rep,name=push_options,json=pushOptions,proto3" json:"push_options,omitempty"`
+	// The pusher's principal id.
+	Pusher int64 `protobuf:"varint,8,opt,name=pusher,proto3" json:"pusher,omitempty"`
+	// "org/name", for custom hooks.
+	RepoPath      string `protobuf:"bytes,9,opt,name=repo_path,json=repoPath,proto3" json:"repo_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -616,6 +622,27 @@ func (x *RunHooksRequest) GetKnownTips() [][]byte {
 		return x.KnownTips
 	}
 	return nil
+}
+
+func (x *RunHooksRequest) GetPushOptions() []string {
+	if x != nil {
+		return x.PushOptions
+	}
+	return nil
+}
+
+func (x *RunHooksRequest) GetPusher() int64 {
+	if x != nil {
+		return x.Pusher
+	}
+	return 0
+}
+
+func (x *RunHooksRequest) GetRepoPath() string {
+	if x != nil {
+		return x.RepoPath
+	}
+	return ""
 }
 
 type RunHooksResponse struct {
@@ -1058,7 +1085,7 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\x11target_generation\x18\x02 \x01(\x03R\x10targetGeneration\x12!\n" +
 	"\fsibling_hint\x18\x03 \x01(\tR\vsiblingHint\"=\n" +
 	"\fHealResponse\x12-\n" +
-	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\x80\x02\n" +
+	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\xd8\x02\n" +
 	"\x0fRunHooksRequest\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x12\n" +
 	"\x04txid\x18\x02 \x01(\fR\x04txid\x125\n" +
@@ -1067,7 +1094,10 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"blockForce\x12I\n" +
 	"\x10protection_level\x18\x05 \x01(\x0e2\x1e.gitdb.node.v1.ProtectionLevelR\x0fprotectionLevel\x12\x1d\n" +
 	"\n" +
-	"known_tips\x18\x06 \x03(\fR\tknownTips\"\xad\x01\n" +
+	"known_tips\x18\x06 \x03(\fR\tknownTips\x12!\n" +
+	"\fpush_options\x18\a \x03(\tR\vpushOptions\x12\x16\n" +
+	"\x06pusher\x18\b \x01(\x03R\x06pusher\x12\x1b\n" +
+	"\trepo_path\x18\t \x01(\tR\brepoPath\"\xad\x01\n" +
 	"\x10RunHooksResponse\x12<\n" +
 	"\n" +
 	"rejections\x18\x01 \x03(\v2\x1c.gitdb.node.v1.HookRejectionR\n" +

@@ -324,3 +324,24 @@ func isZero(b []byte) bool {
 	}
 	return true
 }
+
+// RefRules implements router.Store: the repo's own rules and its org's (repo_id NULL).
+func (s RouterStore) RefRules(ctx context.Context, repo router.Repo) ([]router.RefRule, error) {
+	var out []router.RefRule
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT pattern, block_force, block_delete, min_role, admin_bypass FROM ref_rules
+			WHERE org_id = $1 AND (repo_id IS NULL OR repo_id = $2) ORDER BY id`, repo.Org, int64(repo.ID))
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (router.RefRule, error) {
+			var x router.RefRule
+			var role string
+			err := r.Scan(&x.Pattern, &x.BlockForce, &x.BlockDelete, &role, &x.AdminBypass)
+			x.MinRole = auth.ParseRole(role)
+			return x, err
+		})
+		return err
+	})
+	return out, err
+}

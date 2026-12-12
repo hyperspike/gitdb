@@ -156,6 +156,7 @@ func (s *controlServer) RunHooks(ctx context.Context, r *nodev1.RunHooksRequest)
 	res, err := s.h.RunHooks(ctx, transport.HookRequest{
 		Repo: transport.RepoID(r.GetRepoId()), Tx: tx, Commands: commandsFromPB(r.GetCommands()),
 		BlockForce: r.GetBlockForce(), ProtectionLevel: protectionFromPB(r.GetProtectionLevel()), KnownTips: r.GetKnownTips(),
+		PushOptions: r.GetPushOptions(), Pusher: r.GetPusher(), RepoPath: r.GetRepoPath(),
 	})
 	if err != nil {
 		return nil, toStatus(err)

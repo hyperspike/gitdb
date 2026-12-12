@@ -38,7 +38,8 @@ const usage = `usage: gitdb <command> [args]
   repo protect <org>/<name> <level>           raise, or ask to lower (a second admin confirms)
   user create <login> [--site-admin]
   service-account create <org> <name>
-  token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin] [--description <text>]
+  token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin]
+               [--ref-pattern <glob>]... [--description <text>]
   token revoke <id>
   ssh-key add <public-key-file|-> [--for <principal>] [--repo <id>]... [--max-role read|write|admin] [--description <text>]
   ssh-key list [--for <principal>]
@@ -47,6 +48,9 @@ const usage = `usage: gitdb <command> [args]
   ssh-cert revoke --issuer <id> [--key-id <id>] [--serial <n>]
   grant add <org> --principal <name> --role read|write|admin [--repo <name>]
   grant remove <org> <id>
+  ref-rule add <org>[/<repo>] --pattern <glob> [--allow-force] [--allow-delete] [--min-role write|admin] [--admin-bypass]
+  ref-rule list <org>[/<repo>]
+  ref-rule remove <org> <id>
 `
 
 // Env is what the CLI needs from its surroundings, so tests can run it in-process.
@@ -203,7 +207,9 @@ func Run(ctx context.Context, args []string, env Env) error {
 		maxRole := fs.String("max-role", "", "cap the token's role")
 		desc := fs.String("description", "", "what the token is for")
 		var repos repoList
+		var refs stringList
 		fs.Var(&repos, "repo", "limit the token to this repo id (repeatable)")
+		fs.Var(&refs, "ref-pattern", "limit pushes to refs matching this glob, e.g. refs/tags/v* (repeatable)")
 		if err := parse(fs, args, 0); err != nil {
 			return err
 		}
@@ -212,8 +218,8 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		body := map[string]any{"principal": *forP, "expires_in": d.String(), "description": *desc}
-		if *maxRole != "" || len(repos) > 0 {
-			body["scope"] = map[string]any{"max_role": *maxRole, "repos": []int64(repos)}
+		if *maxRole != "" || len(repos) > 0 || len(refs) > 0 {
+			body["scope"] = map[string]any{"max_role": *maxRole, "repos": []int64(repos), "ref_patterns": []string(refs)}
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/tokens", body))
 	case "token revoke":
@@ -321,6 +327,31 @@ func Run(ctx context.Context, args []string, env Env) error {
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/grants",
 			map[string]any{"principal": *principal, "role": *role, "repo": *repo}))
+	case "ref-rule add":
+		fs := newFlags("ref-rule add")
+		pattern := fs.String("pattern", "", "refs the rule covers, e.g. refs/heads/main or refs/tags/*")
+		allowForce := fs.Bool("allow-force", false, "allow non-fast-forward updates")
+		allowDelete := fs.Bool("allow-delete", false, "allow deleting matching refs")
+		minRole := fs.String("min-role", "write", "role needed to push matching refs: write or admin")
+		bypass := fs.Bool("admin-bypass", false, "repo admins may force-push and delete anyway")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		org, repo, _ := strings.Cut(fs.Arg(0), "/")
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(org)+"/ref-rules", map[string]any{
+			"repo": repo, "pattern": *pattern, "block_force": !*allowForce, "block_delete": !*allowDelete,
+			"min_role": *minRole, "admin_bypass": *bypass}))
+	case "ref-rule list":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		org, repo, _ := strings.Cut(args[0], "/")
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(org)+"/ref-rules?repo="+url.QueryEscape(repo), nil))
+	case "ref-rule remove":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+url.PathEscape(args[0])+"/ref-rules/"+url.PathEscape(args[1]), nil))
 	case "grant remove":
 		if len(args) != 2 {
 			return ErrUsage
@@ -367,6 +398,11 @@ func parse(fs *flag.FlagSet, args []string, positional int) error {
 	}
 	return nil
 }
+
+type stringList []string
+
+func (s *stringList) String() string     { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 type repoList []int64
 

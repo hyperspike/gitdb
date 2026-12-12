@@ -54,6 +54,8 @@ type command struct {
 
 func (c *command) isDelete() bool { return isZeroID(c.New) }
 
+func (c *command) isCreate() bool { return isZeroID(c.Old) }
+
 func isZeroID(b []byte) bool {
 	for _, x := range b {
 		if x != 0 {

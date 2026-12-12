@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc/credentials"
 
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/node"
+	"github.com/hyperspike/gitdb/internal/policyhook"
 	"github.com/hyperspike/gitdb/internal/store/db"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -119,11 +121,28 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			_, _ = ctl.Close(), bulk.Close()
 			return err
 		}
+		var policy node.PolicyHook
+		if cfg.PolicyHookAddr != "" {
+			var tls credentials.TransportCredentials
+			if cfg.PolicyHookCAFile != "" {
+				if tls, err = credentials.NewClientTLSFromFile(cfg.PolicyHookCAFile, ""); err != nil {
+					_, _ = ctl.Close(), bulk.Close()
+					return fmt.Errorf("policy hook: %w", err)
+				}
+			}
+			hook, err := policyhook.Dial(cfg.PolicyHookAddr, tls)
+			if err != nil {
+				_, _ = ctl.Close(), bulk.Close()
+				return err
+			}
+			defer func() { _ = hook.Close() }()
+			policy = hook
+		}
 		n, err := node.New(node.Config{
 			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
 			Store:          newNodeStore(db.New(pool), cfg.NodeID).withViolations(d.Registry, log),
 			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
-			Peers: peers{reg: reg},
+			Peers: peers{reg: reg}, Policy: policy,
 		})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()

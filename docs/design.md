@@ -701,7 +701,9 @@ effective(principal, credential, repo) =
     denied if the scope lists repos and doesn't include this one, or the principal is disabled
 ```
 
-A credential's **scope** can only narrow what its principal may do: a repo list, a maximum role, and for writes a list of ref patterns. A CI token that may only push `refs/tags/v*` is a scope, not a separate role.
+A credential's **scope** can only narrow what its principal may do: a repo list, a maximum role, and for writes a list of ref patterns. A CI token that may only push `refs/tags/v*` is a scope, not a separate role. A credential with any scope can't administer.
+
+Ref patterns, in scopes and in ref rules, are `/`-separated globs: `*`, `?` and `[...]` match within one segment, and a `**` segment matches any number of segments. `refs/tags/v*` matches `refs/tags/v1.2` but not `refs/tags/v1/rc`; `refs/heads/**` matches every branch.
 
 **Ref rules** are built in because they are policy every deployment needs. They are checked in two places:
 
@@ -1085,8 +1087,10 @@ Replication factor is 3 and Q = 2.
 | `hostkey_overlap` | 30d |
 | Front-door balancing | L4, `leastconn`, PROXY protocol v2 |
 | `authz_cache_ttl` | 30s (NOTIFY usually invalidates sooner) |
+| `auth_failure_burst` / `auth_failure_refill` | 50 / 1s (failures per source address or credential prefix; one more per refill) |
 | `session_ttl` / `token_max_ttl` | 12h / 1y (default token expiry 90d) |
 | `federated_token_max_ttl` / `clock_skew` / `jwks_refresh` | 1h / 60s / 15m |
+| `hook_timeout` | 30s (a timeout is an infrastructure failure: one retry on another prepared node) |
 | `secret_scan_budget` / `secret_scan_max_blob` | 20s (within `hook_timeout`) / 1 MiB |
 | `secret_scan_max_paths` / `secret_scan_max_lines` | 3,150 / 350,000 |
 | `kek_rotation` | 90d (must exceed backup retention) |

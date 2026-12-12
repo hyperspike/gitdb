@@ -88,7 +88,7 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 	}
 
 	if service == "git-receive-pack" {
-		return r.sshReceivePack(ctx, repo, p, gitProtocol, rw, stderr)
+		return r.sshReceivePack(ctx, repo, p, role, gitProtocol, rw, stderr)
 	}
 	if strings.Contains(gitProtocol, "version=2") {
 		err = r.sshUploadPackV2(ctx, repo, gitProtocol, rw)
@@ -169,7 +169,7 @@ func readV2Request(pr *pktline.Reader) ([]byte, error) {
 
 // sshReceivePack is the push path over SSH: the advertisement from PostgreSQL, then the same
 // write path as HTTPS (design §5.1).
-func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principal, gitProtocol string, rw io.ReadWriter, stderr io.Writer) int {
+func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principal, role auth.Role, gitProtocol string, rw io.ReadWriter, stderr io.Writer) int {
 	pw := pktline.NewWriter(rw)
 	// receive-pack has no v2; a client asking for v1 gets the version line first.
 	if strings.Contains(gitProtocol, "version=1") {
@@ -197,7 +197,7 @@ func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principa
 	if sideband && !req.Caps.Has("quiet") {
 		prog = &progress{w: pw}
 	}
-	res := r.push(ctx, repo, p, req, prog)
+	res := r.push(ctx, repo, p, role, req, prog)
 	// git sends a pack when any of its commands isn't a delete, then closes its side; read the
 	// rest of it so the client gets the report instead of a broken pipe. With only deletes
 	// there is no pack and git keeps the channel open for the report, so don't wait for EOF.

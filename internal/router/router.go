@@ -43,6 +43,8 @@ type Config struct {
 	HeartbeatTTL     time.Duration
 	LocalitySlack    int
 	MaxPackInputSize int64
+	// HookTimeout bounds one RunHooks call (hook_timeout); 0 means no bound.
+	HookTimeout time.Duration
 	// BreakerFailures consecutive failures open a node's breaker for BreakerCooldown
 	// (design §7.1); 0 disables breakers.
 	BreakerFailures int

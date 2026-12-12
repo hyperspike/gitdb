@@ -78,7 +78,12 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var p *auth.Principal
 	if secret, has := auth.Credentials(req); has {
 		var err error
-		if p, err = r.cfg.Auth.Authenticate(ctx, secret); err != nil {
+		if p, err = r.cfg.Auth.AuthenticateFrom(ctx, secret, req.RemoteAddr); err != nil {
+			if errors.Is(err, auth.ErrRateLimited) {
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, err.Error(), http.StatusTooManyRequests)
+				return
+			}
 			if !errors.Is(err, auth.ErrUnauthenticated) {
 				r.internal(w, req, "authenticate", err)
 				return
@@ -169,10 +174,10 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	r.receivePack(ctx, w, repo, p, body)
+	r.receivePack(ctx, w, repo, p, role, body)
 }
 
-func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Repo, p *auth.Principal, body io.Reader) {
+func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Repo, p *auth.Principal, role auth.Role, body io.Reader) {
 	req, err := readPushRequest(body, repo.ObjectFormat)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -197,7 +202,7 @@ func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Re
 	if sideband && !req.Caps.Has("quiet") {
 		prog = &progress{w: pw}
 	}
-	res := r.push(ctx, repo, p, req, prog)
+	res := r.push(ctx, repo, p, role, req, prog)
 	// Read what's left of the pack, so the client sees our report rather than a reset.
 	_, _ = io.Copy(io.Discard, io.LimitReader(req.Pack, r.cfg.MaxPackInputSize+1))
 	if req.Caps.Has("report-status") {

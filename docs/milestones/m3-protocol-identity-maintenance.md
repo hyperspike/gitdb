@@ -1,6 +1,6 @@
 # M3 — Full protocol, identity and maintenance
 
-Status: **In progress**. S1–S3 and A0 are done. ·  Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
+Status: **In progress**. S1–S3, A0–A2, H1 and H2 are done. ·  Plan: [plan.md §5](../plan.md#m3--full-protocol-identity-and-maintenance) · Previous: [M2](m2-failure-handling.md) · Next: [M4](m4-production-readiness.md)
 
 **Goal:** everything a developer or a CI system needs every day, and repos that stay fast as they age. This milestone adds SSH, the rest of the identity model (design §11), ref rules and hooks, maintenance and fork networks.
 
@@ -88,6 +88,8 @@ Added 2026-12-12 at the user's request: users belong to orgs (design §11.1).
 - **Force-push check on the hook runner:** for updates to refs with `block_force`, run `git merge-base --is-ancestor <old> <new>` against the quarantine plus the repo's objects. A non-fast-forward update is rejected unless the pusher is `admin` and the rule has `admin_bypass`.
 - The admin API and CLI: `gitdb ref-rule add|list|remove`.
 
+*As built (A1):* patterns are `/`-separated globs (`auth.MatchRef`): `*`, `?` and `[...]` match within one segment, and a whole `**` segment matches any number of segments, so `refs/tags/v*` doesn't reach `refs/tags/v1/x` but `refs/heads/**` covers every branch. Rule and credential patterns use the same matcher. The router reads the repo's and its org's rules once per push (`RouterStore.RefRules`, under the org fence) and applies them after the PG pre-check on every admission pass: a credential's `ref_patterns` (nobody bypasses those), then each matching rule's `min_role` and `block_delete`; an admin passes a rule with `admin_bypass`. Refs whose updates (not creates or deletes) need the fast-forward check go to the hook runner as `block_force`. Hook rejections are per ref: a non-atomic push commits the commands that passed, an atomic one fails every command, and a rejection with no ref fails the whole push, like a failing pre-receive. Migration `0007_ref_rules` adds `gitdb.admin_create_ref_rule`, `admin_list_ref_rules` and `admin_delete_ref_rule` (audited as `ref_rule.create`/`.delete`): org admins manage any rule, repo admins their repo's; anyone who can read a repo may list the rules that apply to it. A credential with `ref_patterns` now counts as scoped and can't administer. API: `POST/GET /api/v1/orgs/{org}/ref-rules`, `DELETE /api/v1/orgs/{org}/ref-rules/{id}`; CLI `gitdb ref-rule add <org>[/<repo>] --pattern … [--allow-force] [--allow-delete] [--min-role admin] [--admin-bypass]`, and `gitdb token create --ref-pattern`. The commit-time re-check (design §11.4) re-checks the role, not the rules: a rule added mid-push applies from the next push. Test: `TestRefRules`.
+
 #### M3.A2 Authz cache invalidation, rate limits and audit
 
 **Deps:** M1.I2
@@ -95,6 +97,8 @@ Added 2026-12-12 at the user's request: users belong to orgs (design §11.1).
 - `NOTIFY gitdb_authz` from triggers on `grants`, `team_members`, `credentials`, `principals`, `trust_policies` and `ssh_revocations`, with the affected ids as payload. Routers keep one LISTEN connection. When it reconnects they flush the whole cache (F31).
 - Rate limits for authentication failures per source address and per credential prefix (design §11.4), with token buckets in each router.
 - `audit_log` writes for every identity and access change (M1 started this; M3 covers the new tables).
+
+*As built (A2):* migration `0008_authz_notify` puts a row trigger on `grants`, `team_members`, `credentials`, `principals`, `trust_policies`, `ssh_revocations`, `trusted_issuers` and `org_members`, and on `repos` for `public_read` and deletion. Each change sends `NOTIFY gitdb_authz` with `{"t": table, "p": principal, "c": credential, "tm": team, "r": repo}` for the old and the new row; a credential whose only change is `last_used_at` sends nothing. The router holds one hijacked pool connection on `LISTEN` (`store.AuthzListener`), reconnecting with backoff, and flushes both caches on every connect (F31). Invalidation is targeted where the payload allows it (a principal's roles, a credential's entries, one repo's roles, a member's certificate logins) and a full flush otherwise, such as a team's grant. Failures are rate-limited by `auth.FailureLimiter`, a token bucket per source address and per secret prefix (first 16 bytes of a token) or SSH key fingerprint: `auth_failure_burst` 50, then one per `auth_failure_refill` (1s), counting only failures. A blocked HTTP caller gets 429 with `Retry-After`, a blocked SSH client the usual denial. The source address is the TCP peer until the front door's PROXY protocol support lands (M4). Audit: the M3 admin functions (A0 members, A1 ref rules, S2 keys and CAs) already write `audit_log` in their transaction; O1 and O2 add theirs. Tests: `auth` unit tests (limiter, targeted invalidation) and `TestAuthzNotify` (revocation and re-grant through NOTIFY with the fake clock stopped; then F31 with the LISTEN backend killed and held down by the `router/authz-listen` failpoint: reads keep the cached role until the TTL, the push is refused by the commit re-check, and the reconnect flushes).
 
 #### M3.A3 Secret scanning
 
@@ -126,6 +130,8 @@ Design §11.9:
 - `RunHooks(txid, commands, push_options, pusher)` on the node runs the built-in force-push check (M3.A1), the built-in secret scan (M3.A3) and then the custom hooks, against the quarantine. It returns secret findings alongside the verdict. The result is `OK`, or `REJECT{ref, message}`, which is shown to the user over side-band, as in upstream pre-receive.
 - A timeout of `hook_timeout` (new default 30s). A timeout counts as an infrastructure failure (one retry on another prepared node), not a rejection.
 
+*As built (H1):* `node.RunHooks` (`internal/node/hooks.go`) checks the txn is prepared on this node for this repo, runs the force-push check (`git merge-base --is-ancestor` with the quarantine as the object directory and the repo as its alternate), then the custom hook on the commands still standing. The secret scan slots in between when A3 lands. The router bounds each call with `hook_timeout` (router config, in the design §13 table) and treats an error or timeout as "try the next prepared replica, then refuse as retryable". `RunHooksRequest` gained `push_options`, `pusher` and `repo_path`, and the router now sends PG's tips at the admitted generation as `known_tips`. `gitexec` gained `IsAncestor`, `NewObjects` (`rev-list --objects` plus `cat-file --batch-check`) and `ObjectReader` (one long-running `cat-file --batch`), which A3 will reuse.
+
 #### M3.H2 Custom hooks
 
 **Deps:** M3.H1, open question 1
@@ -136,6 +142,8 @@ Open question 1 chose **(a)** (2026-12-12). (b) is kept here for the record.
 - **(b) Scripts on the node:** `pre-receive`-style executables in a configured directory, run by `gitexec` in a locked-down sandbox (no network, a read-only bind mount of the quarantine and repo, CPU, memory and time limits). Existing git hooks carry over, but every node needs the scripts deployed.
 
 Either way, hooks see the same environment as upstream pre-receive (`GIT_PUSH_OPTION_*`, quarantine object directories), so existing hooks port over easily.
+
+*As built (H2):* `proto/gitdb/hook/v1/policy.proto` defines `PolicyHookService.Check`, one bidirectional stream per push. The node sends `Push` (repo id and path, the ref updates with hex ids, push options, pusher id, object format); the hook asks for `ReadObject` (chunked at 1 MiB, optional `max_bytes`) or `ListNewObjects` (objects reachable from the new tips and not from PG's tips, with type, size and first path), and ends with a `Verdict` of per-ref or whole-push rejections. Node config: `policy_hook_addr` (any gRPC target, e.g. `unix:///run/gitdb-hook.sock`) and `policy_hook_ca_file` for TLS; unset runs no hook. A hook that errors, is down or overruns `hook_timeout` makes the push retryable, never accepted. `internal/policyhook` has the node's client and `Register`/`Handler` for writing a hook in Go, plus `MaxBlobSize`, a reference hook that reads only headers. A rejection naming a ref not in the push rejects the whole push. Not built: the adapter that runs upstream `pre-receive` scripts inside a hook service; it needs a local object store and waits for a user who asks. Tests: `internal/policyhook` (the protocol over bufconn: chunking, caps, missing objects, paging, errors) and `TestCustomHook` (a hook on a unix socket sees the push and its options, rejects a large blob, and a stopped hook makes the push retryable).
 
 ### Maintenance and fork networks
 

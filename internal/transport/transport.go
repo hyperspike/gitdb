@@ -61,6 +61,9 @@ type HookRequest struct {
 	BlockForce      []string // refs whose rules block non-fast-forward updates
 	ProtectionLevel string   // standard, restricted, regulated
 	KnownTips       [][]byte
+	PushOptions     []string // the client's push options, for custom hooks (GIT_PUSH_OPTION_*)
+	Pusher          int64    // the pusher's principal id
+	RepoPath        string   // "org/name", for custom hooks
 }
 
 // HookResult is the hook runner's verdict. No rejections means every command passed.

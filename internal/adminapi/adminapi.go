@@ -77,6 +77,7 @@ type Store interface {
 	ListMembers(ctx context.Context, actor *auth.Principal, org int64) ([]Member, error)
 	AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
 	RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
+	RefRuleStore
 }
 
 // Member is an org member as the API shows it. Source says how they joined: personal (their
@@ -147,6 +148,9 @@ func New(cfg Config) *API {
 	h("DELETE /api/v1/orgs/{org}/members/{name}", a.removeMember)
 	h("DELETE /api/v1/orgs/{org}/membership", a.leave)
 	h("DELETE /api/v1/orgs/{org}/grants/{id}", a.deleteGrant)
+	h("POST /api/v1/orgs/{org}/ref-rules", a.createRefRule)
+	h("GET /api/v1/orgs/{org}/ref-rules", a.listRefRules)
+	h("DELETE /api/v1/orgs/{org}/ref-rules/{id}", a.deleteRefRule)
 	return a
 }
 
@@ -178,7 +182,12 @@ func (a *API) wrap(f func(*request) (any, error)) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		p, err := a.cfg.Auth.Authenticate(r.Context(), secret)
+		p, err := a.cfg.Auth.AuthenticateFrom(r.Context(), secret, r.RemoteAddr)
+		if errors.Is(err, auth.ErrRateLimited) {
+			w.Header().Set("Retry-After", "60")
+			writeErr(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
 		if errors.Is(err, auth.ErrUnauthenticated) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="gitdb"`)
 			writeErr(w, http.StatusUnauthorized, "invalid credentials")
@@ -346,8 +355,9 @@ func (a *API) createServiceAccount(r *request) (any, error) {
 
 // tokenScope is a credential's scope (design §11.2).
 type tokenScope struct {
-	Repos   []int64 `json:"repos,omitempty"`
-	MaxRole string  `json:"max_role,omitempty"`
+	Repos       []int64  `json:"repos,omitempty"`
+	MaxRole     string   `json:"max_role,omitempty"`
+	RefPatterns []string `json:"ref_patterns,omitempty"`
 }
 
 func (a *API) createToken(r *request) (any, error) {

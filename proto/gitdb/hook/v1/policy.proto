@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+package gitdb.hook.v1;
+
+// PolicyHookService is a custom policy hook run by the operator (design §11.3, §14 item 1). The hook
+// runner node calls Check once per push, after the built-in checks (force-push and secret
+// scan) pass, while the push's objects are still in quarantine. Nothing the push does is
+// visible to anyone until the PostgreSQL commit, so the hook sees exactly what would land.
+//
+// Check is one bidirectional stream. The node sends Push first. The hook then asks for what
+// it needs, one request at a time (ReadObject, ListNewObjects), and the node answers each in
+// order. The hook ends the exchange with a Verdict. A failed or timed-out call is an
+// infrastructure failure: the push is retried on another node, then refused as retryable.
+// Only a Verdict with rejections refuses a push.
+service PolicyHookService {
+  rpc Check(stream CheckRequest) returns (stream CheckResponse);
+}
+
+// CheckRequest is a message from the node to the hook.
+message CheckRequest {
+  oneof msg {
+    // The first message.
+    Push push = 1;
+    // Answers ReadObject: one or more chunks, the last with last=true.
+    ObjectChunk object = 2;
+    // Answers ListNewObjects: one or more pages, the last with last=true.
+    NewObjects new_objects = 3;
+  }
+}
+
+// CheckResponse is a message from the hook to the node.
+message CheckResponse {
+  oneof msg {
+    ReadObject read_object = 1;
+    ListNewObjects list_new_objects = 2;
+    // The last message.
+    Verdict verdict = 3;
+  }
+}
+
+// Push describes the push, as upstream pre-receive sees it.
+message Push {
+  int64 repo_id = 1;
+  // "org/name".
+  string repo_path = 2;
+  // The ref updates that passed the built-in checks.
+  repeated RefUpdate updates = 3;
+  // The client's push options (GIT_PUSH_OPTION_<n> upstream).
+  repeated string push_options = 4;
+  // The pusher's principal id.
+  int64 pusher_id = 5;
+  // "sha1" or "sha256".
+  string object_format = 6;
+}
+
+// RefUpdate is one ref update; old_oid is empty for a create, new_oid for a delete.
+message RefUpdate {
+  string ref_name = 1;
+  string old_oid = 2;
+  string new_oid = 3;
+}
+
+// ReadObject asks for one object from the quarantine or the repo.
+message ReadObject {
+  // Hex object id.
+  string oid = 1;
+  // Send at most this many bytes of content; 0 sends it all. The header still gives the
+  // full size.
+  int64 max_bytes = 2;
+}
+
+// ObjectChunk is part of an object. The first chunk carries oid, type and size.
+message ObjectChunk {
+  string oid = 1;
+  // "commit", "tree", "blob" or "tag".
+  string type = 2;
+  int64 size = 3;
+  bytes data = 4;
+  bool last = 5;
+  // The object doesn't exist; no other field but oid is set.
+  bool missing = 6;
+}
+
+// ListNewObjects asks for every object the push adds: reachable from the new tips and not
+// from any existing ref.
+message ListNewObjects {}
+
+// NewObjects is a page of new objects.
+message NewObjects {
+  repeated NewObject objects = 1;
+  bool last = 2;
+}
+
+// NewObject is one object the push adds.
+message NewObject {
+  string oid = 1;
+  string type = 2;
+  int64 size = 3;
+  // The first path the object was reached at; empty for commits and tags.
+  string path = 4;
+}
+
+// Verdict ends the exchange. No rejections accepts the push.
+message Verdict {
+  repeated Rejection rejections = 1;
+}
+
+// Rejection refuses one ref, or the whole push when ref_name is empty.
+message Rejection {
+  string ref_name = 1;
+  // Shown to the client on its report line or as a remote message.
+  string message = 2;
+}

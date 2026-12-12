@@ -231,3 +231,16 @@ func (r *Runner) UnreachableWant(ctx context.Context, repo string, oids []string
 	}
 	return "", nil
 }
+
+// IsAncestor reports whether old is an ancestor of new (a fast-forward), reading objects from
+// the quarantine and the repo: git merge-base --is-ancestor (design §11.3).
+func (r *Runner) IsAncestor(ctx context.Context, repo string, q *Quarantine, oldOID, newOID string) (bool, error) {
+	err := r.Run(ctx, Cmd{Dir: repo, Env: q.env(), Args: []string{"merge-base", "--is-ancestor", oldOID, newOID}})
+	switch {
+	case err == nil:
+		return true, nil
+	case IsExit(err, 1):
+		return false, nil
+	}
+	return false, err
+}

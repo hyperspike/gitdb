@@ -41,6 +41,15 @@ type Replica struct {
 	BulkQueueDepth    int32
 }
 
+// RefRule is a ref rule that applies to a repo: its own or its org's (design §11.3).
+type RefRule struct {
+	Pattern     string
+	BlockForce  bool
+	BlockDelete bool
+	MinRole     auth.Role
+	AdminBypass bool
+}
+
 // CommitCommand is one ref command for the CAS. A nil Old means create, a nil New delete.
 type CommitCommand struct {
 	Name     string
@@ -89,4 +98,6 @@ type Store interface {
 	// FinishTxn closes a txn that didn't commit: state is "aborted" or "rejected".
 	FinishTxn(ctx context.Context, repo Repo, tx transport.TxID, state string) error
 	Commit(ctx context.Context, req CommitRequest) (CommitResult, error)
+	// RefRules returns the ref rules on the repo and on its org.
+	RefRules(ctx context.Context, repo Repo) ([]RefRule, error)
 }

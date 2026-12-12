@@ -90,6 +90,12 @@ message RunHooksRequest {
   ProtectionLevel protection_level = 5;
   // Tips already in PostgreSQL, so the scan covers only new objects (design §11.9).
   repeated bytes known_tips = 6;
+  // The client's push options, passed to custom hooks as GIT_PUSH_OPTION_* (design §11.3).
+  repeated string push_options = 7;
+  // The pusher's principal id.
+  int64 pusher = 8;
+  // "org/name", for custom hooks.
+  string repo_path = 9;
 }
 
 message RunHooksResponse {

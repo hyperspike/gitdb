@@ -303,3 +303,41 @@ func (s AdminStore) RemoveMember(ctx context.Context, actor *auth.Principal, org
 	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_remove_member($1, $2, $3, $4)`, actor.ID, cred(actor), org, principal)
 	return adminErr(err)
 }
+
+// CreateRefRule implements adminapi.Store.
+func (s AdminStore) CreateRefRule(ctx context.Context, actor *auth.Principal, org int64, repo *int64, r adminapi.RefRule) (int64, error) {
+	var id int64
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT gitdb.admin_create_ref_rule($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			actor.ID, cred(actor), org, repo, r.Pattern, r.BlockForce, r.BlockDelete, r.MinRole, r.AdminBypass).Scan(&id)
+	})
+	return id, err
+}
+
+// ListRefRules implements adminapi.Store.
+func (s AdminStore) ListRefRules(ctx context.Context, actor *auth.Principal, org int64, repo *int64) ([]adminapi.RefRule, error) {
+	var out []adminapi.RefRule
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT r.id, coalesce(p.path, ''), coalesce(r.repo_id, 0), r.pattern, r.block_force,
+			r.block_delete, r.min_role, r.admin_bypass
+			FROM gitdb.admin_list_ref_rules($1, $2, $3, $4) r LEFT JOIN repos p ON p.id = r.repo_id ORDER BY r.id`,
+			actor.ID, cred(actor), org, repo)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.RefRule, error) {
+			var x adminapi.RefRule
+			return x, r.Scan(&x.ID, &x.Repo, &x.RepoID, &x.Pattern, &x.BlockForce, &x.BlockDelete, &x.MinRole, &x.AdminBypass)
+		})
+		return err
+	})
+	return out, err
+}
+
+// DeleteRefRule implements adminapi.Store.
+func (s AdminStore) DeleteRefRule(ctx context.Context, actor *auth.Principal, org, rule int64) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_ref_rule($1, $2, $3, $4)`, actor.ID, cred(actor), org, rule)
+		return err
+	})
+}
