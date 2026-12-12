@@ -14,6 +14,12 @@ import (
 // It stands in for the admin API (M1.I3) in tests that exercise git alone.
 func (c *Cluster) Seed(path string, public bool) transport.RepoID {
 	c.t.Helper()
+	return c.SeedOn(path, public, c.Nodes()...)
+}
+
+// SeedOn is Seed with replicas on the given nodes only.
+func (c *Cluster) SeedOn(path string, public bool, nodes ...transport.NodeID) transport.RepoID {
+	c.t.Helper()
 	ctx := context.Background()
 	org, _, _ := strings.Cut(path, "/")
 	var orgID, repoID int64
@@ -25,7 +31,7 @@ func (c *Cluster) Seed(path string, public bool) transport.RepoID {
 		orgID, path, public).Scan(&repoID); err != nil {
 		c.t.Fatal(err)
 	}
-	for _, id := range c.Nodes() {
+	for _, id := range nodes {
 		if _, err := c.DB.Super.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state) VALUES ($1, $2, 'healthy')`, repoID, string(id)); err != nil {
 			c.t.Fatal(err)
 		}

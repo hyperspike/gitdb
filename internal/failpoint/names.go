@@ -9,6 +9,9 @@ const (
 	NodeControlRPC = "node/control-rpc"
 	// NodeBulkRPC fires at the start of every bulk-plane RPC on a node.
 	NodeBulkRPC = "node/bulk-rpc"
+	// NodeApplyBeforeCAS fires in Apply after the refs moved and before applied_generation
+	// does (F8).
+	NodeApplyBeforeCAS = "node/apply-before-cas"
 
 	// The router's write path (design §5.1), one point before and after each step.
 	RouterBeforePrepare = "router/before-prepare"
@@ -24,7 +27,7 @@ const (
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
 var Names = []string{
-	NodeHeartbeat, NodeControlRPC, NodeBulkRPC,
+	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS,
 	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
 	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
 }

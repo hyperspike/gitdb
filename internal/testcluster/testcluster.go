@@ -201,7 +201,10 @@ func listen(t testing.TB, addr string) net.Listener {
 
 func (c *Cluster) loadConfig(cfg any, env ...string) {
 	c.t.Helper()
-	env = append(env, "GITDB_TELEMETRY_PPROF_ADDR=", "GITDB_LOG_FORMAT=text")
+	// Heartbeats tick on the fake clock, but their ages are measured by PostgreSQL in real
+	// time, so a test that ran longer than heartbeat_ttl would see every node as stale. Tests
+	// of liveness set GITDB_HEARTBEAT_TTL themselves and advance the clock.
+	env = append(env, "GITDB_TELEMETRY_PPROF_ADDR=", "GITDB_LOG_FORMAT=text", "GITDB_HEARTBEAT_TTL=1h")
 	env = append(env, c.opts.Env...)
 	if err := config.Load("testcluster", cfg, config.Options{Environ: env}); err != nil {
 		c.t.Fatalf("testcluster: config: %v", err)

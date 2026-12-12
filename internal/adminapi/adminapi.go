@@ -49,10 +49,10 @@ type Repo struct {
 
 // Node is a storage node, for replica allocation.
 type Node struct {
-	ID            transport.NodeID
-	State         string
-	LastHeartbeat time.Time
-	FreeBytes     int64
+	ID           transport.NodeID
+	State        string
+	HeartbeatAge time.Duration // computed by PostgreSQL
+	FreeBytes    int64
 }
 
 // Store is the API's PostgreSQL side. actor carries the principal and credential of the caller.
@@ -494,7 +494,7 @@ func (a *API) createRepo(r *request) (any, error) {
 		return nil, err
 	}
 	nodes = slices.DeleteFunc(nodes, func(n Node) bool {
-		return n.State != "active" || (a.cfg.HeartbeatTTL > 0 && a.cfg.Clock.Since(n.LastHeartbeat) > a.cfg.HeartbeatTTL)
+		return n.State != "active" || (a.cfg.HeartbeatTTL > 0 && n.HeartbeatAge > a.cfg.HeartbeatTTL)
 	})
 	if len(nodes) < a.cfg.Replication {
 		return nil, fmt.Errorf("%w: %d live, %d needed", ErrNoNodes, len(nodes), a.cfg.Replication)

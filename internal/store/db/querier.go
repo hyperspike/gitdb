@@ -23,6 +23,9 @@ type Querier interface {
 	// The node runs these as node_<id>; its update policy limits it to its own replica rows.
 	GetRefLog(ctx context.Context, arg GetRefLogParams) ([]byte, error)
 	GetRepoByPath(ctx context.Context, path string) (GetRepoByPathRow, error)
+	// Where a restarting node can fetch from: the repo's other healthy replicas on live nodes,
+	// furthest ahead first (M2.L3).
+	HealSources(ctx context.Context, arg HealSourcesParams) ([]string, error)
 	// Every heartbeat_interval, on the node's control plane.
 	Heartbeat(ctx context.Context, arg HeartbeatParams) (string, error)
 	// For the router's transport registry and the reconciler.

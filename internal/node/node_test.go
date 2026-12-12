@@ -76,6 +76,10 @@ func (s *fakeStore) Snapshot(context.Context, transport.RepoID) (Snapshot, error
 
 func (s *fakeStore) LiveTxns(context.Context) ([]transport.TxID, error) { return nil, nil }
 
+func (s *fakeStore) HealSources(context.Context, transport.RepoID) ([]transport.NodeID, error) {
+	return nil, nil
+}
+
 func (s *fakeStore) commit(g transport.Generation, u ...reflog.Update) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

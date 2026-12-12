@@ -107,6 +107,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	reg := transport.NewRegistry(NodeSource(pool), d.Dialer)
 	defer func() { _ = reg.Close() }()
 	var sweep func(context.Context, time.Duration) (int, error)
+	var recoverRepos func(context.Context) error
 	load := func() (int32, int32) { return 0, 0 }
 	if d.Handler == nil {
 		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true})
@@ -126,7 +127,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		}
 		v := git.Version()
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
-		d.Handler, load, sweep = n, n.Load, n.SweepIncoming
+		d.Handler, load, sweep, recoverRepos = n, n.Load, n.SweepIncoming, n.Recover
 	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 
@@ -164,6 +165,10 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		return nil
 	})
 	g.Go(func() error { return hb.Run(gctx) })
+	if recoverRepos != nil {
+		// Restart recovery in the background; Apply and UploadPack check a repo on first use.
+		g.Go(func() error { _ = recoverRepos(gctx); return nil })
+	}
 	if sweep != nil {
 		g.Go(func() error {
 			t := d.Clock.NewTicker(cfg.IncomingSweepInterval.D())

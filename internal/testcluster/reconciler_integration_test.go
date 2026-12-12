@@ -5,11 +5,13 @@ package testcluster
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/node"
+	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -174,5 +176,153 @@ func TestMarkDead(t *testing.T) {
 		if s := state(n); s != "active" {
 			t.Errorf("%s is %s, want active", n, s)
 		}
+	}
+}
+
+// F8, M2.L3: a node crashes in Apply after moving its refs and before its CAS. On restart,
+// recovery finds refs ahead of applied_generation and finishes the job, with no reconciler.
+func TestF8CrashDuringApply(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1})
+	g, u, src := pushSetup(t, c)
+	g.run(src, "push", "-q", u, "main")
+	c.Failpoints(rule(t, "n3", failpoint.NodeApplyBeforeCAS, "crash"))
+	g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main")
+	eventually(t, "n3 to crash", func() bool { return c.Crashes("n3") > 0 })
+	c.Failpoints(rule(t, "n3", failpoint.NodeApplyBeforeCAS, "off"))
+	if a, gen := applied(t, c, "n3"), generation(t, c); a >= gen {
+		t.Fatalf("n3 at %d, repo at %d: the crash didn't leave the CAS undone", a, gen)
+	}
+	c.Restart("n3")
+	eventually(t, "restart recovery to finish the CAS", func() bool { return applied(t, c, "n3") == generation(t, c) })
+}
+
+// M2.L3: a current replica whose refs are wrong (here, moved by hand while it was down) is
+// repaired on restart without moving its generation.
+func TestRestartRepairsRefs(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1})
+	g, u, src := pushSetup(t, c)
+	first := g.run(src, "rev-parse", "HEAD")
+	g.run(src, "push", "-q", u, "main")
+	second := g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main")
+	var repo int64
+	if err := c.DB.Super.QueryRow(tctx(t), `SELECT id FROM repos`).Scan(&repo); err != nil {
+		t.Fatal(err)
+	}
+	dir := node.RepoPath(c.DataDir("n3"), transport.RepoID(repo))
+	gen := applied(t, c, "n3")
+	c.Kill("n3")
+	g.run(dir, "update-ref", "refs/heads/main", first)
+	g.run(dir, "update-ref", "refs/heads/stray", first)
+	c.Restart("n3")
+	eventually(t, "n3's refs repaired", func() bool {
+		out, _ := g.try(dir, "for-each-ref", "--format=%(refname) %(objectname)")
+		return strings.TrimSpace(out) == "refs/heads/main "+second
+	})
+	if a := applied(t, c, "n3"); a != gen {
+		t.Errorf("applied_generation moved from %d to %d", gen, a)
+	}
+}
+
+func replicaStates(t *testing.T, c *Cluster) map[string]string {
+	t.Helper()
+	rows, err := c.DB.Super.Query(tctx(t), `SELECT r.node_id, r.state || '@' || r.applied_generation || '/' || p.generation
+		FROM replicas r JOIN repos p ON p.id = r.repo_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var n, s string
+		if err := rows.Scan(&n, &s); err != nil {
+			t.Fatal(err)
+		}
+		out[n] = s
+	}
+	return out
+}
+
+// M2.C3: a dead node's replica is replaced. A healing replica goes on the free node, is seeded
+// by Heal, becomes healthy once current, and the dead replica becomes removing. Pushes then go
+// to the new replica set.
+func TestReplaceDeadNode(t *testing.T) {
+	c := New(t, Options{Nodes: 4, Routers: 1, Reconciler: true,
+		Env: append(reconcilerEnv, "GITDB_HEARTBEAT_TTL=2s", "GITDB_DEAD_AFTER=1s")})
+	c.SeedOn("acme/api", false, "n1", "n2", "n3")
+	g := newGitClient(t)
+	u := c.RepoURL(0, "acme/api", c.Token("alice", "acme", "write"))
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	g.commit(src, "a", "1")
+	g.run(src, "push", "-q", u, "main")
+	g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main")
+	c.Kill("n3")
+	tick(t, c, time.Second, "n3 replaced by n4", func() bool {
+		s := replicaStates(t, c)
+		// n3 may have died before applying generation 2.
+		return strings.HasPrefix(s["n3"], "removing@") && s["n4"] == "healthy@2/2"
+	})
+	g.commit(src, "c", "3")
+	g.run(src, "push", "-q", u, "main")
+	eventually(t, "n4 to apply the next push", func() bool { return replicaStates(t, c)["n4"] == "healthy@3/3" })
+}
+
+// M2.L1, M2.C3: draining a node moves its replicas away while it keeps serving them.
+func TestDrainMovesReplicas(t *testing.T) {
+	c := New(t, Options{Nodes: 4, Routers: 1, Reconciler: true, Env: reconcilerEnv})
+	c.SeedOn("acme/api", false, "n1", "n2", "n3")
+	g := newGitClient(t)
+	u := c.RepoURL(0, "acme/api", c.Token("alice", "acme", "write"))
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	g.commit(src, "a", "1")
+	g.run(src, "push", "-q", u, "main")
+	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE nodes SET state = 'draining' WHERE id = 'n1'`); err != nil {
+		t.Fatal(err)
+	}
+	// Still a full member while draining: a push lands on all three.
+	g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main")
+	// The router answers after the first Apply; the others finish just after.
+	eventually(t, "draining n1 to apply the push", func() bool { return replicaStates(t, c)["n1"] == "healthy@2/2" })
+	tick(t, c, time.Second, "n1's replica moved to n4", func() bool {
+		s := replicaStates(t, c)
+		return s["n1"] == "removing@2/2" && s["n4"] == "healthy@2/2"
+	})
+}
+
+// M2.L1: the operator's node states, as `gitdb-admin node` sets them.
+func TestSetNodeState(t *testing.T) {
+	c := New(t, Options{Nodes: 2, Routers: 1})
+	dsn := c.DB.DSN("gitdb_migrator")
+	steps := []struct {
+		action, want string
+		ok           bool
+	}{
+		{"drain", "draining", true},
+		{"drain", "draining", true}, // idempotent
+		{"undrain", "active", true},
+		{"undrain", "active", true},
+		{"dead", "dead", true},
+		{"undrain", "dead", false}, // a dead node stays dead
+		{"drain", "dead", false},
+		{"revive", "dead", false},
+	}
+	for _, s := range steps {
+		_, err := store.SetNodeState(tctx(t), dsn, "n2", s.action)
+		if (err == nil) != s.ok {
+			t.Fatalf("%s: err = %v, want ok=%v", s.action, err, s.ok)
+		}
+		var st string
+		if err := c.DB.Super.QueryRow(tctx(t), `SELECT state FROM nodes WHERE id = 'n2'`).Scan(&st); err != nil || st != s.want {
+			t.Fatalf("after %s: state %q (%v), want %q", s.action, st, err, s.want)
+		}
+	}
+	var audits int
+	if err := c.DB.Super.QueryRow(tctx(t), `SELECT count(*) FROM audit_log WHERE action LIKE 'node.%'`).Scan(&audits); err != nil || audits != 3 {
+		t.Fatalf("%d node audit rows (%v), want 3", audits, err)
 	}
 }

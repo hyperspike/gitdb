@@ -61,6 +61,7 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 		if err := n.converge(ctx, repo, repoDir, snap, sibling); err != nil {
 			return applied, err
 		}
+		n.recovered.Store(repo, struct{}{}) // the refs are exactly PG's: nothing left to recover
 		if snap.Generation <= applied {
 			return applied, nil // refs repaired; the generation was already there
 		}

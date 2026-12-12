@@ -75,3 +75,12 @@ func (s *nodeStore) LiveTxns(ctx context.Context) ([]transport.TxID, error) {
 	}
 	return out, nil
 }
+
+func (s *nodeStore) HealSources(ctx context.Context, repo transport.RepoID) ([]transport.NodeID, error) {
+	ids, err := s.q.HealSources(ctx, db.HealSourcesParams{RepoID: int64(repo), NodeID: s.id})
+	out := make([]transport.NodeID, len(ids))
+	for i, id := range ids {
+		out[i] = transport.NodeID(id)
+	}
+	return out, err
+}

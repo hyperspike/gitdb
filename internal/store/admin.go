@@ -143,15 +143,17 @@ func (s AdminStore) DeleteGrant(ctx context.Context, actor *auth.Principal, org,
 
 // ListNodes implements adminapi.Store.
 func (s AdminStore) ListNodes(ctx context.Context) ([]adminapi.Node, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, state, last_heartbeat, capacity_bytes - used_bytes FROM nodes`)
+	rows, err := s.Pool.Query(ctx, `SELECT id, state, (extract(epoch FROM now() - last_heartbeat) * 1e6)::bigint,
+		capacity_bytes - used_bytes FROM nodes`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Node, error) {
 		var n adminapi.Node
 		var id string
-		err := r.Scan(&id, &n.State, &n.LastHeartbeat, &n.FreeBytes)
-		n.ID = transport.NodeID(id)
+		var ageMicros int64
+		err := r.Scan(&id, &n.State, &ageMicros, &n.FreeBytes)
+		n.ID, n.HeartbeatAge = transport.NodeID(id), time.Duration(ageMicros)*time.Microsecond
 		return n, err
 	})
 }

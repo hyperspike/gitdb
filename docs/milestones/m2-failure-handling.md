@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1, C2, C4 done; L1 except the drain command) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1–C4, L1, L3 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -43,6 +43,8 @@ Status: **In progress** (C1, C2, C4 done; L1 except the drain command) · Plan: 
 - For each node marked `dead`: insert a `healing` replica row on a new node, chosen by capacity and anti-affinity (no two replicas of a repo on one host; failure domains come later), then heal it, which clones the repo. Flip the row to `healthy` and mark the old one `removing`.
 - Rate-limited by `replace_concurrency` (new default: 4 per target node) so re-replication doesn't starve client traffic. Repos below Q go first.
 
+*As built (C3):* The `replace` loop (`store.AddReplacements`) runs every heal interval. Under a table lock it adds one `healing` replica per repo that has a replica on a dead or draining node and fewer than RF on active nodes. The target is an alive active node without a row for the repo, with the most free space and fewer than `replace_concurrency` seeds in flight. The heal loop also picks up `healing` rows, and after a successful heal `FinishSeed` flips the row to `healthy` and retires one dead (or draining) replica in the same transaction. Routers and the admin API now take heartbeat ages from PG's `now()` as well. Tests: `TestReplaceDeadNode` (kill a node, its replica moves, and the next push lands on the new set) and `TestDrainMovesReplicas`.
+
 #### M2.C4 Sweep
 
 **Deps:** M2.C1
@@ -68,7 +70,7 @@ Status: **In progress** (C1, C2, C4 done; L1 except the drain command) · Plan: 
 - The node heartbeat from M0.12, now with the load fields. Routers exclude nodes whose heartbeat is older than `heartbeat_ttl` from new reads and tees. The reconciler marks a node `dead` once it's past `heartbeat_ttl` + `dead_after` (design §7.1).
 - An operator command, `gitdb-admin node drain|undrain|dead <id>`, for planned work. `draining` nodes get no new replicas, and the reconciler moves their replicas away.
 
-*As built (L1, so far):* Heartbeats carried the load fields since M1. The `mark-dead` loop marks a node `dead` once its heartbeat is older than `heartbeat_ttl` + `dead_after` (`TestMarkDead`). Routers now treat `draining` nodes as alive: those nodes keep serving their replicas until the reconciler moves them. Dead nodes drop out of every registry.
+*As built (L1):* Heartbeats carried the load fields since M1. The `mark-dead` loop marks a node `dead` once its heartbeat is older than `heartbeat_ttl` + `dead_after` (`TestMarkDead`). Routers now treat `draining` nodes as alive: those nodes keep serving their replicas until the reconciler moves them. Dead nodes drop out of every registry. `gitdb-admin node drain|undrain|dead <id>` (`store.SetNodeState`, as the migrator) allows active→draining, draining→active and either→dead, never back from dead, and writes an audit row (`TestSetNodeState`).
 
 #### M2.L2 Circuit breakers
 
@@ -89,6 +91,8 @@ Status: **In progress** (C1, C2, C4 done; L1 except the drain command) · Plan: 
 
 - At startup, before serving, each node takes, for each of its repos, the per-repo lock and compares its local refs with `ref_log` at `applied_generation` and `applied_generation + 1`. It then either finishes the CAS (the refs already match N+1, F8) or leaves the replica for healing. Large nodes do this lazily: a repo is checked on first use and in the background, so startup isn't O(repos).
 - Leftover `incoming/` directories are left for the sweep.
+
+*As built (L3):* `node/recover.go`. Apply and UploadPack call `recoverOnce` before touching a repo, and a background walk covers the rest. The check rewinds PG's current refs through `ref_log` to the replica's `applied_generation` and compares them with the local refs. This is more general than comparing with N and N+1, and covers any crash that left refs wrong. On a mismatch it runs Heal's `converge` toward PG's current refs (the sibling from `HealSources`, though usually nothing is missing) and then CASes forward. A node that runs Heal marks the repo recovered. A failpoint `node/apply-before-cas` drives `TestF8CrashDuringApply`, and `TestRestartRepairsRefs` moves refs by hand while the node is down.
 
 ### PostgreSQL HA in compose
 

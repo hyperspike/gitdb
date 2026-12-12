@@ -37,6 +37,8 @@ type Store interface {
 	Snapshot(ctx context.Context, repo transport.RepoID) (Snapshot, error)
 	// LiveTxns returns the transactions still preparing or promoted (M2.C4).
 	LiveTxns(ctx context.Context) ([]transport.TxID, error)
+	// HealSources returns the repo's other healthy replicas, furthest ahead first.
+	HealSources(ctx context.Context, repo transport.RepoID) ([]transport.NodeID, error)
 }
 
 // Snapshot is PostgreSQL's view of a repo at one generation.
@@ -79,6 +81,8 @@ type Node struct {
 
 	activeUploads atomic.Int32
 	waiting       atomic.Int32
+	// recovered holds the repos restart recovery has checked in this process (M2.L3).
+	recovered sync.Map
 }
 
 var _ transport.NodeServer = (*Node)(nil)
@@ -424,6 +428,9 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 	if err := n.inject(ctx, false); err != nil {
 		return 0, err
 	}
+	if err := n.recoverOnce(ctx, repo); err != nil {
+		return 0, err
+	}
 	unlock := n.locks.lock(repo)
 	defer unlock()
 	repoDir, err := n.repoExists(repo)
@@ -475,6 +482,9 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 	default:
 		return applied, fmt.Errorf("%w: repo %d local refs match neither side of generation %d (needs heal)", transport.ErrConflict, repo, gen)
 	}
+	if err := failpoint.Inject(failpoint.WithScope(ctx, string(n.cfg.ID)), failpoint.NodeApplyBeforeCAS); err != nil {
+		return applied, err
+	}
 	ok, err := n.cfg.Store.CASApplied(ctx, repo, gen-1, gen)
 	if err != nil {
 		return applied, err
@@ -507,6 +517,9 @@ func (n *Node) RunMaintenance(context.Context, transport.RepoID, transport.Maint
 // UploadPack implements transport.NodeServer (design §6): one stateless-rpc exchange.
 func (n *Node) UploadPack(ctx context.Context, hdr transport.UploadPackHeader, rw io.ReadWriter) error {
 	if err := n.inject(ctx, true); err != nil {
+		return err
+	}
+	if err := n.recoverOnce(ctx, hdr.Repo); err != nil {
 		return err
 	}
 	repoDir, err := n.repoExists(hdr.Repo)

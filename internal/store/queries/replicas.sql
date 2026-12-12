@@ -23,3 +23,10 @@ SELECT p.generation, p.object_format, r.name, r.target
 -- name: LiveTxns :many
 -- Transactions whose incoming/<txid> must stay (M2.C4). RLS shows a node only live rows.
 SELECT id FROM txns WHERE state IN ('preparing', 'promoted');
+
+-- name: HealSources :many
+-- Where a restarting node can fetch from: the repo's other healthy replicas on live nodes,
+-- furthest ahead first (M2.L3).
+SELECT r.node_id FROM replicas r JOIN nodes n ON n.id = r.node_id
+ WHERE r.repo_id = @repo_id AND r.node_id <> @node_id AND r.state = 'healthy' AND n.state <> 'dead'
+ ORDER BY r.applied_generation DESC, n.last_heartbeat DESC;

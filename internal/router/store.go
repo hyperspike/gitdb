@@ -30,10 +30,12 @@ type Ref struct {
 
 // Replica is one replica of a repo, with its node's liveness.
 type Replica struct {
-	Node              transport.NodeID
-	State             string
-	Applied           transport.Generation
-	LastHeartbeat     time.Time
+	Node    transport.NodeID
+	State   string
+	Applied transport.Generation
+	// HeartbeatAge is now() - last_heartbeat, computed by PostgreSQL, whose clock stamped the
+	// heartbeat; comparing it with this host's clock would add clock skew.
+	HeartbeatAge      time.Duration
 	NodeState         string
 	ActiveUploadPacks int32
 	BulkQueueDepth    int32

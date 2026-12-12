@@ -29,6 +29,18 @@ type Store interface {
 	// lag. Each comes with the repo's other replicas as sibling candidates. Repos below quorum
 	// come first.
 	Lagging(ctx context.Context, lag, alive time.Duration, quorum, limit int) ([]Lag, error)
+	// AddReplacements adds a healing replica for repos with one on a dead or draining node
+	// and fewer than rf on active nodes (M2.C3).
+	AddReplacements(ctx context.Context, rf, quorum, perTarget int, alive time.Duration, limit int) ([]Placement, error)
+	// FinishSeed flips a current healing replica to healthy and retires one replica on a dead
+	// or draining node. It reports whether the replica was flipped.
+	FinishSeed(ctx context.Context, repo transport.RepoID, node transport.NodeID) (bool, error)
+}
+
+// Placement is a new healing replica.
+type Placement struct {
+	Repo transport.RepoID
+	Node transport.NodeID
 }
 
 // Lag is one replica behind its repo.
@@ -61,11 +73,14 @@ type Config struct {
 	Log        *slog.Logger
 	Registerer prometheus.Registerer
 
-	Quorum       int
-	HealAfter    time.Duration
-	TxnTTL       time.Duration
-	HeartbeatTTL time.Duration
-	DeadAfter    time.Duration
+	Quorum int
+	// ReplicationFactor is the target replica count; ReplaceConcurrency bounds seeds in
+	// flight per target node (replace_concurrency).
+	ReplicationFactor, ReplaceConcurrency int
+	HealAfter                             time.Duration
+	TxnTTL                                time.Duration
+	HeartbeatTTL                          time.Duration
+	DeadAfter                             time.Duration
 	// HealConcurrency bounds heals in flight; HealBatch bounds replicas per pass.
 	HealConcurrency, HealBatch int
 	// HealTimeout bounds one Heal call. Heal is a control RPC but may fetch a whole repo, so
@@ -88,6 +103,7 @@ type metrics struct {
 	dead        prometheus.Counter
 	aborted     prometheus.Counter
 	behind      prometheus.Gauge
+	placed      prometheus.Counter
 }
 
 // New returns a Reconciler.
@@ -103,6 +119,12 @@ func New(cfg Config) *Reconciler {
 	}
 	if cfg.Quorum <= 0 {
 		cfg.Quorum = 2
+	}
+	if cfg.ReplicationFactor <= 0 {
+		cfg.ReplicationFactor = 3
+	}
+	if cfg.ReplaceConcurrency <= 0 {
+		cfg.ReplaceConcurrency = 4
 	}
 	if cfg.HealConcurrency <= 0 {
 		cfg.HealConcurrency = 16
@@ -129,8 +151,10 @@ func New(cfg Config) *Reconciler {
 			Help: "Stuck txns the reconciler marked aborted."}),
 		behind: prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_replicas_behind",
 			Help: "Replicas behind their repo's generation for longer than heal_after, at the last heal pass."}),
+		placed: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_placed_total",
+			Help: "Replacement replicas the reconciler added (M2.C3)."}),
 	}
-	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind} {
+	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}
@@ -148,6 +172,7 @@ func (r *Reconciler) Loops() []Loop {
 	healEvery := max(r.cfg.HealAfter/2, time.Second)
 	return []Loop{
 		{Name: "heal", Interval: healEvery, Run: r.Heal},
+		{Name: "replace", Interval: healEvery, Run: r.Replace},
 		{Name: "mark-dead", Interval: max(r.cfg.HeartbeatTTL/2, time.Second), Run: r.MarkDead},
 		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
 	}
@@ -269,7 +294,28 @@ func (r *Reconciler) healOne(ctx context.Context, lag Lag, sibling transport.Nod
 	r.m.heals.WithLabelValues("ok").Inc()
 	r.cfg.Log.InfoContext(ctx, "healed replica", "repo", int64(lag.Repo), "node_id", string(lag.Node),
 		"from", int64(lag.Applied), "to", int64(got), "sibling", string(sibling))
+	if lag.State == "healing" {
+		done, err := r.cfg.Store.FinishSeed(ctx, lag.Repo, lag.Node)
+		if err != nil {
+			return fmt.Errorf("finish seed of repo %d on %s: %w", lag.Repo, lag.Node, err)
+		}
+		if done {
+			r.cfg.Log.InfoContext(ctx, "replica seeded", "repo", int64(lag.Repo), "node_id", string(lag.Node))
+		}
+	}
 	return nil
+}
+
+// Replace adds a healing replica for every repo that has one on a dead or draining node and
+// is below the replication factor on active nodes (M2.C3). The heal loop then seeds it, and
+// once it is current flips it to healthy and retires the old one.
+func (r *Reconciler) Replace(ctx context.Context) error {
+	placed, err := r.cfg.Store.AddReplacements(ctx, r.cfg.ReplicationFactor, r.cfg.Quorum, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
+	for _, p := range placed {
+		r.m.placed.Inc()
+		r.cfg.Log.InfoContext(ctx, "replica placed", "repo", int64(p.Repo), "node_id", string(p.Node))
+	}
+	return err
 }
 
 // pickSibling chooses where a heal fetches from: the least-loaded sibling at or past the

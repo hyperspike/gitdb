@@ -36,6 +36,11 @@ commands:
                           --full  also compare each replica's refs with PostgreSQL (I2) and
                                   fetch to prove objects are on a quorum (I1); dials the nodes
                                   with the GITDB_TLS_* settings, like the reconciler
+  node drain <id>    stop placing replicas on a node and move its replicas away (it keeps
+                     serving them until they are moved)
+  node undrain <id>  make a draining node active again
+  node dead <id>     mark a node dead now, so its replicas are replaced without waiting for
+                     dead_after; a dead node can't be brought back
 
 The database is given by --dsn or GITDB_ADMIN_DSN.
 `
@@ -63,6 +68,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(args) >= 1 && args[0] == "bootstrap" {
 		return bootstrap(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "node" {
+		return nodeCmd(ctx, args[1:], out)
 	}
 	if len(args) < 2 || args[0] != "migrate" {
 		return flag.ErrHelp
@@ -211,4 +219,26 @@ func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant
 		_ = reg.Close()
 		_ = os.RemoveAll(scratch)
 	}, nil
+}
+
+// nodeCmd is `gitdb-admin node drain|undrain|dead <id>` (M2.L1).
+func nodeCmd(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) < 2 {
+		return flag.ErrHelp
+	}
+	action, id := args[0], args[1]
+	fs := flag.NewFlagSet("node", flag.ContinueOnError)
+	dsn := fs.String("dsn", os.Getenv("GITDB_ADMIN_DSN"), "PostgreSQL DSN of the migrator role")
+	if err := fs.Parse(args[2:]); err != nil {
+		return err
+	}
+	if *dsn == "" {
+		return errors.New("--dsn or GITDB_ADMIN_DSN is required")
+	}
+	prev, err := store.SetNodeState(ctx, *dsn, id, action)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "node %s: %s -> %s\n", id, prev, map[string]string{"drain": "draining", "undrain": "active", "dead": "dead"}[action])
+	return err
 }

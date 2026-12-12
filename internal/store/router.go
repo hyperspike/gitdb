@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -102,7 +103,8 @@ func (s RouterStore) Replicas(ctx context.Context, repo router.Repo) (transport.
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT r.node_id, r.state, r.applied_generation, n.last_heartbeat, n.state,
+			SELECT r.node_id, r.state, r.applied_generation,
+			       (extract(epoch FROM now() - n.last_heartbeat) * 1e6)::bigint, n.state,
 			       n.active_upload_packs, n.bulk_queue_depth
 			  FROM replicas r JOIN nodes n ON n.id = r.node_id
 			 WHERE r.repo_id = $1
@@ -113,9 +115,9 @@ func (s RouterStore) Replicas(ctx context.Context, repo router.Repo) (transport.
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (router.Replica, error) {
 			var x router.Replica
 			var node string
-			var applied int64
-			err := r.Scan(&node, &x.State, &applied, &x.LastHeartbeat, &x.NodeState, &x.ActiveUploadPacks, &x.BulkQueueDepth)
-			x.Node, x.Applied = transport.NodeID(node), transport.Generation(applied)
+			var applied, ageMicros int64
+			err := r.Scan(&node, &x.State, &applied, &ageMicros, &x.NodeState, &x.ActiveUploadPacks, &x.BulkQueueDepth)
+			x.Node, x.Applied, x.HeartbeatAge = transport.NodeID(node), transport.Generation(applied), time.Duration(ageMicros)*time.Microsecond
 			return x, err
 		})
 		return err

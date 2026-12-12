@@ -73,6 +73,39 @@ func (q *Queries) GetRefLog(ctx context.Context, arg GetRefLogParams) ([]byte, e
 	return updates, err
 }
 
+const healSources = `-- name: HealSources :many
+SELECT r.node_id FROM replicas r JOIN nodes n ON n.id = r.node_id
+ WHERE r.repo_id = $1 AND r.node_id <> $2 AND r.state = 'healthy' AND n.state <> 'dead'
+ ORDER BY r.applied_generation DESC, n.last_heartbeat DESC
+`
+
+type HealSourcesParams struct {
+	RepoID int64
+	NodeID string
+}
+
+// Where a restarting node can fetch from: the repo's other healthy replicas on live nodes,
+// furthest ahead first (M2.L3).
+func (q *Queries) HealSources(ctx context.Context, arg HealSourcesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, healSources, arg.RepoID, arg.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var node_id string
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const liveTxns = `-- name: LiveTxns :many
 SELECT id FROM txns WHERE state IN ('preparing', 'promoted')
 `
