@@ -3,7 +3,6 @@
 package testcluster
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,10 +33,10 @@ func (g *gitClient) try(dir string, args ...string) (string, error) {
 	var out strings.Builder
 	full := append([]string{"-c", "core.askPass=false", "-c", "credential.helper=", "-c", "user.name=t", "-c", "user.email=t@example.com",
 		"-c", "init.defaultBranch=main", "-c", "protocol.version=2"}, args...)
-	err := g.git.Run(tctx(g.t), gitexec.Cmd{Dir: dir, Args: full, Stdout: &out})
-	var ge *gitexec.Error
-	if errors.As(err, &ge) {
-		out.WriteString(ge.Stderr)
+	var stderr strings.Builder
+	err := g.git.Run(tctx(g.t), gitexec.Cmd{Dir: dir, Args: full, Stdout: &out, Stderr: &stderr})
+	if stderr.Len() > 0 && !strings.HasPrefix(args[0], "rev-parse") {
+		out.WriteString(stderr.String())
 	}
 	return out.String(), err
 }

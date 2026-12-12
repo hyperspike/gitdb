@@ -18,6 +18,11 @@ import (
 // router rejects the push with a retryable error (design §5.1 step 3).
 var ErrQuorumLost = errors.New("tee: fewer than quorum replicas remain")
 
+// ErrStalled is returned when a push in flight waits longer than tee_drop_after for budget.
+// Pushes queued on a busy node (behind prepare_workers_per_disk) hold budget that the pushes
+// the node is running need; giving up breaks that cycle. The client may retry.
+var ErrStalled = errors.New("tee: stalled waiting for buffer budget (retry later)")
+
 // Config sizes a Tee (design §13).
 type Config struct {
 	ChunkSize     int           // bulk_chunk_size
@@ -50,6 +55,9 @@ func New(cfg Config, budget *Budget) (*Tee, error) {
 
 // Pool returns the Tee's chunk pool, for metrics and tests.
 func (t *Tee) Pool() *Pool { return t.pool }
+
+// Budget returns the buffer budget the Tee draws from.
+func (t *Tee) Budget() *Budget { return t.budget }
 
 // Replica is one destination of a push.
 type Replica struct {
@@ -180,8 +188,8 @@ func (t *Tee) Run(ctx context.Context, src io.Reader, replicas []Replica, quorum
 		if first {
 			err = t.budget.AcquireFirst(ctx, int64(t.cfg.ChunkSize), t.cfg.AdmissionWait)
 			first = false
-		} else {
-			err = t.budget.Acquire(ctx, int64(t.cfg.ChunkSize))
+		} else if err = t.budget.AcquireFirst(ctx, int64(t.cfg.ChunkSize), t.cfg.DropAfter); errors.Is(err, ErrAdmission) {
+			err = ErrStalled
 		}
 		if err != nil {
 			stopAll()

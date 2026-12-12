@@ -176,7 +176,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 		}
 		r.cfg.Log.WarnContext(ctx, "push: prepare quorum not reached", "prepared", teeRes.Prepared, "err", err)
 		r.m.pushes.WithLabelValues("prepare_failed").Inc()
-		if errors.Is(err, tee.ErrAdmission) {
+		if errors.Is(err, tee.ErrAdmission) || errors.Is(err, tee.ErrStalled) {
 			return failAll(msgRetry + " (router busy)")
 		}
 		return failAll(msgRetry)

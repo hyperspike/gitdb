@@ -78,6 +78,15 @@ func New(cfg Config) *Router {
 	}
 	if cfg.Registerer != nil {
 		cfg.Registerer.MustRegister(r.m.freshness, r.m.pushes, r.m.phase)
+		if t := cfg.Tee; t != nil {
+			cfg.Registerer.MustRegister(
+				prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_tee_buffer_bytes_in_use",
+					Help: "Bytes of tee_buffer_budget held by pushes in flight (design §5.2)."},
+					func() float64 { return float64(t.Budget().InUse()) }),
+				prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_tee_chunks_outstanding",
+					Help: "Tee chunks taken from the pool and not yet returned."},
+					func() float64 { return float64(t.Pool().Outstanding()) }))
+		}
 	}
 	return r
 }

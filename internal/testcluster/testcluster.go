@@ -5,9 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,6 +43,8 @@ type Options struct {
 	Reconciler bool
 	// StubNodes runs node.Stub instead of the real node, for tests of the plumbing alone.
 	StubNodes bool
+	// Env holds extra GITDB_* settings applied to every service, e.g. "GITDB_ADMISSION_WAIT=50ms".
+	Env []string
 }
 
 // Cluster is GitDB running in-process: real PostgreSQL (a fresh database), real gRPC on
@@ -53,13 +59,14 @@ type Cluster struct {
 	faults *faulty.Faults
 	logs   *syncBuffer
 
-	mu         sync.Mutex
-	nodes      map[transport.NodeID]*nodeProc
-	order      []transport.NodeID
-	routers    []*proc
-	registries []*transport.Registry
-	gitURLs    []string
-	reconciler *proc
+	mu          sync.Mutex
+	nodes       map[transport.NodeID]*nodeProc
+	order       []transport.NodeID
+	routers     []*proc
+	registries  []*transport.Registry
+	gitURLs     []string
+	metricsURLs []string
+	reconciler  *proc
 }
 
 type proc struct {
@@ -193,6 +200,7 @@ func listen(t testing.TB, addr string) net.Listener {
 func (c *Cluster) loadConfig(cfg any, env ...string) {
 	c.t.Helper()
 	env = append(env, "GITDB_TELEMETRY_PPROF_ADDR=", "GITDB_LOG_FORMAT=text")
+	env = append(env, c.opts.Env...)
 	if err := config.Load("testcluster", cfg, config.Options{Environ: env}); err != nil {
 		c.t.Fatalf("testcluster: config: %v", err)
 	}
@@ -270,10 +278,10 @@ func (c *Cluster) startRouter() {
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1))
 	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))
 	var reg *transport.Registry
-	gitLis := listen(c.t, "127.0.0.1:0")
+	gitLis, httpLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunRouter(ctx, cfg, app.RouterDeps{
-			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
+			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: httpLis, Ready: ready},
 			Dialer:     dialer,
 			OnRegistry: func(r *transport.Registry) { reg = r },
 			Git:        gitLis,
@@ -283,6 +291,7 @@ func (c *Cluster) startRouter() {
 	c.routers = append(c.routers, p)
 	c.registries = append(c.registries, reg)
 	c.gitURLs = append(c.gitURLs, "http://"+gitLis.Addr().String())
+	c.metricsURLs = append(c.metricsURLs, "http://"+httpLis.Addr().String()+"/metrics")
 	c.mu.Unlock()
 }
 
@@ -463,4 +472,43 @@ func (c *Cluster) RefreshRegistries() {
 			c.t.Fatal(err)
 		}
 	}
+}
+
+// Metric returns the value of an unlabelled metric from router r's /metrics.
+func (c *Cluster) Metric(r int, name string) float64 {
+	c.t.Helper()
+	c.mu.Lock()
+	u := c.metricsURLs[r]
+	c.mu.Unlock()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, name+" "); ok {
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			return f
+		}
+	}
+	c.t.Fatalf("metric %s not found", name)
+	return 0
+}
+
+// DataDir returns a node's data directory.
+func (c *Cluster) DataDir(id transport.NodeID) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nodes[id].dataDir
 }

@@ -312,6 +312,25 @@ func TestAdmission(t *testing.T) {
 	checkReturned(t, tee)
 }
 
+// A push in flight that can't get budget for tee_drop_after gives up with ErrStalled and
+// returns everything it held, rather than waiting forever. Here the replicas never consume, as
+// when a node queues the stream behind prepare_workers, so the push's own chunks hold the
+// whole budget.
+func TestStalledOnBudget(t *testing.T) {
+	tee := newTee(t, 2, 2, 200*time.Millisecond)
+	a, b := newFake(), newFake()
+	a.stall, b.stall = true, true
+	start := time.Now()
+	_, err := tee.Run(context.Background(), bytes.NewReader(data(t, 4*chunk)), replicas(a, b), 2)
+	if !errors.Is(err, ErrStalled) {
+		t.Fatalf("err = %v, want ErrStalled", err)
+	}
+	if d := time.Since(start); d < 150*time.Millisecond || d > 3*time.Second {
+		t.Fatalf("gave up after %v, want about tee_drop_after", d)
+	}
+	checkReturned(t, tee)
+}
+
 func TestConfigValidation(t *testing.T) {
 	b := NewBudget(4 * chunk)
 	for name, cfg := range map[string]Config{

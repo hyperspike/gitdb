@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -183,28 +184,49 @@ type bulkServer struct {
 	h transport.NodeServer
 }
 
-// frameReader reads the data frames of a stream as an io.Reader.
+// frameReader reads the data frames of a stream as an io.Reader. A handler can return while a
+// goroutine it started is still reading (gitexec's stdin copier, once ctx is cancelled), so
+// the frame's pooled buffer is only ever freed under mu, and a frame that arrives after close
+// is freed by the reader. Read assumes one reader at a time, as io.Reader does; mu is not held
+// across RecvMsg, so close never waits on the network.
 type frameReader struct {
-	s    grpc.ServerStream
-	in   inFrame
-	rest []byte
-	eof  bool
+	s      grpc.ServerStream
+	mu     sync.Mutex
+	in     inFrame
+	rest   []byte
+	eof    bool
+	closed bool
 }
 
+var errReaderClosed = errors.New("bulk stream: read after the handler returned")
+
 func (r *frameReader) Read(b []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for len(r.rest) == 0 {
+		if r.closed {
+			return 0, errReaderClosed
+		}
 		if r.eof {
 			return 0, io.EOF
 		}
 		r.in.free()
-		r.in = inFrame{field: 2}
-		if err := r.s.RecvMsg(&r.in); err != nil {
+		next := inFrame{field: 2}
+		r.mu.Unlock()
+		err := r.s.RecvMsg(&next)
+		r.mu.Lock()
+		if r.closed {
+			next.free()
+			return 0, errReaderClosed
+		}
+		if err != nil {
 			if errors.Is(err, io.EOF) {
 				r.eof = true
 				return 0, io.EOF
 			}
 			return 0, err
 		}
+		r.in = next
 		if !r.in.isData {
 			return 0, status.Error(codes.InvalidArgument, "bulk stream: header after data")
 		}
@@ -215,7 +237,12 @@ func (r *frameReader) Read(b []byte) (int, error) {
 	return n, nil
 }
 
-func (r *frameReader) close() { r.in.free() }
+func (r *frameReader) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed, r.rest = true, nil
+	r.in.free()
+}
 
 // frameWriter sends response data frames (field 1).
 type frameWriter struct{ s grpc.ServerStream }

@@ -59,7 +59,7 @@ func TestReadPushRequest(t *testing.T) {
 	if n, _ := req.Pack.Read(rest); string(rest[:n]) != "PACK..." {
 		t.Fatalf("pack = %q", rest[:n])
 	}
-	for _, bad := range []string{pkt("zz " + b + " refs/heads/x\n") + "0000", pkt(a+" "+b+"\n") + "0000", "00"} {
+	for _, bad := range []string{pkt("zz "+b+" refs/heads/x\n") + "0000", pkt(a+" "+b+"\n") + "0000", "00"} {
 		if _, err := readPushRequest(strings.NewReader(bad), "sha1"); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

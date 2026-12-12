@@ -167,6 +167,8 @@ type Cmd struct {
 	Env    []string
 	Stdin  io.Reader
 	Stdout io.Writer
+	// Stderr, when set, also receives stderr; the capped copy in Error is kept either way.
+	Stderr io.Writer
 	// Timeout bounds the process; 0 relies on ctx alone.
 	Timeout time.Duration
 	Class   Class
@@ -257,6 +259,9 @@ func (r *Runner) Run(ctx context.Context, c Cmd) error {
 	}
 	stderr := &limitedBuffer{limit: r.stderrLimit}
 	cmd.Stderr = stderr
+	if c.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(stderr, c.Stderr)
+	}
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	closeCg, err := useCgroup(attr, cgroup)
 	if err != nil {
