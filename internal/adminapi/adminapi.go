@@ -166,6 +166,7 @@ func New(cfg Config) *API {
 	h("PUT /api/v1/orgs/{org}/protection-default", a.setOrgProtectionDefault)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/forks", a.createFork)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/detach", a.detachFork)
+	h("PUT /api/v1/orgs/{org}/repos/{repo}/write-quorum", a.setWriteQuorum)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/bypass-approvals", a.createBypassApproval)
 	h("GET /api/v1/orgs/{org}/secret-findings", a.listSecretFindings)
 	h("POST /api/v1/orgs/{org}/secret-findings/{id}/resolve", a.resolveSecretFinding)

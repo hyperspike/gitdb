@@ -82,6 +82,15 @@ func (s *nodeStore) PruneGuard(ctx context.Context, repo transport.RepoID) (appl
 	return transport.Generation(row.AppliedGeneration), transport.Generation(row.Generation), err
 }
 
+func (s *nodeStore) HeldReplicas(ctx context.Context) ([]transport.RepoID, error) {
+	ids, err := s.q.HeldReplicas(ctx, s.id)
+	out := make([]transport.RepoID, len(ids))
+	for i, id := range ids {
+		out[i] = transport.RepoID(id)
+	}
+	return out, err
+}
+
 func (s *nodeStore) CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error) {
 	n, err := s.q.CASAppliedGeneration(ctx, db.CASAppliedGenerationParams{
 		RepoID: int64(repo), NodeID: s.id, FromGeneration: int64(from), ToGeneration: int64(to)})

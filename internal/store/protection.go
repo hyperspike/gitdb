@@ -62,3 +62,15 @@ func (s AdminStore) ResolveSecretFinding(ctx context.Context, actor *auth.Princi
 		return err
 	})
 }
+
+// SetWriteQuorum implements adminapi.ProtectionStore.
+func (s AdminStore) SetWriteQuorum(ctx context.Context, actor *auth.Principal, org, repo int64, quorum int) error {
+	var q *int
+	if quorum > 0 {
+		q = &quorum
+	}
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_set_write_quorum($1, $2, $3, $4)`, actor.ID, cred(actor), repo, q)
+		return err
+	})
+}

@@ -45,6 +45,8 @@ type Store interface {
 	// PruneGuard returns this node's applied_generation for repo and the repo's generation,
 	// read in one statement (I5).
 	PruneGuard(ctx context.Context, repo transport.RepoID) (applied, generation transport.Generation, err error)
+	// HeldReplicas lists the repos this node has applied a generation of (F13).
+	HeldReplicas(ctx context.Context) ([]transport.RepoID, error)
 }
 
 // Snapshot is PostgreSQL's view of a repo at one generation.

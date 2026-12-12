@@ -22,6 +22,8 @@ type Repo struct {
 	Tier         string
 	// ProtectionLevel is standard, restricted or regulated (design §11.6).
 	ProtectionLevel string
+	// WriteQuorum raises the cluster's write_quorum for this repo (F14); 0 doesn't.
+	WriteQuorum int
 }
 
 // Ref is one ref in PostgreSQL.

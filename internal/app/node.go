@@ -120,6 +120,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	var sweep func(context.Context, time.Duration) (int, error)
 	var recoverRepos func(context.Context) error
 	var maintLoop func(context.Context) error
+	var checkDisk func(context.Context) error
 	load := func() (int32, int32) { return 0, 0 }
 	if d.Handler == nil {
 		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true})
@@ -162,7 +163,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		}
 		v := git.Version()
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
-		d.Handler, load, sweep, recoverRepos, maintLoop = n, n.Load, n.SweepIncoming, n.Recover, n.RunMaintenanceLoop
+		d.Handler, load, sweep, recoverRepos, maintLoop, checkDisk = n, n.Load, n.SweepIncoming, n.Recover, n.RunMaintenanceLoop, n.CheckDisk
 	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 
@@ -174,6 +175,12 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			l.ActiveUploadPacks, l.BulkQueueLen = load()
 			return l, err
 		},
+	}
+	if checkDisk != nil {
+		if err := checkDisk(ctx); err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return err
+		}
 	}
 	state, err := hb.Register(ctx)
 	if err != nil {

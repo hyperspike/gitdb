@@ -36,3 +36,9 @@ SELECT r.node_id FROM replicas r JOIN nodes n ON n.id = r.node_id
 SELECT rp.applied_generation, p.generation
   FROM replicas rp JOIN repos p ON p.id = rp.repo_id
  WHERE rp.repo_id = @repo_id AND rp.node_id = @node_id;
+
+-- name: HeldReplicas :many
+-- The replicas this node has applied something to: their repos must be on its disk (F13).
+SELECT repo_id FROM replicas
+ WHERE node_id = @node_id AND applied_generation > 0 AND state <> 'removing'
+ ORDER BY repo_id;

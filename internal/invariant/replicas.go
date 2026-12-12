@@ -218,7 +218,11 @@ var LocalRefs = Check{Name: "I2-local-refs", Run: func(ctx context.Context, env 
 }}
 
 // ObjectsOnQuorum is I1: every object reachable from PostgreSQL's refs is on at least Quorum
-// replicas (design §3).
+// replicas (design §3). It is checked tip by tip: each push's preparing replicas check the
+// connectivity of its new tips, so every tip's whole closure is on at least Quorum replicas.
+// Requiring Quorum replicas that each hold every tip at once would be stronger than I1: two
+// concurrent pushes to different refs may promote on {n1, n3} and {n2, n3}, which puts every
+// object on two replicas but everything on only one.
 var ObjectsOnQuorum = Check{Name: "I1-objects-on-quorum", Run: func(ctx context.Context, env Env) ([]Violation, error) {
 	if env.Nodes == nil {
 		return nil, nil
@@ -244,28 +248,36 @@ var ObjectsOnQuorum = Check{Name: "I1-objects-on-quorum", Run: func(ctx context.
 		if len(refs) == 0 {
 			continue
 		}
-		tips := slices.Compact(slices.Sorted(maps.Values(refs)))
-		have, unknown := 0, 0
-		var missing []string
-		for _, node := range byRepo[repo] {
-			err := env.Nodes.Closure(ctx, node, repo, tips)
-			switch {
-			case err == nil:
-				have++
-			case errors.Is(err, ErrUnavailable):
-				unknown++
-			case errors.Is(err, ErrMissing):
-				missing = append(missing, node)
-			default:
-				return nil, fmt.Errorf("objects of repo %d on %s: %w", repo, node, err)
+		names := map[string]string{} // tip to a ref naming it, for the evidence
+		for _, name := range slices.Sorted(maps.Keys(refs)) {
+			if _, ok := names[refs[name]]; !ok {
+				names[refs[name]] = name
 			}
 		}
-		if have < q && have+unknown >= q {
-			continue // can't tell while nodes are down
-		}
-		if have < q {
-			out = append(out, Violation{Check: "I1-objects-on-quorum", Repo: repo,
-				Evidence: fmt.Sprintf("%d replicas hold every reachable object, need %d (missing on %s)", have, q, strings.Join(missing, ", "))})
+		for _, tip := range slices.Compact(slices.Sorted(maps.Values(refs))) {
+			have, unknown := 0, 0
+			var missing []string
+			for _, node := range byRepo[repo] {
+				err := env.Nodes.Closure(ctx, node, repo, []string{tip})
+				switch {
+				case err == nil:
+					have++
+				case errors.Is(err, ErrUnavailable):
+					unknown++
+				case errors.Is(err, ErrMissing):
+					missing = append(missing, node)
+				default:
+					return nil, fmt.Errorf("objects of repo %d on %s: %w", repo, node, err)
+				}
+			}
+			if have < q && have+unknown >= q {
+				continue // can't tell while nodes are down
+			}
+			if have < q {
+				out = append(out, Violation{Check: "I1-objects-on-quorum", Repo: repo,
+					Evidence: fmt.Sprintf("%s (%s): %d replicas hold everything it reaches, need %d (missing on %s)",
+						names[tip], tip, have, q, strings.Join(missing, ", "))})
+			}
 		}
 	}
 	return out, nil

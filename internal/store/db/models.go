@@ -180,6 +180,7 @@ type Repo struct {
 	ProtectionLevel    string
 	DeletedAt          pgtype.Timestamptz
 	ForkedFrom         *int64
+	WriteQuorum        *int16
 }
 
 type RouterKey struct {

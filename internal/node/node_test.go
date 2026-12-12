@@ -53,6 +53,8 @@ func (s *fakeStore) CASApplied(_ context.Context, _ transport.RepoID, from, to t
 }
 
 // Snapshot replays the whole log: the fake keeps every generation.
+func (s *fakeStore) HeldReplicas(context.Context) ([]transport.RepoID, error) { return nil, nil }
+
 func (s *fakeStore) PruneGuard(context.Context, transport.RepoID) (applied, generation transport.Generation, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

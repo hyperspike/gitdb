@@ -28,6 +28,8 @@ type Querier interface {
 	HealSources(ctx context.Context, arg HealSourcesParams) ([]string, error)
 	// Every heartbeat_interval, on the node's control plane.
 	Heartbeat(ctx context.Context, arg HeartbeatParams) (string, error)
+	// The replicas this node has applied something to: their repos must be on its disk (F13).
+	HeldReplicas(ctx context.Context, nodeID string) ([]int64, error)
 	// For the router's transport registry and the reconciler.
 	ListNodes(ctx context.Context) ([]Node, error)
 	// Transactions whose incoming/<txid> must stay (M2.C4). RLS shows a node only live rows.

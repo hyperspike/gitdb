@@ -110,7 +110,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	// waits up to read_wait, like reads do (design §5.1 step 1). Failing instead would tell the
 	// client "fetch first" or "retry" for a push whose leases still hold.
 	start := r.cfg.Clock.Now()
-	q := r.cfg.WriteQuorum
+	q := max(r.cfg.WriteQuorum, repo.WriteQuorum)
 	deadline := time.Now().Add(r.cfg.ReadWait)
 	var (
 		gen        transport.Generation

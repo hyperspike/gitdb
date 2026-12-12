@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,6 +62,8 @@ type Cluster struct {
 	clock  *clockwork.FakeClock
 	faults *faulty.Faults
 	logs   *syncBuffer
+	// skipCheck turns off the invariant check at cleanup, for tests of documented losses.
+	skipCheck atomic.Bool
 
 	mu          sync.Mutex
 	nodes       map[transport.NodeID]*nodeProc
@@ -135,9 +138,17 @@ func New(t testing.TB, o Options) *Cluster {
 	if o.Reconciler {
 		c.StartReconciler()
 	}
-	t.Cleanup(func() { c.Check(t) }) // runs first: cleanups are LIFO
+	t.Cleanup(func() { // runs first: cleanups are LIFO
+		if !c.skipCheck.Load() {
+			c.Check(t)
+		}
+	})
 	return c
 }
+
+// SkipFinalCheck turns off the invariant check at cleanup, for a test whose point is a loss
+// the design documents (F14); the test checks the report itself.
+func (c *Cluster) SkipFinalCheck() { c.skipCheck.Store(true) }
 
 // Clock is the fake clock every service uses.
 func (c *Cluster) Clock() *clockwork.FakeClock { return c.clock }
@@ -236,6 +247,14 @@ func (c *Cluster) loadConfig(cfg any, env ...string) {
 // start runs a service in the background and waits until it is ready.
 func (c *Cluster) start(run func(ctx context.Context, ready func()) error) *proc {
 	c.t.Helper()
+	p, err := c.tryStart(run)
+	if err != nil {
+		c.t.Fatalf("testcluster: %v", err)
+	}
+	return p
+}
+
+func (c *Cluster) tryStart(run func(ctx context.Context, ready func()) error) (*proc, error) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	p := &proc{cancel: cancel, done: make(chan error, 1)}
 	ready := make(chan struct{})
@@ -245,16 +264,22 @@ func (c *Cluster) start(run func(ctx context.Context, ready func()) error) *proc
 	case <-ready:
 	case err := <-p.done:
 		cancel(nil)
-		c.t.Fatalf("testcluster: service failed to start: %v", err)
+		return nil, fmt.Errorf("service failed to start: %w", err)
 	case <-time.After(30 * time.Second):
 		cancel(nil)
-		c.t.Fatal("testcluster: service not ready after 30s")
+		return nil, errors.New("service not ready after 30s")
 	}
-	return p
+	return p, nil
 }
 
 func (c *Cluster) startNode(id transport.NodeID, first bool) {
 	c.t.Helper()
+	if err := c.tryStartNode(id, first); err != nil {
+		c.t.Fatalf("testcluster: %v", err)
+	}
+}
+
+func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 	c.mu.Lock()
 	n := c.nodes[id]
 	c.mu.Unlock()
@@ -276,20 +301,24 @@ func (c *Cluster) startNode(id transport.NodeID, first bool) {
 	if n.stub != nil {
 		handler = n.stub
 	}
-	np := *c.start(func(ctx context.Context, ready func()) error {
+	p, err := c.tryStart(func(ctx context.Context, ready func()) error {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
 			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
 			Handler: handler, Control: ctl, Bulk: bulk,
 			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
 		})
 	})
+	if err != nil {
+		return err
+	}
 	c.mu.Lock()
-	n.proc, n.running = np, true
+	n.proc, n.running = *p, true
 	if first {
 		c.nodes[id] = n
 		c.order = append(c.order, id)
 	}
 	c.mu.Unlock()
+	return nil
 }
 
 func orAny(addr string) string {
@@ -446,6 +475,15 @@ func (c *Cluster) Restart(id transport.NodeID) {
 		c.t.Fatalf("testcluster: restart %s: still running", id)
 	}
 	c.startNode(id, false)
+}
+
+// TryRestart is Restart that returns the node's startup error instead of failing the test.
+func (c *Cluster) TryRestart(id transport.NodeID) error {
+	c.t.Helper()
+	if c.Running(id) {
+		return fmt.Errorf("testcluster: restart %s: still running", id)
+	}
+	return c.tryStartNode(id, false)
 }
 
 func (c *Cluster) stopAll() {
@@ -653,6 +691,9 @@ func (l localNodes) Refs(ctx context.Context, nodeID string, repo int64) (map[st
 	if err != nil {
 		return nil, err
 	}
+	if _, err := os.Stat(d); errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil // a lost replica has no refs (I2 reports it)
+	}
 	refs, err := l.git.ForEachRef(ctx, d)
 	if err != nil {
 		return nil, err
@@ -668,6 +709,9 @@ func (l localNodes) Closure(ctx context.Context, nodeID string, repo int64, tips
 	d, err := l.dir(nodeID, repo)
 	if err != nil {
 		return err
+	}
+	if _, err := os.Stat(d); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: the repo's directory is gone", invariant.ErrMissing)
 	}
 	err = l.git.Run(ctx, gitexec.Cmd{Dir: d, Stdin: strings.NewReader(strings.Join(tips, "\n") + "\n"),
 		Args: []string{"rev-list", "--objects", "--stdin", "--quiet"}})

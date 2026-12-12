@@ -26,7 +26,7 @@ func (q *Queries) GetOrgByName(ctx context.Context, name string) (int64, error) 
 }
 
 const getRepoByPath = `-- name: GetRepoByPath :one
-SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level
+SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum
   FROM repos
  WHERE path = $1 AND deleted_at IS NULL
 `
@@ -42,6 +42,7 @@ type GetRepoByPathRow struct {
 	PublicRead      bool
 	Tier            string
 	ProtectionLevel string
+	WriteQuorum     *int16
 }
 
 func (q *Queries) GetRepoByPath(ctx context.Context, path string) (GetRepoByPathRow, error) {
@@ -58,6 +59,7 @@ func (q *Queries) GetRepoByPath(ctx context.Context, path string) (GetRepoByPath
 		&i.PublicRead,
 		&i.Tier,
 		&i.ProtectionLevel,
+		&i.WriteQuorum,
 	)
 	return i, err
 }

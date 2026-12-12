@@ -1,0 +1,22 @@
+# Disk loss and write quorum
+
+**A node loses its disk (F13).** When a node starts, it checks that the repos PostgreSQL says it holds are on its disk. If none of them are (the disk was lost or replaced), it refuses to start:
+
+```
+node: data directory lost: PostgreSQL has 812 replicas on node n3 and none is in /var/lib/gitdb/repos; leave the node down until it is marked dead and its replicas move (F13)
+```
+
+Leave it down. After `dead_after` without heartbeats the reconciler marks it `dead` and re-replicates its repos onto other nodes, under-replicated repos first, at most `replace_concurrency` seeds per target node at a time. Once its replicas are retired, the node starts again, empty, and takes new replicas. If only some repos are missing, the node starts and logs an error; the invariant checker (`gitdb-admin check --full`) lists them.
+
+A node that served empty replicas instead would be worse than a dead one. PostgreSQL would still call them current, so the heal loop, which only heals replicas that are behind, would never repair them.
+
+**Two disks lost before the third heals (F14).** A push is acknowledged once `write_quorum` replicas (default 2 of 3) have it. If both of those nodes lose their disks before the third replica has applied the push, the push is gone: PostgreSQL's refs name objects no replica holds, and the invariant checker reports it under I1. This is the documented cost of RF 3 with a quorum of 2.
+
+A repo that can't accept that risk can raise its own quorum:
+
+```sh
+gitdb repo quorum acme/ledger 3        # every push waits for all three replicas
+gitdb repo quorum acme/ledger default  # back to the cluster's write_quorum
+```
+
+With a quorum of 3, a push is refused while any replica can't take it, so the repo trades write availability for durability. A repo can raise the cluster's quorum but never lower it, and the quorum can't exceed the repo's replica count.

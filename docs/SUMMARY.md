@@ -16,6 +16,7 @@
 - [CI and workload identity](ops/federated-identity.md)
 - [Secret scanning](ops/secret-scanning.md)
 - [Repository maintenance](ops/maintenance.md)
+- [Disk loss and write quorum](ops/disk-loss.md)
 
 # Research
 

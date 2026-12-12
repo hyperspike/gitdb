@@ -31,6 +31,22 @@ type ProtectionStore interface {
 	CreateBypassApproval(ctx context.Context, actor *auth.Principal, org, repo int64, id, note string, expires time.Time) error
 	ListSecretFindings(ctx context.Context, actor *auth.Principal, org int64, repo *int64, state string) ([]SecretFinding, error)
 	ResolveSecretFinding(ctx context.Context, actor *auth.Principal, org, finding int64, state string) error
+	// SetWriteQuorum raises a repo's write quorum above the cluster's (F14); 0 resets it.
+	SetWriteQuorum(ctx context.Context, actor *auth.Principal, org, repo int64, quorum int) error
+}
+
+func (a *API) setWriteQuorum(r *request) (any, error) {
+	o, rp, err := a.repo(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Quorum int `json:"quorum"` // 0 uses the cluster's write_quorum
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	return map[string]int{"write_quorum": in.Quorum}, a.cfg.Store.SetWriteQuorum(r.ctx, r.actor, o.ID, rp.ID, in.Quorum)
 }
 
 func (a *API) setOrgProtectionDefault(r *request) (any, error) {

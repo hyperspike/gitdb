@@ -57,7 +57,7 @@ func (s RouterStore) ResolveRepo(ctx context.Context, path string) (router.Repo,
 	return router.Repo{
 		ID: transport.RepoID(r.ID), Org: r.OrgID, Path: r.Path, ObjectFormat: r.ObjectFormat,
 		Generation: transport.Generation(r.Generation), Head: r.Head, ReadOnly: r.ReadOnly,
-		PublicRead: r.PublicRead, Tier: r.Tier, ProtectionLevel: r.ProtectionLevel,
+		PublicRead: r.PublicRead, Tier: r.Tier, ProtectionLevel: r.ProtectionLevel, WriteQuorum: int(deref(r.WriteQuorum)),
 	}, nil
 }
 
@@ -347,4 +347,12 @@ func (s RouterStore) RefRules(ctx context.Context, repo router.Repo) ([]router.R
 		return err
 	})
 	return out, err
+}
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }

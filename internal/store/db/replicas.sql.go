@@ -106,6 +106,33 @@ func (q *Queries) HealSources(ctx context.Context, arg HealSourcesParams) ([]str
 	return items, nil
 }
 
+const heldReplicas = `-- name: HeldReplicas :many
+SELECT repo_id FROM replicas
+ WHERE node_id = $1 AND applied_generation > 0 AND state <> 'removing'
+ ORDER BY repo_id
+`
+
+// The replicas this node has applied something to: their repos must be on its disk (F13).
+func (q *Queries) HeldReplicas(ctx context.Context, nodeID string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, heldReplicas, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var repo_id int64
+		if err := rows.Scan(&repo_id); err != nil {
+			return nil, err
+		}
+		items = append(items, repo_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const liveTxns = `-- name: LiveTxns :many
 SELECT id FROM txns WHERE state IN ('preparing', 'promoted')
 `

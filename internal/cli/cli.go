@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -38,6 +39,7 @@ const usage = `usage: gitdb <command> [args]
   repo delete <org>/<name>
   repo fork <org>/<name> [--to <org>] [--name <name>]   fork into a fork network sharing objects
   repo detach <org>/<name>                    give a fork its own copy and leave the network
+  repo quorum <org>/<name> <n|default>        replicas a push waits for, above write_quorum (F14)
   repo protection set <org>/<name> <level>    raise, or ask to lower (a second admin confirms); alias: repo protect
   org protection-default set <org> <level>    the level new repos start at
   user create <login> [--site-admin]
@@ -260,6 +262,21 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+repo+"/forks", map[string]any{"org": *to, "name": *name}))
+	case "repo quorum":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		org, name, err := splitRepo(args[0])
+		if err != nil {
+			return err
+		}
+		q := 0
+		if args[1] != "default" {
+			if q, err = strconv.Atoi(args[1]); err != nil || q < 1 {
+				return fmt.Errorf("%w: quorum %q: a number or default", ErrUsage, args[1])
+			}
+		}
+		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+org+"/repos/"+name+"/write-quorum", map[string]any{"quorum": q}))
 	case "repo detach":
 		if len(args) != 1 {
 			return ErrUsage

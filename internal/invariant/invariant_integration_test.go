@@ -83,6 +83,8 @@ type fakeNodes struct {
 	refs    map[string]map[string]string
 	missing map[string]bool
 	down    map[string]bool
+	// lacks names tips a node doesn't hold the closure of, when not missing altogether.
+	lacks map[string]map[string]bool
 }
 
 func (f fakeNodes) Refs(_ context.Context, node string, _ int64) (map[string]string, error) {
@@ -92,14 +94,45 @@ func (f fakeNodes) Refs(_ context.Context, node string, _ int64) (map[string]str
 	return f.refs[node], nil
 }
 
-func (f fakeNodes) Closure(_ context.Context, node string, _ int64, _ []string) error {
+func (f fakeNodes) Closure(_ context.Context, node string, _ int64, tips []string) error {
 	switch {
 	case f.down[node]:
 		return invariant.ErrUnavailable
 	case f.missing[node]:
 		return invariant.ErrMissing
 	}
+	for _, tip := range tips {
+		if f.lacks[node][tip] {
+			return invariant.ErrMissing
+		}
+	}
 	return nil
+}
+
+// I1 counts per tip: two pushes to different refs promoted on {n1, n3} and {n2, n3} put every
+// object on two replicas though only n3 holds them all.
+func TestObjectsOnQuorumPerTip(t *testing.T) {
+	d := srv.NewDB(t)
+	ctx := context.Background()
+	exec(t, d, `INSERT INTO orgs (id, name) VALUES (1, 'a')`)
+	exec(t, d, `INSERT INTO repos (id, org_id, path, generation) VALUES (1, 1, 'a/x', 2)`)
+	exec(t, d, `INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes)
+	            VALUES ('n1','c','b','active',now(),1), ('n2','c','b','active',now(),1), ('n3','c','b','active',now(),1)`)
+	exec(t, d, `INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES (1,'n1','healthy',2), (1,'n2','healthy',2), (1,'n3','healthy',2)`)
+	exec(t, d, `INSERT INTO refs (repo_id, org_id, name, target) VALUES
+		(1, 1, 'refs/heads/main', decode('`+oid("a")+`', 'hex')), (1, 1, 'refs/heads/dev', decode('`+oid("b")+`', 'hex'))`)
+	nodes := fakeNodes{missing: map[string]bool{}, down: map[string]bool{}, lacks: map[string]map[string]bool{
+		"n1": {oid("b"): true}, "n2": {oid("a"): true}}}
+	env := invariant.Env{DB: d.Pool(t, "gitdb_reconciler"), TxnTTL: time.Hour, Nodes: nodes}
+	r, err := invariant.Run(ctx, env, invariant.ObjectsOnQuorum)
+	if err != nil || !r.OK() {
+		t.Fatalf("split quorums: %s, %v", r, err)
+	}
+	nodes.lacks["n3"] = map[string]bool{oid("b"): true}
+	r, err = invariant.Run(ctx, env, invariant.ObjectsOnQuorum)
+	if err != nil || len(r.Violations) != 1 || !strings.Contains(r.Violations[0].Evidence, "refs/heads/dev") {
+		t.Fatalf("dev on one replica: %s, %v", r, err)
+	}
 }
 
 func oid(c string) string { return strings.Repeat(c, 40) }

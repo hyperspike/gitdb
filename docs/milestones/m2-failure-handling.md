@@ -176,7 +176,7 @@ First 20-minute run, in [docs/results/soak-2026-12-12-20m.md](../results/soak-20
 
 Open:
 - **One unexplained linearizability failure.** A 1-minute soak window, before the lock fix, failed the linearizability check. Its details were not captured, and it hasn't recurred in more than 12 windows since, nor in 9 F2 runs. The explainer will show it if it does.
-- **One unexplained `TestLinearizable` failure.** It failed once during a full `make test-integration` under `-race`, with its message lost. It passed in every rerun, including three concurrent `-race` runs.
+- **One unexplained `TestLinearizable` failure.** It failed once during a full `make test-integration` under `-race`, with its message lost. It passed in every rerun, including three concurrent `-race` runs. *Explained in M3.T2:* it recurred with its message, `I1-objects-on-quorum: 1 replicas hold every reachable object, need 2`. The checker, not the cluster, was wrong. It required two replicas that each held the closure of every tip, which is stronger than I1. Under load, concurrent pushes to different refs promote on different pairs, e.g. {n1, n3} and {n2, n3}, which leaves every object on two replicas and everything on only one. The check now counts replicas per tip (a push's preparing replicas check its tips' connectivity, so each tip's closure is on a quorum), with `TestObjectsOnQuorumPerTip`.
 - **Still to do:** the 1h nightly run needs CI (there is no remote yet), and the 24h run needs the benchmark hardware.
 
 #### M2.F4 LazyFS (stretch goal)
