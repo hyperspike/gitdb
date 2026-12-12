@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.5, M0.8 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.5, M0.8, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -155,6 +155,8 @@ Ported from `spike/router-tee/go` and hardened:
 - Backends: a local file KEK for compose and tests in M0. OpenBao/Vault Transit and AWS KMS come in M4.
 - A chunked AES-256-GCM stream writer and reader with associated data, used by backups in M4. Tests cover tampering, truncation, reordered chunks and the wrong associated data.
 - `router_keys` secrets are stored wrapped by the platform KEK from the start.
+
+*As built:* `KEK.Unwrap` takes the version, because the version travels in the envelope header and in `backups.kek_version`. `FileKEK` reads `v<n> <base64>` lines, refuses a file readable by group or others, wraps with the highest version, and unwraps with any version listed. Deleting a line shreds that version. Wraps use `cipher.NewGCMWithRandomNonce` (FIPS-approved). The stream is STREAM-construction AES-256-GCM in 64 KiB chunks: nonce = 7-byte random prefix ‖ chunk counter ‖ last flag, with the header plus the caller's AAD as associated data. The DEK's wrap is bound to the same caller AAD. Its counter nonces are built outside the FIPS module, which is fine with `fips140=on` but would need a variant for `fips140=only` (M4). `router_keys` secrets are `GDBK` blobs that carry the KEK ref and version, bound to the row's `kid`.
 
 ### M0.13 Compose dev cluster
 
