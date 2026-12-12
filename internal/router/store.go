@@ -109,8 +109,8 @@ type Store interface {
 	// LeakedCredential returns the live credential whose lookup key is lookup, or 0.
 	LeakedCredential(ctx context.Context, lookup []byte) (int64, error)
 	// CheckBypassApproval tells whether approval is an unused, unexpired bypass approval
-	// for repo. The commit consumes it.
-	CheckBypassApproval(ctx context.Context, repo Repo, approval string) (bool, error)
+	// for repo from someone other than pusher. The commit consumes it.
+	CheckBypassApproval(ctx context.Context, repo Repo, pusher int64, approval string) (bool, error)
 	// RecordBlockedFindings stores the findings of a push the scan blocked.
 	RecordBlockedFindings(ctx context.Context, repo Repo, tx transport.TxID, pusher int64, findings []Finding) error
 }

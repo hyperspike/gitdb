@@ -22,7 +22,9 @@ A blocked push prints what was found, never the secret:
 git push -o gitdb.secret-bypass=false_positive origin main
 ```
 
-On `restricted` repos a bypass also needs a repo admin's single-use approval, `-o gitdb.secret-bypass-approval=<id>`; `regulated` repos don't accept `fix_later`. Every bypass is recorded in `secret_findings` with the reason and audited as `secret_scan.bypass`, in the same transaction as the refs.
+On `restricted` repos a bypass also needs a single-use approval from a repo admin other than the pusher, `-o gitdb.secret-bypass-approval=<id>`; `regulated` repos don't accept `fix_later`. The admin issues it with `gitdb secret-bypass approve <org>/<repo> [--note <why>] [--expires 24h]` (at most 7 days). Every bypass is recorded in `secret_findings` with the reason and audited as `secret_scan.bypass`, in the same transaction as the refs.
+
+**Findings.** `gitdb secret-finding list <org>[/<repo>] [--state open]` lists them for org and repo admins; `gitdb secret-finding resolve <org> <id> --as resolved|false_positive|used_in_tests|revoked` closes one.
 
 **Caps.** `secret_scan_max_paths` (3,150 new blobs), `secret_scan_max_lines` (350,000) and `secret_scan_budget` (20s) bound the push-time scan. A blob over `secret_scan_max_blob` (1 MiB) isn't scanned at all, on any level, at push time or by the rescan: large blobs are almost always generated or binary. On a `standard` repo, a push over a cap is accepted, audited as `secret_scan.skipped`, and queued; the reconciler rescans it within `30s` and records what it finds as `open`. A live GitDB token the rescan finds in a `public_read` repo is revoked at once (`credential.revoke_leaked`).
 

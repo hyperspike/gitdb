@@ -24,11 +24,12 @@ func (s RouterStore) LeakedCredential(ctx context.Context, lookup []byte) (int64
 }
 
 // CheckBypassApproval implements router.Store.
-func (s RouterStore) CheckBypassApproval(ctx context.Context, repo router.Repo, approval string) (bool, error) {
+func (s RouterStore) CheckBypassApproval(ctx context.Context, repo router.Repo, pusher int64, approval string) (bool, error) {
 	var ok bool
 	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM secret_bypass_approvals
-			WHERE id = $1 AND repo_id = $2 AND used_txid IS NULL AND expires_at > now())`, approval, int64(repo.ID)).Scan(&ok)
+			WHERE id = $1 AND repo_id = $2 AND approved_by <> $3 AND used_txid IS NULL AND expires_at > now())`,
+			approval, int64(repo.ID), pusher).Scan(&ok)
 	})
 	return ok, err
 }

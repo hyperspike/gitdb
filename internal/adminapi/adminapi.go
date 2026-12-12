@@ -75,6 +75,7 @@ type Store interface {
 	SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error)
 	SSHStore
 	LoginStore
+	ProtectionStore
 	ListMembers(ctx context.Context, actor *auth.Principal, org int64) ([]Member, error)
 	AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
 	RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
@@ -161,6 +162,10 @@ func New(cfg Config) *API {
 	h("POST /api/v1/orgs/{org}/repos", a.createRepo)
 	h("DELETE /api/v1/orgs/{org}/repos/{repo}", a.deleteRepo)
 	h("PUT /api/v1/orgs/{org}/repos/{repo}/protection", a.setProtection)
+	h("PUT /api/v1/orgs/{org}/protection-default", a.setOrgProtectionDefault)
+	h("POST /api/v1/orgs/{org}/repos/{repo}/bypass-approvals", a.createBypassApproval)
+	h("GET /api/v1/orgs/{org}/secret-findings", a.listSecretFindings)
+	h("POST /api/v1/orgs/{org}/secret-findings/{id}/resolve", a.resolveSecretFinding)
 	h("POST /api/v1/orgs/{org}/service-accounts", a.createServiceAccount)
 	h("POST /api/v1/orgs/{org}/grants", a.createGrant)
 	h("GET /api/v1/orgs/{org}/members", a.listMembers)

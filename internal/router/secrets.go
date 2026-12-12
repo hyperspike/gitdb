@@ -53,7 +53,7 @@ type SecretOutcome struct {
 // secretVerdict decides what the scan's findings mean for this repo (design §11.6): block
 // (the message for every command, and the findings to record), or proceed with the outcome
 // to commit.
-func (r *Router) secretVerdict(ctx context.Context, repo Repo, opts []string, hres transport.HookResult) (block string, out SecretOutcome, err error) {
+func (r *Router) secretVerdict(ctx context.Context, repo Repo, pusher int64, opts []string, hres transport.HookResult) (block string, out SecretOutcome, err error) {
 	level := repo.ProtectionLevel
 	if level == "" {
 		level = LevelStandard
@@ -120,12 +120,12 @@ func (r *Router) secretVerdict(ctx context.Context, repo Repo, opts []string, hr
 	case level != LevelStandard && approval == "":
 		return refuse(level + " repos need a repo admin's approval: -o " + optBypassApproval + "<id>")
 	case level != LevelStandard:
-		ok, err := r.cfg.Store.CheckBypassApproval(ctx, repo, approval)
+		ok, err := r.cfg.Store.CheckBypassApproval(ctx, repo, pusher, approval)
 		if err != nil {
 			return "", out, err
 		}
 		if !ok {
-			return refuse("bypass approval " + approval + " is not valid for this repo")
+			return refuse("bypass approval " + approval + " is not valid for this repo (used, expired, or your own)")
 		}
 		out.Approval = approval
 	}

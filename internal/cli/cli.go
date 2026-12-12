@@ -36,7 +36,8 @@ const usage = `usage: gitdb <command> [args]
   repo create <org>/<name> [--public]
   repo list <org>
   repo delete <org>/<name>
-  repo protect <org>/<name> <level>           raise, or ask to lower (a second admin confirms)
+  repo protection set <org>/<name> <level>    raise, or ask to lower (a second admin confirms); alias: repo protect
+  org protection-default set <org> <level>    the level new repos start at
   user create <login> [--site-admin]
   service-account create <org> <name>
   token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin]
@@ -59,6 +60,9 @@ const usage = `usage: gitdb <command> [args]
   ref-rule add <org>[/<repo>] --pattern <glob> [--allow-force] [--allow-delete] [--min-role write|admin] [--admin-bypass]
   ref-rule list <org>[/<repo>]
   ref-rule remove <org> <id>
+  secret-bypass approve <org>/<name> [--note <text>] [--expires 24h]   one bypass on a restricted repo
+  secret-finding list <org>[/<name>] [--state open|bypassed|blocked|...]
+  secret-finding resolve <org> <id> [--as resolved|false_positive|used_in_tests|revoked]
   team create <org> <team> [--idp-group <group>]
   team list <org>
   team member add|remove <org> <team> <user>  (teams without --idp-group)
@@ -119,7 +123,8 @@ func Run(ctx context.Context, args []string, env Env) error {
 	} else {
 		args = args[1:]
 	}
-	if (cmd == "org member" || cmd == "team member") && len(args) > 0 {
+	threeWord := map[string]bool{"org member": true, "team member": true, "repo protection": true, "org protection-default": true}
+	if threeWord[cmd] && len(args) > 0 {
 		cmd += " " + args[0]
 		args = args[1:]
 	}
@@ -232,7 +237,7 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+org+"/repos/"+name, nil))
-	case "repo protect":
+	case "repo protect", "repo protection set":
 		if len(args) != 2 {
 			return ErrUsage
 		}
@@ -241,6 +246,48 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+org+"/repos/"+name+"/protection", map[string]any{"level": args[1]}))
+	case "org protection-default set":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+url.PathEscape(args[0])+"/protection-default",
+			map[string]any{"level": args[1]}))
+	case "secret-bypass approve":
+		fs := newFlags(cmd)
+		note := fs.String("note", "", "why the bypass is approved")
+		expires := fs.String("expires", "24h", "how long the approval is valid (at most 168h)")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		org, name, err := splitRepo(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+name+"/bypass-approvals",
+			map[string]any{"note": *note, "expires_in": *expires}))
+	case "secret-finding list":
+		fs := newFlags(cmd)
+		state := fs.String("state", "", "only findings in this state, e.g. open")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		org, repo, _ := strings.Cut(fs.Arg(0), "/")
+		q := url.Values{}
+		if repo != "" {
+			q.Set("repo", repo)
+		}
+		if *state != "" {
+			q.Set("state", *state)
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(org)+"/secret-findings?"+q.Encode(), nil))
+	case "secret-finding resolve":
+		fs := newFlags(cmd)
+		as := fs.String("as", "resolved", "resolved, false_positive, used_in_tests or revoked")
+		if err := parse(fs, args, 2); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/secret-findings/"+
+			url.PathEscape(fs.Arg(1))+"/resolve", map[string]any{"state": *as}))
 	case "user create":
 		fs := newFlags("user create")
 		admin := fs.Bool("site-admin", false, "make the user a site admin")

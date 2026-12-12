@@ -284,7 +284,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	}
 
 	// The secret scan's verdict for this repo's protection level (design §11.6, §11.9).
-	block, secrets, err := r.secretVerdict(ctx, repo, req.Options, hres)
+	block, secrets, err := r.secretVerdict(ctx, repo, p.ID, req.Options, hres)
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "push: secret verdict", "err", err)
 		return failAll(msgInternal)
