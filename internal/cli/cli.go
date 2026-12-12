@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -24,7 +23,9 @@ import (
 
 const usage = `usage: gitdb <command> [args]
 
-  login --server <url> --token <token>        save the server and token
+  login [--server <url>] [--issuer <id>]      log in with the IdP (device flow); saves a session
+  login --server <url> --token <token>        save the server and a token instead
+  credential install                          make git use git-credential-gitdb for the server
   whoami
   org create <org> [--protection standard|restricted]
   org list
@@ -53,11 +54,16 @@ const usage = `usage: gitdb <command> [args]
   trust-policy list <org>
   trust-policy disable <org> <id>
   ssh-cert revoke --issuer <id> [--key-id <id>] [--serial <n>]
-  grant add <org> --principal <name> --role read|write|admin [--repo <name>]
+  grant add <org> --principal <name>|--team <team> --role read|write|admin [--repo <name>]
   grant remove <org> <id>
   ref-rule add <org>[/<repo>] --pattern <glob> [--allow-force] [--allow-delete] [--min-role write|admin] [--admin-bypass]
   ref-rule list <org>[/<repo>]
   ref-rule remove <org> <id>
+  team create <org> <team> [--idp-group <group>]
+  team list <org>
+  team member add|remove <org> <team> <user>  (teams without --idp-group)
+  identity link <user> --issuer <id> --subject <sub>
+  identity unlink --issuer <id> --subject <sub>
 `
 
 // Env is what the CLI needs from its surroundings, so tests can run it in-process.
@@ -67,12 +73,18 @@ type Env struct {
 	Getenv         func(string) string
 	ConfigPath     string // default ~/.config/gitdb/config.yaml
 	HTTP           *http.Client
+	// Interactive tells whether a person can follow a login prompt; nil checks for /dev/tty.
+	Interactive func() bool
 }
 
 // Config is the saved login.
 type Config struct {
 	Server string `yaml:"server"`
 	Token  string `yaml:"token"`
+	// ExpiresAt is a login session's end; zero for a token given with --token.
+	ExpiresAt time.Time `yaml:"expires_at,omitempty"`
+	// Issuer is the login issuer the session came from, for logging in again.
+	Issuer int64 `yaml:"issuer,omitempty"`
 }
 
 // ErrUsage means the arguments were wrong; usage has been printed.
@@ -93,18 +105,8 @@ func Main(ctx context.Context, args []string, env Env) int {
 
 // Run runs one command.
 func Run(ctx context.Context, args []string, env Env) error {
-	if env.Getenv == nil {
-		env.Getenv = os.Getenv
-	}
-	if env.HTTP == nil {
-		env.HTTP = &http.Client{Timeout: 60 * time.Second}
-	}
-	if env.ConfigPath == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return err
-		}
-		env.ConfigPath = filepath.Join(dir, "gitdb", "config.yaml")
+	if err := defaults(&env); err != nil {
+		return err
 	}
 	if len(args) == 0 {
 		return ErrUsage
@@ -117,13 +119,57 @@ func Run(ctx context.Context, args []string, env Env) error {
 	} else {
 		args = args[1:]
 	}
-	if cmd == "org member" && len(args) > 0 {
+	if (cmd == "org member" || cmd == "team member") && len(args) > 0 {
 		cmd += " " + args[0]
 		args = args[1:]
 	}
 	switch cmd {
 	case "login":
-		return c.login(args)
+		return c.login(ctx, args)
+	case "credential install":
+		if len(args) != 0 {
+			return ErrUsage
+		}
+		return c.credentialInstall(ctx)
+	case "team create":
+		fs := newFlags("team create")
+		group := fs.String("idp-group", "", "take members from this IdP group at login")
+		if err := parse(fs, args, 2); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/teams",
+			map[string]any{"name": fs.Arg(1), "idp_group": *group}))
+	case "team list":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(args[0])+"/teams", nil))
+	case "team member add", "team member remove":
+		if len(args) != 3 {
+			return ErrUsage
+		}
+		method := http.MethodPut
+		if cmd == "team member remove" {
+			method = http.MethodDelete
+		}
+		return c.print(c.call(ctx, method, "/api/v1/orgs/"+url.PathEscape(args[0])+"/teams/"+url.PathEscape(args[1])+
+			"/members/"+url.PathEscape(args[2]), nil))
+	case "identity link", "identity unlink":
+		fs := newFlags(cmd)
+		issuer := fs.Int64("issuer", 0, "login issuer id")
+		subject := fs.String("subject", "", "the IdP's sub for the user")
+		n := 1
+		if cmd == "identity unlink" {
+			n = 0
+		}
+		if err := parse(fs, args, n); err != nil || *issuer <= 0 || *subject == "" {
+			return ErrUsage
+		}
+		if cmd == "identity unlink" {
+			return c.print(c.call(ctx, http.MethodDelete, "/api/v1/identities", map[string]any{"issuer": *issuer, "subject": *subject}))
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/identities",
+			map[string]any{"user": fs.Arg(0), "issuer": *issuer, "subject": *subject}))
 	case "whoami":
 		return c.print(c.call(ctx, http.MethodGet, "/api/v1/whoami", nil))
 	case "org create":
@@ -379,13 +425,14 @@ func Run(ctx context.Context, args []string, env Env) error {
 	case "grant add":
 		fs := newFlags("grant add")
 		principal := fs.String("principal", "", "user login or org/service-account")
+		team := fs.String("team", "", "team name, instead of --principal")
 		role := fs.String("role", "", "read, write or admin")
 		repo := fs.String("repo", "", "repo name within the org (default: the whole org)")
 		if err := parse(fs, args, 1); err != nil {
 			return err
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/grants",
-			map[string]any{"principal": *principal, "role": *role, "repo": *repo}))
+			map[string]any{"principal": *principal, "team": *team, "role": *role, "repo": *repo}))
 	case "ref-rule add":
 		fs := newFlags("ref-rule add")
 		pattern := fs.String("pattern", "", "refs the rule covers, e.g. refs/heads/main or refs/tags/*")
@@ -496,29 +543,8 @@ func splitRepo(s string) (org, name string, err error) {
 
 type client struct{ env Env }
 
-func (c *client) login(args []string) error {
-	fs := flag.NewFlagSet("login", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	server := fs.String("server", "", "router URL, e.g. https://git.example.com")
-	token := fs.String("token", "", "personal access token")
-	if err := fs.Parse(args); err != nil || *server == "" || *token == "" {
-		return ErrUsage
-	}
-	b, err := yaml.Marshal(Config{Server: strings.TrimSuffix(*server, "/"), Token: *token})
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(c.env.ConfigPath), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(c.env.ConfigPath, b, 0o600); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(c.env.Stdout, "saved %s\n", c.env.ConfigPath)
-	return err
-}
-
-func (c *client) config() (Config, error) {
+// saved reads the config file; a missing file is an empty config.
+func (c *client) saved() (Config, error) {
 	var cfg Config
 	b, err := os.ReadFile(c.env.ConfigPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -529,6 +555,15 @@ func (c *client) config() (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", c.env.ConfigPath, err)
 		}
 	}
+	return cfg, nil
+}
+
+// config is the saved config with GITDB_SERVER and GITDB_TOKEN applied, for API calls.
+func (c *client) config() (Config, error) {
+	cfg, err := c.saved()
+	if err != nil {
+		return cfg, err
+	}
 	if v := c.env.Getenv("GITDB_SERVER"); v != "" {
 		cfg.Server = v
 	}
@@ -536,7 +571,7 @@ func (c *client) config() (Config, error) {
 		cfg.Token = v
 	}
 	if cfg.Server == "" || cfg.Token == "" {
-		return cfg, errors.New("not logged in: run `gitdb login --server <url> --token <token>`")
+		return cfg, errors.New("not logged in: run `gitdb login --server <url>`")
 	}
 	return cfg, nil
 }

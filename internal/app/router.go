@@ -316,7 +316,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", adminapi.New(adminapi.Config{
 		Store: store.AdminStore{Pool: pool}, Nodes: reg, Auth: authn, Clock: d.Clock, Log: d.Log,
-		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(),
+		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(), SessionTTL: cfg.SessionTTL.D(),
 	}))
 	mux.Handle("/", git)
 	return frontDoor{handler: mux, git: git, authn: authn, authz: authz}, nil

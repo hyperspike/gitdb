@@ -45,6 +45,10 @@ linters:
             # SSH tests drive the OpenSSH client, which is not git.
             - "!**/internal/sshserver/server_test.go"
             - "!**/internal/testcluster/ssh_integration_test.go"
+            # gitdb credential install edits the user's own global git config, which
+            # gitexec's isolated HOME exists to keep out; its test runs git with the helper.
+            - "!**/internal/cli/login.go"
+            - "!**/internal/testcluster/login_integration_test.go"
           deny:
             - pkg: os/exec
               desc: run git through internal/gitexec

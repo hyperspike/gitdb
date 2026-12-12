@@ -808,7 +808,9 @@ CREATE TABLE trusted_issuers (
   ca_public_key      bytea,                        -- ssh_ca only
   principal_pattern  text,                         -- ssh_ca: which user names it may certify
   owner_org_id       bigint REFERENCES orgs(id),   -- NULL = site-wide (site admins only)
-  login              boolean NOT NULL DEFAULT false -- oidc: used by `gitdb login`
+  login              boolean NOT NULL DEFAULT false, -- oidc: used by `gitdb login` (site-wide only)
+  auto_provision     boolean NOT NULL DEFAULT false, -- login: create a user on an unlinked first login
+  disabled_at        timestamptz                     -- disabled issuers authenticate no one
 );
 
 CREATE TABLE trust_policies (                      -- federated workload → service account

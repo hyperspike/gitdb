@@ -149,7 +149,8 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 	if LooksLikeJWT(secret) {
 		return a.authenticateJWT(ctx, secret)
 	}
-	if _, err := ParseToken(secret); err != nil {
+	kind, err := ParseToken(secret)
+	if err != nil {
 		return nil, ErrUnauthenticated
 	}
 	lookup := Lookup(secret)
@@ -162,6 +163,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 		var err error
 		if e, err = a.lookup(ctx, lookup, "token", now); err != nil {
 			return nil, err
+		}
+		if kind == Session && e.p != nil {
+			e.p.Method = "oidc_session" // a gitdb login session, as ref_log records it
 		}
 		a.store1(key, e, now)
 	}

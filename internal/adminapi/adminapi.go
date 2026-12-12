@@ -74,6 +74,7 @@ type Store interface {
 	RepoByPath(ctx context.Context, org int64, path string) (Repo, error)
 	SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error)
 	SSHStore
+	LoginStore
 	ListMembers(ctx context.Context, actor *auth.Principal, org int64) ([]Member, error)
 	AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
 	RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
@@ -106,6 +107,8 @@ type Config struct {
 	// MaxTokenTTL caps a token's lifetime; 0 means a year.
 	MaxTokenTTL time.Duration
 	RPCTimeout  time.Duration
+	// SessionTTL is how long a gitdb login session lasts (session_ttl); 0 means 12h.
+	SessionTTL time.Duration
 }
 
 // API serves /api/v1.
@@ -122,12 +125,23 @@ func New(cfg Config) *API {
 	if cfg.Replication <= 0 {
 		cfg.Replication = 3
 	}
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = 12 * time.Hour
+	}
 	if cfg.RPCTimeout <= 0 {
 		cfg.RPCTimeout = 10 * time.Second
 	}
 	a := &API{cfg: cfg, mux: http.NewServeMux()}
 	h := func(pattern string, f func(*request) (any, error)) { a.mux.Handle(pattern, a.wrap(f)) }
+	a.mux.HandleFunc("GET /api/v1/login", a.loginInfo)
+	a.mux.HandleFunc("POST /api/v1/sessions", a.createSession)
 	h("GET /api/v1/whoami", a.whoami)
+	h("POST /api/v1/identities", a.linkIdentity)
+	h("DELETE /api/v1/identities", a.unlinkIdentity)
+	h("GET /api/v1/orgs/{org}/teams", a.listTeams)
+	h("POST /api/v1/orgs/{org}/teams", a.createTeam)
+	h("PUT /api/v1/orgs/{org}/teams/{team}/members/{name}", a.setTeamMember)
+	h("DELETE /api/v1/orgs/{org}/teams/{team}/members/{name}", a.setTeamMember)
 	h("GET /api/v1/orgs", a.listOrgs)
 	h("POST /api/v1/orgs", a.createOrg)
 	h("POST /api/v1/users", a.createUser)
@@ -453,6 +467,7 @@ func (a *API) createGrant(r *request) (any, error) {
 	}
 	var in struct {
 		Principal string `json:"principal"`
+		Team      string `json:"team"` // instead of principal
 		Repo      string `json:"repo"` // name within the org; empty for an org grant
 		Role      string `json:"role"`
 	}
@@ -462,9 +477,14 @@ func (a *API) createGrant(r *request) (any, error) {
 	if auth.ParseRole(in.Role) == auth.NoAccess {
 		return nil, bad("role must be read, write or admin")
 	}
-	pid, err := a.cfg.Store.PrincipalID(r.ctx, r.actor, in.Principal)
-	if err != nil {
-		return nil, err
+	if (in.Principal == "") == (in.Team == "") {
+		return nil, bad("want one of principal and team")
+	}
+	var pid int64
+	if in.Principal != "" {
+		if pid, err = a.cfg.Store.PrincipalID(r.ctx, r.actor, in.Principal); err != nil {
+			return nil, err
+		}
 	}
 	var repo *int64
 	if in.Repo != "" {
@@ -474,7 +494,12 @@ func (a *API) createGrant(r *request) (any, error) {
 		}
 		repo = &rp.ID
 	}
-	id, err := a.cfg.Store.CreateGrant(r.ctx, r.actor, o.ID, pid, repo, in.Role)
+	var id int64
+	if in.Team != "" {
+		id, err = a.cfg.Store.CreateTeamGrant(r.ctx, r.actor, o.ID, in.Team, repo, in.Role)
+	} else {
+		id, err = a.cfg.Store.CreateGrant(r.ctx, r.actor, o.ID, pid, repo, in.Role)
+	}
 	if err != nil {
 		return nil, err
 	}
