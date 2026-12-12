@@ -35,4 +35,6 @@ Restores land on backup points only. Pushes after the last backup are not in any
 
 **Crypto-shredding.** Destroying an org's KEK makes every bundle of that org unreadable for good: restores and restore tests of its repos fail with a KEK error, and other orgs are untouched. Org erasure (M4.B5) does this. Never destroy a KEK by hand for any other reason.
 
+PostgreSQL's own backups and point-in-time recovery are in [pg-pitr.md](pg-pitr.md).
+
 **Not yet.** Restoring a repo whose replicas are all lost (rebuilding replicas from the chain) and restoring a deleted repo into a new row are still open. Write-only node credentials and object lock depend on the object-store provider (open question 5).

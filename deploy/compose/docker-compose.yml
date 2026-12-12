@@ -35,6 +35,7 @@ x-patroni: &patroni
   build: {<<: *build, target: patroni}
   depends_on:
     etcd: {condition: service_started}
+    s3: {condition: service_started}
   healthcheck:
     test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health')"]
     interval: 2s
@@ -211,6 +212,8 @@ services:
       GITDB_E2E_URL: https://router:8443
       GITDB_E2E_DSN: postgres://postgres:dev@pg1:5432,pg2:5432/gitdb?sslmode=require&target_session_attrs=read-write
       GITDB_E2E_CA: /certs/ca.pem
+      GITDB_E2E_S3: http://s3:7070
+      GITDB_E2E_S3_SECRET: /certs/s3-secret
       GITDB_E2E_SSH: router:2222
       GITDB_E2E_SSH_HOSTKEYS: /certs/ssh_host_ed25519_key.pub,/certs/ssh_host_ecdsa_key.pub
       GITDB_E2E_METRICS: http://router:9090/metrics

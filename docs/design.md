@@ -417,15 +417,15 @@ Object storage is never on git's hot path. Git reads packs randomly: it memory-m
 
 ```
 s3://<bucket>/
-  repos/<repo_id>/backups/<generation>-full.bundle
-  repos/<repo_id>/backups/<generation>-incr-<base_generation>.bundle
+  repos/<repo_id>/backups/<generation>-full-<nonce>.bundle
+  repos/<repo_id>/backups/<generation>-incr-<base_generation>-<nonce>.bundle
   repos/<repo_id>/archive/<generation>/        # pack-*.pack, .idx, .bitmap, commit-graph, refs.json, manifest.json
   pools/<pool_id>/archive/<generation>/
   bundle-uri/<repo_id>/<generation>.bundle     # v2
   pg/                                           # managed by pgBackRest / WAL-G
 ```
 
-- **Immutable keys.** Every key contains the generation and is written once. Nothing is updated in place.
+- **Immutable keys.** Every key contains the generation and is written once. Nothing is updated in place. Backup keys also carry a random nonce: after a point-in-time recovery of PostgreSQL, generations are numbered again from the recovered one, and a new backup must not overwrite a bundle of the lost history.
 - **The manifest is the commit marker.** `manifest.json` (refs, object format, generation, sha256 and size of every file) is uploaded last. A prefix without a manifest is garbage, and a lifecycle rule expires it after 7 days.
 - **Least-privilege credentials.** Storage nodes get credentials that can only `PutObject` under `repos/` and `pools/`. Restore and rehydration use separate read credentials, and only the reconciler can delete. Bucket versioning plus object lock (compliance mode, set to the backup retention) means a compromised node, or a bug, cannot destroy backups.
 

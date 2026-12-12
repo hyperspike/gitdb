@@ -7,7 +7,7 @@ compose=(docker compose -f deploy/compose/docker-compose.yml)
 
 scripts/dev-certs.sh deploy/compose/certs >/dev/null
 # The services run as uid 10001 and read these through a bind mount. Dev keys only.
-chmod a+r deploy/compose/certs/*.pem deploy/compose/certs/ssh_host_* deploy/compose/certs/s3-secret
+chmod a+r deploy/compose/certs/*.pem deploy/compose/certs/ssh_host_* deploy/compose/certs/s3-secret deploy/compose/certs/pg-backup.key
 
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 

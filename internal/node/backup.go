@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,12 +35,14 @@ type BackupManifest struct {
 	Created        time.Time `json:"created"`
 }
 
-// BundleKey is the object key of a backup bundle (design §9.1).
-func BundleKey(repo transport.RepoID, gen transport.Generation, kind string, base transport.Generation) string {
+// BundleKey is the object key of a backup bundle (design §9.1). The suffix makes every key
+// new: after a point-in-time recovery of PostgreSQL, generations are numbered again from the
+// recovered one, and a backup must not overwrite the bundles of the history that was lost.
+func BundleKey(repo transport.RepoID, gen transport.Generation, kind string, base transport.Generation, suffix string) string {
 	if kind == "incremental" {
-		return fmt.Sprintf("repos/%d/backups/%d-incr-%d.bundle", repo, gen, base)
+		return fmt.Sprintf("repos/%d/backups/%d-incr-%d-%s.bundle", repo, gen, base, suffix)
 	}
-	return fmt.Sprintf("repos/%d/backups/%d-full.bundle", repo, gen)
+	return fmt.Sprintf("repos/%d/backups/%d-full-%s.bundle", repo, gen, suffix)
 }
 
 // ManifestKey is the object key of a bundle's manifest.
@@ -95,7 +98,11 @@ func (n *Node) Backup(ctx context.Context, req transport.BackupRequest) (transpo
 		}
 	}
 
-	key := BundleKey(req.Repo, req.Generation, req.Kind, req.Base)
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return transport.BackupResult{}, err
+	}
+	key := BundleKey(req.Repo, req.Generation, req.Kind, req.Base, hex.EncodeToString(suffix[:]))
 	aad := keys.BundleAAD(req.Org, int64(req.Repo), int64(req.Generation), req.Kind)
 	pr, pw := io.Pipe()
 	go func() {

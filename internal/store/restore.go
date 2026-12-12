@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -433,4 +434,62 @@ func (s ReconcilerStore) RestoreJobStatus(ctx context.Context, id int64) (Restor
 	}
 	st.Attempts = int(attempts)
 	return st, err
+}
+
+// CommitResync commits generation expect+1 naming refs at PostgreSQL's own values (old = new;
+// a ref PostgreSQL doesn't have is named with neither), under system:restore (M4.B3). It
+// changes no ref here. It exists for after a point-in-time recovery: replicas still hold refs
+// from the history that was lost, and a replica at the new generation must have exactly
+// these refs, so Apply refuses on the diverged ones and the heal loop converges them to
+// PostgreSQL's. The generation moves forward, never back (I4). ErrRefsMoved if the repo is no
+// longer at expect.
+func (s ReconcilerStore) CommitResync(ctx context.Context, repo transport.RepoID, expect transport.Generation, names []string) (transport.Generation, error) {
+	var gen int64
+	err := pgx.BeginFunc(ctx, s.Pool, func(t pgx.Tx) error {
+		var org int64
+		if err := t.QueryRow(ctx, `SELECT generation, org_id FROM repos WHERE id = $1 FOR UPDATE`, int64(repo)).Scan(&gen, &org); err != nil {
+			return err
+		}
+		if gen != int64(expect) {
+			return fmt.Errorf("%w: repo %d is at generation %d, not %d", reconciler.ErrRefsMoved, repo, gen, expect)
+		}
+		ups := make([]reflog.Update, 0, len(names))
+		for _, name := range names {
+			var target []byte
+			err := t.QueryRow(ctx, `SELECT target FROM refs WHERE repo_id = $1 AND name = $2`, int64(repo), name).Scan(&target)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				ups = append(ups, reflog.Update{Name: name})
+			case err != nil:
+				return err
+			default:
+				h := hex.EncodeToString(target)
+				ups = append(ups, reflog.Update{Name: name, Old: h, New: h})
+			}
+		}
+		if err := t.QueryRow(ctx, `UPDATE repos SET generation = generation + 1 WHERE id = $1 RETURNING generation`, int64(repo)).Scan(&gen); err != nil {
+			return err
+		}
+		enc, err := reflog.Encode(ups)
+		if err != nil {
+			return err
+		}
+		var tx transport.TxID
+		if _, err := rand.Read(tx[:]); err != nil {
+			return err
+		}
+		tx[6], tx[8] = tx[6]&0x0f|0x40, tx[8]&0x3f|0x80
+		if _, err := t.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method)
+			VALUES ($1, $2, $3, $4, $5, $6, NULL, 'restore')`, int64(repo), org, gen, uuidString(tx), enc, RestorePrincipal); err != nil {
+			return err
+		}
+		target, err := json.Marshal(map[string]int64{"repo_id": int64(repo), "generation": gen, "refs": int64(len(names))})
+		if err != nil {
+			return err
+		}
+		_, err = t.Exec(ctx, `INSERT INTO audit_log (org_id, actor_id, action, target) VALUES ($1, $2, 'repo.pitr_resync', $3)`,
+			org, RestorePrincipal, target)
+		return err
+	})
+	return transport.Generation(gen), err
 }

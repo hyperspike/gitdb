@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1 and B2 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1, B2 and B3 code-complete 2026-12-12 against compose versitygw (open question 5 still open; write-only node credentials and object lock not yet enforced; restoring a repo with every replica lost is still open) · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -80,6 +80,21 @@ Status: **In progress** — B1 and B2 code-complete 2026-12-12 against compose v
 
 - pgBackRest (`repo-cipher-type=aes-256-cbc`) or WAL-G with libsodium, with continuous WAL archiving and nightly base backups to `pg/` (design §9.2, §11.8), retained for `pg_backup_retention`. A test reads a WAL segment and a base-backup file from the bucket and checks they are ciphertext.
 - A tested point-in-time recovery runbook. Includes what to do afterwards: replicas that are now ahead of PG's generation must be detected (the invariant checker reports them) and healed back to PG's state through forward pushes of PG's refs, never by rewinding the generation.
+
+*As built (B3):*
+- **WAL-G rather than pgBackRest.** pgBackRest talks to S3 only over HTTPS; WAL-G works with the compose object store as it is and has the libsodium option the item names. WAL-G v3.0.10 (the Ubuntu 22.04 build, which runs on bookworm's glibc) is pinned by sha256 in the Patroni image.
+- **Archiving and base backups.** `archive_command = 'gitdb-walg wal-push %p'` with `archive_timeout = 60s` archives every segment to `pg/`, compressed with lz4 and then encrypted under `pg-backup.key` (made by `scripts/dev-certs.sh`). `gitdb-pg-backup` runs beside Patroni on each member and acts only while that member leads (`/primary` on the Patroni API). It takes the first base backup at once and then one every `PG_BACKUP_EVERY` (1d), and deletes backups older than `PG_BACKUP_RETENTION` (30 days) along with the WAL they need. `gitdb-walg` wraps wal-g with the compose settings.
+- **Ciphertext test.** `TestPGBackupsEncrypted` (e2e, every client image) reads a WAL segment and a base-backup partition from the bucket. Neither starts with an lz4, zstd or gzip magic, neither is a tar, and both measure 7.997–8.000 bits per byte.
+- **PITR drill.** `make pg-pitr-test` (`scripts/pg-pitr-test.sh`) writes probe row 1, notes T, writes row 2 and switches WAL. In a throwaway container from the same image it fetches the latest base backup, replays to T and checks that only row 1 is there. The cluster is untouched. It passes on compose.
+- **After a recovery.** The runbook is [docs/ops/pg-pitr.md](../ops/pg-pitr.md).
+  - `gitdb-admin pitr-resync [--repo] [--dry-run]` (`internal/pitr`) dials the nodes like `check --full`. It compares every healthy replica at its repo's generation with PostgreSQL's refs.
+  - For each repo that diverged, it commits generation G+1 naming the diverged refs at PostgreSQL's own values: old = new, or neither for a ref only the replicas have. It records this under `system:restore` with a `repo.pitr_resync` audit row.
+  - Apply refuses that generation on a diverged replica, so the heal loop converges it to PostgreSQL's refs. `ref_log` stays exact both ways: replaying forward and walking back from the current refs give PostgreSQL's refs.
+- **Backup keys carry a nonce** (`<gen>-full-<8 hex>.bundle`; design §9.1 updated). After a recovery, generations are numbered again from the recovered one, and a new backup must not overwrite a bundle of the lost history.
+- **Test.** `TestPITRResync` (testcluster) pushes to generation 3, then rewinds the repo's rows in PostgreSQL to generation 1 as a recovery would. The checker reports 3 I2 violations, and `Find` names both refs on all three replicas. `Resync` commits generation 2, every replica heals to it, the checker is clean, the served refs are generation 1's, and the next push is generation 3.
+- **Open:**
+  - The runbook's full Patroni procedure (pause, fetch, recover, reinit) hasn't been rehearsed end to end; the drill covers the WAL-G recovery itself.
+  - Production scheduling of base backups (a CronJob or timer on the primary) belongs to D1/K1.
 
 #### M4.B5 Erasure procedures
 

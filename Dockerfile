@@ -47,12 +47,26 @@ ENTRYPOINT ["gitdb-node"]
 
 # PostgreSQL under Patroni for the compose cluster (plan M2.P1). Development only.
 FROM postgres:17-bookworm AS patroni
+ARG TARGETARCH
+# WAL-G archives WAL and takes base backups to the bucket's pg/ prefix, encrypted with
+# libsodium (M4.B3, design §9.2, §11.8). The Ubuntu 22.04 build links against glibc 2.35,
+# which bookworm's 2.36 runs.
+ARG WALG_VERSION=v3.0.10
+ARG WALG_SHA256_amd64=ef16ca5fc079feab65c79cfdb75d80ce0d84622a3ab25b1fd2c8a3b9f1e0d9e5
+ARG WALG_SHA256_arm64=b137200f2adef0787ac5b460d0c2be56be0284811bbb42f5f8819daa82058223
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends patroni python3-etcd \
+	&& apt-get install -y --no-install-recommends patroni python3-etcd curl ca-certificates \
+	&& arch=$([ "$TARGETARCH" = arm64 ] && echo aarch64 || echo amd64) \
+	&& sum=$([ "$TARGETARCH" = arm64 ] && echo "$WALG_SHA256_arm64" || echo "$WALG_SHA256_amd64") \
+	&& curl -fsSL -o /usr/local/bin/wal-g "https://github.com/wal-g/wal-g/releases/download/${WALG_VERSION}/wal-g-pg-22.04-${arch}" \
+	&& echo "$sum  /usr/local/bin/wal-g" | sha256sum -c - \
+	&& chmod 755 /usr/local/bin/wal-g \
 	&& rm -rf /var/lib/apt/lists/*
 COPY deploy/compose/patroni/patroni.yml /etc/patroni.yml
 COPY deploy/compose/patroni/entrypoint.sh /usr/local/bin/gitdb-patroni
 COPY deploy/compose/patroni/post-bootstrap.sh /usr/local/bin/gitdb-post-bootstrap
+COPY deploy/compose/patroni/walg.sh /usr/local/bin/gitdb-walg
+COPY deploy/compose/patroni/pg-backup.sh /usr/local/bin/gitdb-pg-backup
 USER postgres
 ENTRYPOINT ["gitdb-patroni"]
 

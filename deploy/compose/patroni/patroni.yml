@@ -33,6 +33,11 @@ postgresql:
     superuser: {username: postgres, password: dev}
     replication: {username: replicator, password: dev}
   parameters:
+    # Continuous WAL archiving to the bucket's pg/ prefix (M4.B3). A segment is closed at
+    # least every archive_timeout, which bounds the PostgreSQL RPO.
+    archive_mode: "on"
+    archive_command: "gitdb-walg wal-push %p"
+    archive_timeout: 60s
     ssl: "on"
     ssl_cert_file: /var/lib/postgresql/certs/server.pem
     ssl_key_file: /var/lib/postgresql/certs/server-key.pem

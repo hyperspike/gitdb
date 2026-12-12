@@ -49,6 +49,11 @@ commands:
                             --dry-run  only show the plan
                             --no-wait  queue it and exit
                             --timeout <duration>  how long to wait (default 1h)
+  pitr-resync        after a point-in-time recovery of PostgreSQL: find replicas holding
+                     refs PostgreSQL no longer has and move each such repo forward one
+                     generation so they heal to PostgreSQL's refs (docs/ops/pg-pitr.md). Run
+                     it with the routers stopped; dials the nodes like check --full.
+                     flags: --repo <id>  --dry-run
 
 The database is given by --dsn or GITDB_ADMIN_DSN.
 `
@@ -76,6 +81,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(args) >= 1 && args[0] == "bootstrap" {
 		return bootstrap(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "pitr-resync" {
+		return pitrResync(ctx, args[1:], out)
 	}
 	if len(args) >= 1 && args[0] == "restore" {
 		return restore(ctx, args[1:], out)

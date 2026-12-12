@@ -102,7 +102,7 @@ func TestBackup(t *testing.T) {
 	c1 := c.commit("one\n", "")
 	push(c1, "", reflog.Update{Name: "refs/heads/main", New: c1})
 	full := backup("full", 0, nil)
-	if full.Refs != 1 || len(full.Tips) != 1 || full.Tips[0] != c1 || full.Key != "repos/7/backups/1-full.bundle" {
+	if full.Refs != 1 || len(full.Tips) != 1 || full.Tips[0] != c1 || !strings.HasPrefix(full.Key, "repos/7/backups/1-full-") || !strings.HasSuffix(full.Key, ".bundle") {
 		t.Fatalf("full: %+v", full)
 	}
 
@@ -112,7 +112,7 @@ func TestBackup(t *testing.T) {
 		t.Fatalf("backup of generation 1 on a replica at 2: %v", err)
 	}
 	incr := backup("incremental", 1, full.Tips)
-	if incr.Key != "repos/7/backups/2-incr-1.bundle" || incr.Refs != 2 {
+	if !strings.HasPrefix(incr.Key, "repos/7/backups/2-incr-1-") || incr.Refs != 2 {
 		t.Fatalf("incremental: %+v", incr)
 	}
 

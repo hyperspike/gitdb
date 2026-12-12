@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e dev soak maint-load failover tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e dev soak maint-load pg-pitr-test failover tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -61,6 +61,11 @@ MAINTLOAD_REPORT ?= $(CURDIR)/maintload-report.md
 maint-load:
 	@MAINTLOAD_DURATION=$(MAINTLOAD_DURATION) MAINTLOAD_REPORT=$(MAINTLOAD_REPORT) \
 		go test -tags 'integration failpoints' -count=1 -v -run TestMaintenanceUnderLoad -timeout 0 ./test/soak/
+
+## pg-pitr-test: point-in-time recovery drill against the dev cluster (M4.B3), into a
+## throwaway container; the cluster is left alone
+pg-pitr-test:
+	scripts/pg-pitr-test.sh
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:
