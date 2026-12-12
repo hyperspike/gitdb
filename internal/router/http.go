@@ -84,6 +84,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				http.Error(w, err.Error(), http.StatusTooManyRequests)
 				return
 			}
+			if errors.Is(err, auth.ErrIssuerUnavailable) {
+				r.cfg.Log.WarnContext(ctx, "authenticate", "err", err)
+				http.Error(w, "token issuer unreachable, retry later", http.StatusServiceUnavailable)
+				return
+			}
 			if !errors.Is(err, auth.ErrUnauthenticated) {
 				r.internal(w, req, "authenticate", err)
 				return

@@ -113,12 +113,20 @@ func (a *API) addIssuer(r *request) (any, error) {
 		PublicKey        string `json:"public_key"`
 		PrincipalPattern string `json:"principal_pattern"`
 		Org              string `json:"org"`
+		// OIDC
+		Issuer        string `json:"issuer"`
+		Audience      string `json:"audience"`
+		Login         bool   `json:"login"`
+		AutoProvision bool   `json:"auto_provision"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
+	if in.Kind == "oidc" {
+		return a.addOIDCIssuer(r, in.Issuer, in.Audience, in.Org, in.Login, in.AutoProvision)
+	}
 	if in.Kind != "ssh_ca" {
-		return nil, bad("kind must be ssh_ca")
+		return nil, bad("kind must be ssh_ca or oidc")
 	}
 	k, err := parseKey(in.PublicKey)
 	if err != nil {

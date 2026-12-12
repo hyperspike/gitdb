@@ -45,6 +45,13 @@ const usage = `usage: gitdb <command> [args]
   ssh-key list [--for <principal>]
   ssh-key remove <id>
   issuer add --ssh-ca <public-key-file> [--org <org>] [--principal-pattern <glob>]
+  issuer add --oidc <issuer-url> --audience <aud> [--org <org>] [--login [--auto-provision]]
+  issuer list
+  issuer remove <id>                          disable the issuer
+  trust-policy add <org> --issuer <id> --service-account <name> --claim <name>=<value|glob>...
+                   [--repo <id>]... [--max-role read|write|admin] [--ref-pattern <glob>]... [--description <text>]
+  trust-policy list <org>
+  trust-policy disable <org> <id>
   ssh-cert revoke --issuer <id> [--key-id <id>] [--serial <n>]
   grant add <org> --principal <name> --role read|write|admin [--repo <name>]
   grant remove <org> <id>
@@ -261,10 +268,18 @@ func Run(ctx context.Context, args []string, env Env) error {
 	case "issuer add":
 		fs := newFlags("issuer add")
 		caFile := fs.String("ssh-ca", "", "the SSH CA's public key file")
-		org := fs.String("org", "", "trust the CA for this org only (default: site-wide)")
+		oidc := fs.String("oidc", "", "the OIDC issuer URL (the tokens' iss)")
+		aud := fs.String("audience", "", "oidc: the aud tokens must carry")
+		login := fs.Bool("login", false, "oidc: use this issuer for gitdb login")
+		provision := fs.Bool("auto-provision", false, "oidc: create users on their first login")
+		org := fs.String("org", "", "trust the issuer for this org only (default: site-wide)")
 		pattern := fs.String("principal-pattern", "", "glob the certified user names must match")
 		if err := parse(fs, args, 0); err != nil {
 			return err
+		}
+		if *oidc != "" {
+			return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers", map[string]any{"kind": "oidc", "issuer": *oidc,
+				"audience": *aud, "org": *org, "login": *login, "auto_provision": *provision}))
 		}
 		if *caFile == "" {
 			return ErrUsage
@@ -275,6 +290,50 @@ func Run(ctx context.Context, args []string, env Env) error {
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers",
 			map[string]any{"kind": "ssh_ca", "public_key": key, "org": *org, "principal_pattern": *pattern}))
+	case "issuer list":
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/issuers", nil))
+	case "issuer remove":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/issuers/"+url.PathEscape(args[0]), nil))
+	case "trust-policy add":
+		fs := newFlags("trust-policy add")
+		issuer := fs.Int64("issuer", 0, "the OIDC issuer's id")
+		sa := fs.String("service-account", "", "the service account tokens map to")
+		maxRole := fs.String("max-role", "", "cap the role")
+		desc := fs.String("description", "", "what the policy is for")
+		var claims, refs stringList
+		var repos repoList
+		fs.Var(&claims, "claim", "name=value; the value may be a glob (repeatable, all must match)")
+		fs.Var(&repos, "repo", "limit to this repo id (repeatable)")
+		fs.Var(&refs, "ref-pattern", "limit pushes to refs matching this glob (repeatable)")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		cm := map[string]string{}
+		for _, kv := range claims {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				return fmt.Errorf("bad --claim %q: want name=value", kv)
+			}
+			cm[k] = v
+		}
+		body := map[string]any{"issuer": *issuer, "service_account": *sa, "claims": cm, "description": *desc}
+		if *maxRole != "" || len(repos) > 0 || len(refs) > 0 {
+			body["scope"] = map[string]any{"max_role": *maxRole, "repos": []int64(repos), "ref_patterns": []string(refs)}
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/trust-policies", body))
+	case "trust-policy list":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(args[0])+"/trust-policies", nil))
+	case "trust-policy disable":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+url.PathEscape(args[0])+"/trust-policies/"+url.PathEscape(args[1]), nil))
 	case "ssh-cert revoke":
 		fs := newFlags("ssh-cert revoke")
 		issuer := fs.String("issuer", "", "the CA's issuer id")

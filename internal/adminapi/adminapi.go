@@ -78,6 +78,7 @@ type Store interface {
 	AddMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
 	RemoveMember(ctx context.Context, actor *auth.Principal, org, principal int64) error
 	RefRuleStore
+	FederationStore
 }
 
 // Member is an org member as the API shows it. Source says how they joined: personal (their
@@ -137,6 +138,11 @@ func New(cfg Config) *API {
 	h("DELETE /api/v1/ssh-keys/{id}", a.revokeToken) // a key is a credential: revoked the same way
 	h("POST /api/v1/issuers", a.addIssuer)
 	h("POST /api/v1/issuers/{id}/revocations", a.revokeSSHCert)
+	h("GET /api/v1/issuers", a.listIssuers)
+	h("DELETE /api/v1/issuers/{id}", a.disableIssuer)
+	h("POST /api/v1/orgs/{org}/trust-policies", a.addTrustPolicy)
+	h("GET /api/v1/orgs/{org}/trust-policies", a.listTrustPolicies)
+	h("DELETE /api/v1/orgs/{org}/trust-policies/{id}", a.disableTrustPolicy)
 	h("GET /api/v1/orgs/{org}/repos", a.listRepos)
 	h("POST /api/v1/orgs/{org}/repos", a.createRepo)
 	h("DELETE /api/v1/orgs/{org}/repos/{repo}", a.deleteRepo)
@@ -186,6 +192,10 @@ func (a *API) wrap(f func(*request) (any, error)) http.Handler {
 		if errors.Is(err, auth.ErrRateLimited) {
 			w.Header().Set("Retry-After", "60")
 			writeErr(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
+		if errors.Is(err, auth.ErrIssuerUnavailable) {
+			writeErr(w, http.StatusServiceUnavailable, "token issuer unreachable, retry later")
 			return
 		}
 		if errors.Is(err, auth.ErrUnauthenticated) {

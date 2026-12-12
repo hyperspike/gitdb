@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 	"time"
 
@@ -109,8 +111,13 @@ func AddrKey(addr string) string {
 }
 
 // SecretKey is the limiter key for a presented token: its first 16 bytes, which identify a
-// guessing run without keeping the secret.
+// guessing run without keeping the secret. Every JWT from one issuer starts with the same
+// header, so a JWT is keyed by a hash of the whole token instead.
 func SecretKey(secret string) string {
+	if LooksLikeJWT(secret) {
+		sum := sha256.Sum256([]byte(secret))
+		return "jwt:" + hex.EncodeToString(sum[:8])
+	}
 	if len(secret) > 16 {
 		secret = secret[:16]
 	}

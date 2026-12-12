@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,11 +102,14 @@ type Authenticator struct {
 	clock clockwork.Clock
 
 	limiter *FailureLimiter
+	fed     *Federation
 
-	mu      sync.Mutex
-	cache   map[string]authEntry
-	cas     map[string]caEntry
-	touched map[int64]time.Time
+	mu       sync.Mutex
+	cache    map[string]authEntry
+	cas      map[string]caEntry
+	issuers  map[string]issuerEntry
+	policies map[int64]policyEntry
+	touched  map[int64]time.Time
 }
 
 type authEntry struct {
@@ -115,7 +119,8 @@ type authEntry struct {
 
 // NewAuthenticator returns an Authenticator caching for ttl (authz_cache_ttl).
 func NewAuthenticator(s Store, ttl time.Duration, clock clockwork.Clock) *Authenticator {
-	return &Authenticator{store: s, ttl: ttl, clock: clock, cache: map[string]authEntry{}, cas: map[string]caEntry{}, touched: map[int64]time.Time{}}
+	return &Authenticator{store: s, ttl: ttl, clock: clock, cache: map[string]authEntry{}, cas: map[string]caEntry{},
+		issuers: map[string]issuerEntry{}, policies: map[int64]policyEntry{}, touched: map[int64]time.Time{}}
 }
 
 // SetLimiter rate-limits authentication failures; nil turns limiting off.
@@ -138,8 +143,12 @@ func (a *Authenticator) AuthenticateFrom(ctx context.Context, secret, addr strin
 	return p, err
 }
 
-// Authenticate checks a token. A malformed token never reaches the database.
+// Authenticate checks a token or, with federation on, a federated JWT. A malformed token never
+// reaches the database.
 func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Principal, error) {
+	if LooksLikeJWT(secret) {
+		return a.authenticateJWT(ctx, secret)
+	}
 	if _, err := ParseToken(secret); err != nil {
 		return nil, ErrUnauthenticated
 	}
@@ -259,7 +268,7 @@ func (z *Authorizer) Role(ctx context.Context, org, repo int64, publicRead bool,
 	e, hit := z.cache[key]
 	z.mu.Unlock()
 	if hit && now.Before(e.exp) {
-		return e.role, nil
+		return p.CapScope(repo, e.role), nil
 	}
 	role, err := z.store.EffectiveRole(ctx, org, repo, p)
 	if err != nil {
@@ -275,5 +284,21 @@ func (z *Authorizer) Role(ctx context.Context, org, repo int64, publicRead bool,
 	}
 	z.cache[key] = roleEntry{role: role, exp: now.Add(z.ttl)}
 	z.mu.Unlock()
-	return role, nil
+	return p.CapScope(repo, role), nil
+}
+
+// CapScope narrows role by the principal's scope when PostgreSQL couldn't: a principal with no
+// credentials row (a federated JWT's trust policy) carries its scope here. A credential's scope
+// is applied by gitdb_effective_role itself.
+func (p *Principal) CapScope(repo int64, role Role) Role {
+	if p == nil || p.CredentialID != 0 {
+		return role
+	}
+	if len(p.Scope.Repos) > 0 && !slices.Contains(p.Scope.Repos, repo) {
+		return NoAccess
+	}
+	if p.Scope.MaxRole != "" {
+		role = min(role, ParseRole(p.Scope.MaxRole))
+	}
+	return role
 }

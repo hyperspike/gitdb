@@ -105,3 +105,44 @@ func (s AuthStore) EffectiveRole(ctx context.Context, org, repo int64, p *auth.P
 	}
 	return auth.ParseRole(*role), nil
 }
+
+var _ auth.FederationStore = AuthStore{}
+
+// LookupOIDCIssuer implements auth.FederationStore.
+func (s AuthStore) LookupOIDCIssuer(ctx context.Context, issuer string) (auth.OIDCIssuer, bool, error) {
+	iss := auth.OIDCIssuer{Issuer: issuer}
+	var org *int64
+	err := s.Pool.QueryRow(ctx, `SELECT issuer_id, audience, owner_org_id, login, auto_provision
+		FROM gitdb.lookup_oidc_issuer($1)`, issuer).Scan(&iss.ID, &iss.Audience, &org, &iss.Login, &iss.AutoProvision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.OIDCIssuer{}, false, nil
+	}
+	if err != nil {
+		return auth.OIDCIssuer{}, false, err
+	}
+	if org != nil {
+		iss.OrgID = *org
+	}
+	return iss, true, nil
+}
+
+// TrustPolicies implements auth.FederationStore.
+func (s AuthStore) TrustPolicies(ctx context.Context, issuer int64) ([]auth.TrustPolicy, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT policy_id, claims, principal_id, scope FROM gitdb.lookup_trust_policies($1)`, issuer)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (auth.TrustPolicy, error) {
+		var (
+			p             auth.TrustPolicy
+			claims, scope []byte
+		)
+		if err := r.Scan(&p.ID, &claims, &p.Principal, &scope); err != nil {
+			return p, err
+		}
+		if err := json.Unmarshal(claims, &p.Claims); err != nil {
+			return p, err
+		}
+		return p, json.Unmarshal(scope, &p.Scope)
+	})
+}

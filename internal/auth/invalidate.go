@@ -55,6 +55,8 @@ func (a *Authenticator) Invalidate(ev AuthzEvent) {
 	default:
 		clear(a.cache)
 		clear(a.cas)
+		clear(a.issuers)
+		clear(a.policies)
 	}
 }
 
@@ -63,6 +65,8 @@ func (a *Authenticator) Flush() {
 	a.mu.Lock()
 	clear(a.cache)
 	clear(a.cas)
+	clear(a.issuers)
+	clear(a.policies)
 	a.mu.Unlock()
 }
 

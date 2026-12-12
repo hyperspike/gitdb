@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/anishathalye/porcupine v1.3.1
 	github.com/go-git/go-git/v5 v5.19.4
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/pressly/goose/v3 v3.30.2

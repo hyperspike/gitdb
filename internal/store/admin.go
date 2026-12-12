@@ -341,3 +341,72 @@ func (s AdminStore) DeleteRefRule(ctx context.Context, actor *auth.Principal, or
 		return err
 	})
 }
+
+// AddOIDCIssuer implements adminapi.Store.
+func (s AdminStore) AddOIDCIssuer(ctx context.Context, actor *auth.Principal, issuer, audience string, org *int64, login, autoProvision bool) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_add_oidc_issuer($1, $2, $3, $4, $5, $6, $7)`,
+		actor.ID, cred(actor), issuer, audience, org, login, autoProvision)
+}
+
+// ListIssuers implements adminapi.Store.
+func (s AdminStore) ListIssuers(ctx context.Context, actor *auth.Principal) ([]adminapi.Issuer, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, kind, issuer, coalesce(audience, ''), coalesce(org, ''), login, auto_provision,
+		coalesce(principal_pattern, ''), disabled FROM gitdb.admin_list_issuers($1, $2)`, actor.ID, cred(actor))
+	if err != nil {
+		return nil, adminErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Issuer, error) {
+		var i adminapi.Issuer
+		return i, r.Scan(&i.ID, &i.Kind, &i.Issuer, &i.Audience, &i.Org, &i.Login, &i.AutoProvision, &i.PrincipalPattern, &i.Disabled)
+	})
+	return out, adminErr(err)
+}
+
+// DisableIssuer implements adminapi.Store.
+func (s AdminStore) DisableIssuer(ctx context.Context, actor *auth.Principal, id int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_disable_issuer($1, $2, $3)`, actor.ID, cred(actor), id)
+	return adminErr(err)
+}
+
+// AddTrustPolicy implements adminapi.Store.
+func (s AdminStore) AddTrustPolicy(ctx context.Context, actor *auth.Principal, issuer int64, claims map[string]string, principal int64, scope json.RawMessage, desc string) (int64, error) {
+	c, err := json.Marshal(claims)
+	if err != nil {
+		return 0, err
+	}
+	var d *string
+	if desc != "" {
+		d = &desc
+	}
+	return s.scalar(ctx, `SELECT gitdb.admin_add_trust_policy($1, $2, $3, $4, $5, $6, $7)`,
+		actor.ID, cred(actor), issuer, c, principal, []byte(scope), d)
+}
+
+// ListTrustPolicies implements adminapi.Store.
+func (s AdminStore) ListTrustPolicies(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.TrustPolicy, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, issuer, claims, principal, scope, coalesce(description, ''), disabled, created_at
+		FROM gitdb.admin_list_trust_policies($1, $2, $3)`, actor.ID, cred(actor), org)
+	if err != nil {
+		return nil, adminErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.TrustPolicy, error) {
+		var (
+			t      adminapi.TrustPolicy
+			claims []byte
+			scope  []byte
+		)
+		if err := r.Scan(&t.ID, &t.Issuer, &claims, &t.ServiceAccount, &scope, &t.Description, &t.Disabled, &t.CreatedAt); err != nil {
+			return t, err
+		}
+		t.Scope = scope
+		return t, json.Unmarshal(claims, &t.Claims)
+	})
+	return out, adminErr(err)
+}
+
+// DisableTrustPolicy implements adminapi.Store. org is the URL's; the function checks the
+// actor administers the policy's own org.
+func (s AdminStore) DisableTrustPolicy(ctx context.Context, actor *auth.Principal, _ int64, id int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_disable_trust_policy($1, $2, $3)`, actor.ID, cred(actor), id)
+	return adminErr(err)
+}

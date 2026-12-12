@@ -297,6 +297,11 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	as := store.AuthStore{Pool: pool}
 	authn := auth.NewAuthenticator(as, cfg.AuthzCacheTTL.D(), d.Clock)
 	authn.SetLimiter(auth.NewFailureLimiter(cfg.AuthFailureBurst, cfg.AuthFailureRefill.D(), d.Clock))
+	authn.SetFederation(&auth.Federation{
+		Store:     as,
+		Keys:      &auth.KeySets{Client: &http.Client{Timeout: 10 * time.Second}, Refresh: cfg.JWKSRefresh.D(), Clock: d.Clock},
+		ClockSkew: cfg.ClockSkew.D(), MaxTTL: cfg.FederatedTokenMaxTTL.D(),
+	})
 	authz := auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock)
 	git := router.New(router.Config{
 		ID: instance, Store: store.RouterStore{Pool: pool}, Nodes: reg, Tee: t,

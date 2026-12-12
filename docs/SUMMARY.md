@@ -11,6 +11,10 @@
 - [Implementation language](language-evaluation.md)
 - [Spike: router tee, Go vs Rust](spike-router-tee.md)
 
+# Operating
+
+- [CI and workload identity](ops/federated-identity.md)
+
 # Research
 
 - [Data protection](research/data-protection/report.md)
