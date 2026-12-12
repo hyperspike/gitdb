@@ -46,6 +46,8 @@ done
 if [ ! -f platform.kek ]; then
 	printf 'v1 %s\n' "$(openssl rand -base64 32)" > platform.kek
 fi
+# The s3 service's root secret (compose's ROOT_SECRET_KEY), for the object_store settings.
+printf 'gitdb-dev-secret\n' > s3-secret
 # SSH host keys shared by every router (design §10.3, M3.S1).
 for t in ed25519 ecdsa; do
 	[ -f "ssh_host_${t}_key" ] || ssh-keygen -q -t "$t" -N '' -C gitdb-dev -f "ssh_host_${t}_key"

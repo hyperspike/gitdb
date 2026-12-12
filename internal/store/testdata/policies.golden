@@ -10,6 +10,9 @@ public.audit_log owner_read PERMISSIVE SELECT {gitdb_owner}
 public.audit_log reconciler_insert PERMISSIVE INSERT {gitdb_reconciler}
   using: 
   check: true
+public.backup_jobs reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
 public.backups org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
   using: (org_id = ( SELECT gitdb.current_org() AS current_org))
   check: (org_id = ( SELECT gitdb.current_org() AS current_org))
@@ -31,6 +34,9 @@ public.nodes reconciler_all PERMISSIVE ALL {gitdb_reconciler}
 public.nodes router_read PERMISSIVE SELECT {gitdb_router}
   using: true
   check: 
+public.org_keks reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
 public.ref_log node_read PERMISSIVE SELECT {gitdb_node}
   using: true
   check: 

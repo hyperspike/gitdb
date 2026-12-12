@@ -42,6 +42,7 @@ type Store interface {
 	ScanStore
 	MaintStore
 	PoolStore
+	BackupStore
 }
 
 // Placement is a new healing replica.
@@ -110,6 +111,13 @@ type Config struct {
 	// PoolSyncEvery is how often each pool replica fetches its members' refs (design §8.2);
 	// 0 means 10m.
 	PoolSyncEvery time.Duration
+	// OrgKEKs is the per-org KEK store (design §11.8); nil turns backups off. BackupInterval
+	// and BackupFullInterval are backup_interval and backup_full_interval (0: 1h, 7d);
+	// BackupTimeout bounds one bundle and is its lease (0: 2h). KEKRotation is kek_rotation;
+	// 0 turns rotation off.
+	OrgKEKs                                           keys.OrgKEKs
+	BackupInterval, BackupFullInterval, BackupTimeout time.Duration
+	KEKRotation                                       time.Duration
 }
 
 // Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
@@ -133,6 +141,12 @@ type metrics struct {
 	revoked     prometheus.Counter
 	maint       *prometheus.CounterVec
 	poolSyncs   *prometheus.CounterVec
+
+	backups       *prometheus.CounterVec
+	backupBytes   prometheus.Counter
+	backupAge     prometheus.Gauge
+	backupOverdue prometheus.Gauge
+	kekRotations  prometheus.Counter
 }
 
 // New returns a Reconciler.
@@ -192,9 +206,19 @@ func New(cfg Config) *Reconciler {
 			Help: "Weekly cruft repacks and prunes the reconciler ran, by result (design §8.1)."}, []string{"result"}),
 		poolSyncs: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_pool_syncs_total",
 			Help: "Fork-network pool syncs the reconciler ran, by result (design §8.2)."}, []string{"result"}),
+		backups: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_backups_total",
+			Help: "Backup bundles written, by kind and result (design §9.2)."}, []string{"kind", "result"}),
+		backupBytes: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backup_bytes_total",
+			Help: "Bytes of encrypted backup bundles uploaded."}),
+		backupAge: prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_backup_oldest_unbacked_seconds",
+			Help: "Age of the oldest pushed change, over all repos, that is in no backup: the RPO alert's input."}),
+		backupOverdue: prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_backup_overdue_repos",
+			Help: "Repos with a change older than twice backup_interval that is in no backup."}),
+		kekRotations: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_kek_rotations_total",
+			Help: "Org KEK rotations, each followed by re-wrapping the org's backups rows (design §11.8)."}),
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed,
-		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs} {
+		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}
@@ -223,6 +247,10 @@ func (r *Reconciler) Loops() []Loop {
 	loops = append(loops, Loop{Name: "secret-rescan", Interval: rescanEvery, Run: r.Rescan},
 		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain},
 		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools})
+	if r.cfg.OrgKEKs != nil {
+		loops = append(loops, Loop{Name: "backup", Interval: time.Minute, Run: r.Backups},
+			Loop{Name: "rotate-keks", Interval: time.Hour, Run: r.RotateKEKs})
+	}
 	if r.cfg.KEK != nil && r.cfg.SessionKeyRotation > 0 {
 		loops = append(loops, Loop{Name: "rotate-keys", Interval: max(min(r.cfg.SessionKeyRotation/8, time.Minute), time.Second), Run: r.RotateKeys})
 	}

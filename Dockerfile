@@ -26,6 +26,8 @@ ENTRYPOINT ["gitdb-router"]
 
 FROM base AS reconciler
 COPY --from=build /out/gitdb-reconciler /usr/local/bin/
+# kek_store=file: in compose keeps per-org KEKs here; production uses Transit or KMS.
+RUN install -d -m 700 /var/lib/gitdb/keks
 ENTRYPOINT ["gitdb-reconciler"]
 
 FROM base AS admin

@@ -240,6 +240,18 @@ func (c *Client) LeavePool(ctx context.Context, repo transport.RepoID) error {
 	return c.wrap("leave pool", err)
 }
 
+// Backup implements transport.NodeClient. Like SyncPool it has no default deadline: a full
+// bundle of a large repo takes a while.
+func (c *Client) Backup(ctx context.Context, req transport.BackupRequest) (transport.BackupResult, error) {
+	r, err := c.ctrl.Backup(ctx, &nodev1.BackupRequest{RepoId: int64(req.Repo), OrgId: req.Org,
+		ObjectFormat: objectFormatToPB(req.ObjectFormat), Generation: int64(req.Generation), Kind: req.Kind,
+		BaseGeneration: int64(req.Base), Exclude: req.Exclude, Dek: req.DEK, Header: req.Header})
+	if err != nil {
+		return transport.BackupResult{}, c.wrap("backup", err)
+	}
+	return transport.BackupResult{Key: r.GetKey(), Tips: r.GetTips(), Refs: int(r.GetRefs()), SHA256: r.GetSha256(), Bytes: r.GetBytes()}, nil
+}
+
 // Prepare implements transport.NodeClient.
 func (c *Client) Prepare(ctx context.Context, hdr transport.PrepareHeader) (transport.PackWriter, error) {
 	ctx, cancel := context.WithCancel(ctx)

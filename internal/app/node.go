@@ -150,12 +150,18 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			_, _ = ctl.Close(), bulk.Close()
 			return err
 		}
+		objects, err := openObjects(cfg.ObjectStore)
+		if err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return err
+		}
 		n, err := node.New(node.Config{
 			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
 			Store:          newNodeStore(db.New(pool), cfg.NodeID).withViolations(d.Registry, log),
 			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
 			Peers: peers{reg: reg}, Policy: policy, Scanner: scanner,
-			Maint: node.MaintConfig{Workers: cfg.MaintWorkersPerDisk, PruneGrace: cfg.PruneGrace.D(), Clock: d.Clock},
+			Maint:   node.MaintConfig{Workers: cfg.MaintWorkersPerDisk, PruneGrace: cfg.PruneGrace.D(), Clock: d.Clock},
+			Objects: objects,
 		})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()

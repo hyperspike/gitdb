@@ -27,6 +27,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/invariant"
 	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/node"
+	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/store/pgtest"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -49,6 +50,9 @@ type Options struct {
 	StubNodes bool
 	// Env holds extra GITDB_* settings applied to every service, e.g. "GITDB_ADMISSION_WAIT=50ms".
 	Env []string
+	// Backups gives nodes an object store (versitygw, one bucket per test) and the
+	// reconciler a file KEK store, which turns its backup loops on (M4.B1).
+	Backups bool
 }
 
 // Cluster is GitDB running in-process: real PostgreSQL (a fresh database), real gRPC on
@@ -78,6 +82,9 @@ type Cluster struct {
 	// routerCrashes counts crash failpoints fired in each router (by instance name).
 	routerCrashes map[string]int
 	kekFile       string
+	kekDir        string
+	backupEnv     []string
+	objects       objstore.Store
 	hostKeyFile   string
 	sshAddrs      []string
 }
@@ -117,6 +124,9 @@ func New(t testing.TB, o Options) *Cluster {
 	}
 	c.hostKeyFile = filepath.Join(t.TempDir(), "ssh_host_ed25519_key")
 	writeSSHKey(t, c.hostKeyFile)
+	if o.Backups {
+		c.setupBackups()
+	}
 	c.recordHistory()
 	failpoint.Reset()
 	failpoint.SetCrashHook(func(scope, _ string) { go c.crash(transport.NodeID(scope)) })
@@ -295,8 +305,8 @@ func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 	n.ctlAddr, n.bulkAddr = ctl.Addr().String(), bulk.Addr().String()
 
 	var cfg config.Node
-	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN(n.login), "GITDB_NODE_ID="+string(id), "GITDB_DATA_DIR="+n.dataDir,
-		"GITDB_INSTANCE="+string(id), "GITDB_SECRET_FINDING_KEY_FILE="+c.kekFile)
+	c.loadConfig(&cfg, append([]string{"GITDB_PG_DSN=" + c.DB.DSN(n.login), "GITDB_NODE_ID=" + string(id), "GITDB_DATA_DIR=" + n.dataDir,
+		"GITDB_INSTANCE=" + string(id), "GITDB_SECRET_FINDING_KEY_FILE=" + c.kekFile}, c.backupEnv...)...)
 	var handler transport.NodeServer // nil runs the real node
 	if n.stub != nil {
 		handler = n.stub
@@ -367,8 +377,11 @@ func (c *Cluster) StartReconciler() int {
 	c.mu.Unlock()
 	name := fmt.Sprintf("rc%d", i+1)
 	var cfg config.Reconciler
-	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE="+name,
-		"GITDB_PLATFORM_KEK_FILE="+c.kekFile)
+	env := []string{"GITDB_PG_DSN=" + c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=" + name, "GITDB_PLATFORM_KEK_FILE=" + c.kekFile}
+	if c.kekDir != "" {
+		env = append(append(env, c.backupEnv...), "GITDB_KEK_STORE=file:"+c.kekDir)
+	}
+	c.loadConfig(&cfg, env...)
 	httpLis := listen(c.t, "127.0.0.1:0")
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunReconciler(ctx, cfg, app.ReconcilerDeps{

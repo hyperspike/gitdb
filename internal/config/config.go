@@ -86,6 +86,16 @@ type TLS struct {
 	KeyFile  string `key:"key_file" secret:"true" help:"this service's private key"`
 }
 
+// ObjectStore is the S3-compatible bucket for backups (design §9.1). Nodes get credentials
+// that can only put under repos/ and pools/; the reconciler's can read and delete.
+type ObjectStore struct {
+	Endpoint      string `key:"endpoint" help:"S3 endpoint URL; empty means AWS"`
+	Region        string `key:"region" default:"us-east-1" help:"S3 region"`
+	Bucket        string `key:"bucket" help:"bucket; empty turns object storage off"`
+	AccessKey     string `key:"access_key" help:"access key id; empty uses the AWS credential chain"`
+	SecretKeyFile string `key:"secret_key_file" secret:"true" help:"file holding the secret access key"`
+}
+
 // Common is shared by every service.
 type Common struct {
 	Instance  string    `key:"instance" help:"instance name for logs and metrics (default: hostname)"`
@@ -153,7 +163,8 @@ type Router struct {
 
 // Node configures gitdb-node (design §3, §5.1, §7.1, §8, §11.9).
 type Node struct {
-	Common `key:""`
+	Common      `key:""`
+	ObjectStore ObjectStore `key:"object_store"`
 
 	NodeID        string `key:"node_id" required:"true" help:"this node's id in the nodes table"`
 	DataDir       string `key:"data_dir" required:"true" help:"directory holding the repositories"`
@@ -192,7 +203,12 @@ type Node struct {
 
 // Reconciler configures gitdb-reconciler (design §7, §8, §9, §11.8, §11.10).
 type Reconciler struct {
-	Common `key:""`
+	Common      `key:""`
+	ObjectStore ObjectStore `key:"object_store"`
+	// KEKStore holds the per-org KEKs (design §11.8): file:<dir>, transit:<url>[#<mount>] or
+	// kms:<region>[#<alias prefix>]; empty turns backups off.
+	KEKStore     string `key:"kek_store" help:"per-org KEK store for backups: file:<dir>, transit:<url>[#mount] or kms:<region>[#alias-prefix]; empty turns backups off"`
+	KEKTokenFile string `key:"kek_token_file" secret:"true" help:"OpenBao/Vault token file for a transit: kek_store"`
 
 	ReplicationFactor  int      `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum        int      `key:"write_quorum" design:"write_quorum"`

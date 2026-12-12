@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	tgrpc "github.com/hyperspike/gitdb/internal/transport/grpc"
@@ -167,4 +169,20 @@ func int32Size(s config.Size) int32 {
 		return 1 << 30
 	}
 	return int32(s) // #nosec G115 -- bounded above
+}
+
+// openObjects returns the object store cfg names, or nil when no bucket is set.
+func openObjects(cfg config.ObjectStore) (objstore.Store, error) {
+	if cfg.Bucket == "" {
+		return nil, nil
+	}
+	oc := objstore.Config{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, AccessKey: cfg.AccessKey}
+	if cfg.SecretKeyFile != "" {
+		b, err := os.ReadFile(cfg.SecretKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("object store secret key: %w", err)
+		}
+		oc.SecretKey = strings.TrimSpace(string(b))
+	}
+	return objstore.NewS3(oc)
 }

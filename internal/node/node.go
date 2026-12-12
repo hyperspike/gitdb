@@ -20,6 +20,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/pktline"
 	"github.com/hyperspike/gitdb/internal/reflog"
 	"github.com/hyperspike/gitdb/internal/scan"
@@ -84,6 +85,9 @@ type Config struct {
 	Scanner *scan.Scanner
 	// Maint configures maintenance (design §8.1).
 	Maint MaintConfig
+	// Objects is object storage for backups (design §9); nil refuses Backup. Nodes get
+	// put-only credentials (§9.1).
+	Objects objstore.Store
 }
 
 // Node is the storage node: it implements transport.NodeServer over git repos on local disk

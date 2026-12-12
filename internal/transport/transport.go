@@ -119,6 +119,31 @@ type PoolSync struct {
 	Partial bool
 }
 
+// BackupRequest asks a current replica for one encrypted backup bundle (design §9.2). The
+// reconciler sealed the DEK (keys.Seal); the node never sees the org's KEK.
+type BackupRequest struct {
+	Repo         RepoID
+	Org          int64
+	ObjectFormat string
+	// Generation is the generation the bundle is of; the replica must be at it.
+	Generation Generation
+	Kind       string // "full" or "incremental"
+	// Base and Exclude, for an incremental: the previous backup's generation and tips.
+	Base    Generation
+	Exclude []string
+	// DEK and Header are the bundle's data key and envelope header, from keys.Seal.
+	DEK, Header []byte
+}
+
+// BackupResult is an uploaded bundle.
+type BackupResult struct {
+	Key    string   // the bundle's object key; its manifest is Key + ".manifest.json"
+	Tips   []string // the bundle's distinct ref targets, for the next incremental
+	Refs   int
+	SHA256 []byte // of the ciphertext
+	Bytes  int64
+}
+
 // MaintenanceTask is one maintenance job (design §8).
 type MaintenanceTask int
 
@@ -171,6 +196,7 @@ type NodeClient interface {
 	ScanRepo(ctx context.Context, req ScanRequest) (ScanResult, error)
 	SyncPool(ctx context.Context, req PoolSync) (int, error)
 	LeavePool(ctx context.Context, repo RepoID) error
+	Backup(ctx context.Context, req BackupRequest) (BackupResult, error)
 
 	// Prepare opens a pack stream. Write or WriteChunk the pack, then CloseAndVerify.
 	Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error)
@@ -219,6 +245,8 @@ type NodeServer interface {
 	SyncPool(ctx context.Context, req PoolSync) (int, error)
 	// LeavePool gives a pool member a full local copy and unlinks it (design §8.2).
 	LeavePool(ctx context.Context, repo RepoID) error
+	// Backup writes an encrypted bundle and its manifest to object storage (design §9.2).
+	Backup(ctx context.Context, req BackupRequest) (BackupResult, error)
 
 	// Prepare consumes the pack from body and returns PREPARED.
 	Prepare(ctx context.Context, hdr PrepareHeader, body io.Reader) (Prepared, error)

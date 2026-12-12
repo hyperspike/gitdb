@@ -13,6 +13,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/keys"
+	"github.com/hyperspike/gitdb/internal/objstore"
 	"github.com/hyperspike/gitdb/internal/reconciler"
 	"github.com/hyperspike/gitdb/internal/scan"
 	"github.com/hyperspike/gitdb/internal/store"
@@ -71,12 +72,31 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	} else {
 		log.Warn("secret scan rules unavailable; no baselines", "err", err)
 	}
+	var orgKEKs keys.OrgKEKs
+	if cfg.KEKStore != "" {
+		if orgKEKs, err = keys.ParseOrgKEKs(ctx, cfg.KEKStore, cfg.KEKTokenFile); err != nil {
+			return fmt.Errorf("kek_store: %w", err)
+		}
+		// Compose and tests: make the bucket. A production bucket exists already (made by the
+		// operator with versioning and object lock, design §9.1), so a refusal is only logged.
+		if objects, err := openObjects(cfg.ObjectStore); err != nil {
+			return err
+		} else if s3, ok := objects.(*objstore.S3); ok {
+			if err := s3.EnsureBucket(ctx); err != nil {
+				log.WarnContext(ctx, "object store bucket", "err", err)
+			}
+		}
+	} else {
+		log.WarnContext(ctx, "kek_store is not set: repo backups are off")
+	}
 	rec := reconciler.New(reconciler.Config{
 		Store: store.ReconcilerStore{Pool: pool}, Nodes: reg, Clock: d.Clock, Log: log, Registerer: d.Registry,
 		Quorum: cfg.WriteQuorum, ReplicationFactor: cfg.ReplicationFactor, ReplaceConcurrency: cfg.ReplaceConcurrency,
 		HealAfter: cfg.HealAfter.D(), TxnTTL: cfg.TxnTTL.D(),
 		HeartbeatTTL: cfg.HeartbeatTTL.D(), DeadAfter: cfg.DeadAfter.D(),
 		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(), RulesVersion: rules,
+		OrgKEKs: orgKEKs, BackupInterval: cfg.BackupInterval.D(), BackupFullInterval: cfg.BackupFullInterval.D(),
+		KEKRotation: cfg.KEKRotation.D(),
 	})
 	leader := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_reconciler_leader",
 		Help: "1 while this reconciler holds the advisory lock and runs the loops."})

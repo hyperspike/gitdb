@@ -15,6 +15,12 @@ x-build: &build
 
 x-common-env: &common-env
   GITDB_LOG_FORMAT: text
+  # Backups (M4.B1) go to the s3 service. Development only: production nodes get
+  # PutObject-only credentials (design §9.1).
+  GITDB_OBJECT_STORE_ENDPOINT: http://s3:7070
+  GITDB_OBJECT_STORE_BUCKET: gitdb-backups
+  GITDB_OBJECT_STORE_ACCESS_KEY: gitdbadmin
+  GITDB_OBJECT_STORE_SECRET_KEY_FILE: /certs/s3-secret
   GITDB_TLS_CA_FILE: /certs/ca.pem
   GITDB_TELEMETRY_METRICS_ADDR: ":9090"
 
@@ -42,6 +48,7 @@ x-node: &node
   depends_on:
     bootstrap: {condition: service_completed_successfully}
     toxiproxy: {condition: service_started}
+    s3: {condition: service_started}
   volumes: ["./certs:/certs:ro"]
   healthcheck: *health
   restart: unless-stopped
@@ -181,14 +188,16 @@ services:
       <<: *common-env
       GITDB_INSTANCE: reconciler1
       GITDB_PLATFORM_KEK_FILE: /certs/platform.kek
+      GITDB_KEK_STORE: file:/var/lib/gitdb/keks
       GITDB_PG_DSN: postgres://gitdb_reconciler:dev@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem
       GITDB_TLS_CERT_FILE: /certs/reconciler.pem
       GITDB_TLS_KEY_FILE: /certs/reconciler-key.pem
-    volumes: ["./certs:/certs:ro"]
+    volumes: ["./certs:/certs:ro", "reconciler-keks:/var/lib/gitdb/keks"]
     ports: ["127.0.0.1:19091:9090"]
     healthcheck: *health
     restart: unless-stopped
     depends_on:
+      s3: {condition: service_started}
       bootstrap: {condition: service_completed_successfully}
       toxiproxy: {condition: service_started}
 
@@ -237,7 +246,7 @@ services:
       <<: *e2e-env
       GITDB_E2E_CLIENTS: libgit2
 
-  # S3-compatible object storage for backups and archives, idle until M4. versitygw over a
+  # S3-compatible object storage for backups (M4.B1) and archives. versitygw over a
   # local directory supports what design §9.1 needs: versioned buckets, compliance-mode object
   # lock, SHA-256 checksums, multipart, and bucket policies that give nodes PutObject-only
   # credentials under repos/ (F23). S3 API on :9000, admin API (users) on :9002.
@@ -262,3 +271,4 @@ volumes:
   node2-data:
   node3-data:
   s3-data:
+  reconciler-keks:

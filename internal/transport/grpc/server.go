@@ -192,6 +192,17 @@ func (s *controlServer) LeavePool(ctx context.Context, r *nodev1.LeavePoolReques
 	return &nodev1.LeavePoolResponse{}, nil
 }
 
+func (s *controlServer) Backup(ctx context.Context, r *nodev1.BackupRequest) (*nodev1.BackupResponse, error) {
+	res, err := s.h.Backup(ctx, transport.BackupRequest{Repo: transport.RepoID(r.GetRepoId()), Org: r.GetOrgId(),
+		ObjectFormat: objectFormatFromPB(r.GetObjectFormat()), Generation: transport.Generation(r.GetGeneration()),
+		Kind: r.GetKind(), Base: transport.Generation(r.GetBaseGeneration()), Exclude: r.GetExclude(), DEK: r.GetDek(), Header: r.GetHeader()})
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &nodev1.BackupResponse{Key: res.Key, Tips: res.Tips, Refs: int32(min(res.Refs, 1<<30)), //nolint:gosec // clamped
+		Sha256: res.SHA256, Bytes: res.Bytes}, nil
+}
+
 func (s *controlServer) ScanRepo(ctx context.Context, r *nodev1.ScanRepoRequest) (*nodev1.ScanRepoResponse, error) {
 	res, err := s.h.ScanRepo(ctx, transport.ScanRequest{Repo: transport.RepoID(r.GetRepoId()), Generation: transport.Generation(r.GetGeneration()),
 		Tips: r.GetTips(), Exclude: r.GetExclude(), Full: r.GetFull()})

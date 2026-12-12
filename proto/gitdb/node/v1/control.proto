@@ -36,6 +36,10 @@ service ControlService {
   // LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
   // alternates link (design §8.2).
   rpc LeavePool(LeavePoolRequest) returns (LeavePoolResponse);
+  // Backup bundles a current replica's refs and objects (all, or those past the previous
+  // backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
+  // to object storage (design §9.2).
+  rpc Backup(BackupRequest) returns (BackupResponse);
 }
 
 message PromoteRequest {
@@ -213,3 +217,25 @@ message LeavePoolRequest {
 }
 
 message LeavePoolResponse {}
+
+message BackupRequest {
+  int64 repo_id = 1;
+  int64 org_id = 2;
+  ObjectFormat object_format = 3;
+  int64 generation = 4;
+  // "full" or "incremental".
+  string kind = 5;
+  int64 base_generation = 6;
+  repeated string exclude = 7;
+  // The bundle's data key and envelope header (keys.Seal).
+  bytes dek = 8;
+  bytes header = 9;
+}
+
+message BackupResponse {
+  string key = 1;
+  repeated string tips = 2;
+  int32 refs = 3;
+  bytes sha256 = 4;
+  int64 bytes = 5;
+}

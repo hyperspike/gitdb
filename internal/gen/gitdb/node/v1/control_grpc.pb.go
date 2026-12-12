@@ -29,6 +29,7 @@ const (
 	ControlService_ScanRepo_FullMethodName       = "/gitdb.node.v1.ControlService/ScanRepo"
 	ControlService_SyncPool_FullMethodName       = "/gitdb.node.v1.ControlService/SyncPool"
 	ControlService_LeavePool_FullMethodName      = "/gitdb.node.v1.ControlService/LeavePool"
+	ControlService_Backup_FullMethodName         = "/gitdb.node.v1.ControlService/Backup"
 )
 
 // ControlServiceClient is the client API for ControlService service.
@@ -67,6 +68,10 @@ type ControlServiceClient interface {
 	// LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
 	// alternates link (design §8.2).
 	LeavePool(ctx context.Context, in *LeavePoolRequest, opts ...grpc.CallOption) (*LeavePoolResponse, error)
+	// Backup bundles a current replica's refs and objects (all, or those past the previous
+	// backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
+	// to object storage (design §9.2).
+	Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error)
 }
 
 type controlServiceClient struct {
@@ -177,6 +182,16 @@ func (c *controlServiceClient) LeavePool(ctx context.Context, in *LeavePoolReque
 	return out, nil
 }
 
+func (c *controlServiceClient) Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BackupResponse)
+	err := c.cc.Invoke(ctx, ControlService_Backup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControlServiceServer is the server API for ControlService service.
 // All implementations must embed UnimplementedControlServiceServer
 // for forward compatibility.
@@ -213,6 +228,10 @@ type ControlServiceServer interface {
 	// LeavePool copies the objects a repo borrows from its pool into the repo, then removes its
 	// alternates link (design §8.2).
 	LeavePool(context.Context, *LeavePoolRequest) (*LeavePoolResponse, error)
+	// Backup bundles a current replica's refs and objects (all, or those past the previous
+	// backup's tips), encrypts the bundle under the given DEK and uploads it and its manifest
+	// to object storage (design §9.2).
+	Backup(context.Context, *BackupRequest) (*BackupResponse, error)
 	mustEmbedUnimplementedControlServiceServer()
 }
 
@@ -252,6 +271,9 @@ func (UnimplementedControlServiceServer) SyncPool(context.Context, *SyncPoolRequ
 }
 func (UnimplementedControlServiceServer) LeavePool(context.Context, *LeavePoolRequest) (*LeavePoolResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LeavePool not implemented")
+}
+func (UnimplementedControlServiceServer) Backup(context.Context, *BackupRequest) (*BackupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Backup not implemented")
 }
 func (UnimplementedControlServiceServer) mustEmbedUnimplementedControlServiceServer() {}
 func (UnimplementedControlServiceServer) testEmbeddedByValue()                        {}
@@ -454,6 +476,24 @@ func _ControlService_LeavePool_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ControlService_Backup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BackupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServiceServer).Backup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlService_Backup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServiceServer).Backup(ctx, req.(*BackupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ControlService_ServiceDesc is the grpc.ServiceDesc for ControlService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -500,6 +540,10 @@ var ControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LeavePool",
 			Handler:    _ControlService_LeavePool_Handler,
+		},
+		{
+			MethodName: "Backup",
+			Handler:    _ControlService_Backup_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

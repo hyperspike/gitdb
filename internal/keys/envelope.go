@@ -149,3 +149,76 @@ func Decrypt(ctx context.Context, src io.Reader, kek KEK, aad []byte) (io.Reader
 	r, err := newStreamReader(src, dek, h, aad)
 	return r, h, err
 }
+
+// Seal makes a fresh DEK, wraps it with kek bound to aad, and returns the DEK and the encoded
+// envelope header. It is Encrypt split in two: the reconciler, which holds the KEK, seals;
+// the node, which holds the data, encrypts with EncryptWith and never sees the KEK.
+func Seal(ctx context.Context, kek KEK, aad []byte) (dek, header []byte, h *Header, err error) {
+	dek = make([]byte, dekSize)
+	if _, err := rand.Read(dek); err != nil {
+		return nil, nil, nil, err
+	}
+	wrapped, ver, err := kek.Wrap(ctx, dek, dekAAD(aad))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("keys: wrap DEK: %w", err)
+	}
+	h = &Header{KEKRef: kek.Ref(), KEKVersion: ver, WrappedDEK: wrapped}
+	if _, err := rand.Read(h.prefix[:]); err != nil {
+		return nil, nil, nil, err
+	}
+	if h.raw, err = h.encode(); err != nil {
+		return nil, nil, nil, err
+	}
+	return dek, h.raw, h, nil
+}
+
+// EncryptWith writes header (from Seal) to dst and returns a writer that encrypts under dek.
+// Close must be called to write the final chunk. Each header must encrypt one stream only:
+// its nonce prefix is single-use.
+func EncryptWith(dst io.Writer, dek, header, aad []byte) (io.WriteCloser, error) {
+	if len(dek) != dekSize {
+		return nil, errors.New("keys: DEK must be 32 bytes")
+	}
+	h, err := ReadHeader(bytes.NewReader(header))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dst.Write(h.raw); err != nil {
+		return nil, err
+	}
+	return newStreamWriter(dst, dek, h, aad)
+}
+
+// BundleAAD is the associated data of a backup bundle (design §11.8): org ‖ repo ‖ generation
+// ‖ kind, so a bundle restored into the wrong repo, or passed off as another generation or
+// kind, fails to decrypt.
+func BundleAAD(org, repo, generation int64, kind string) []byte {
+	return fmt.Appendf(nil, "gitdb-bundle-v1\x00%d\x00%d\x00%d\x00%s", org, repo, generation, kind)
+}
+
+// Rewrap unwraps a bundle's DEK (wrapped under version for aad) and wraps it again under the
+// KEK's current version, for rotation: the backups row gets the new wrapping, and the bundle's
+// own header keeps the old one, which stays valid until the bundle expires (design §11.8).
+func Rewrap(ctx context.Context, kek KEK, wrapped []byte, version int, aad []byte) ([]byte, int, error) {
+	dek, err := kek.Unwrap(ctx, wrapped, dekAAD(aad), version)
+	if err != nil {
+		return nil, 0, fmt.Errorf("keys: rewrap: %w", err)
+	}
+	return kek.Wrap(ctx, dek, dekAAD(aad))
+}
+
+// UnwrapDEK unwraps a bundle's DEK as stored in its backups row, for restore when the row's
+// wrapping is newer than the bundle header's.
+func UnwrapDEK(ctx context.Context, kek KEK, wrapped []byte, version int, aad []byte) ([]byte, error) {
+	return kek.Unwrap(ctx, wrapped, dekAAD(aad), version)
+}
+
+// DecryptWithDEK decrypts an envelope with an already unwrapped DEK.
+func DecryptWithDEK(src io.Reader, dek, aad []byte) (io.Reader, *Header, error) {
+	h, err := ReadHeader(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err := newStreamReader(src, dek, h, aad)
+	return r, h, err
+}

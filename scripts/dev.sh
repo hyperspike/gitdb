@@ -7,7 +7,7 @@ compose=(docker compose -f deploy/compose/docker-compose.yml)
 
 scripts/dev-certs.sh deploy/compose/certs >/dev/null
 # The services run as uid 10001 and read these through a bind mount. Dev keys only.
-chmod a+r deploy/compose/certs/*.pem deploy/compose/certs/ssh_host_*
+chmod a+r deploy/compose/certs/*.pem deploy/compose/certs/ssh_host_* deploy/compose/certs/s3-secret
 
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 
@@ -20,7 +20,7 @@ GitDB dev cluster is up.
   postgres      postgres://postgres:dev@127.0.0.1:5432,127.0.0.1:5433/gitdb?target_session_attrs=read-write
                 (Patroni pg1 :5432 / REST :8008, pg2 :5433 / REST :8009)
   toxiproxy     http://127.0.0.1:8474/proxies
-  s3            http://127.0.0.1:9000 (versitygw; gitdbadmin / gitdb-dev-secret; idle until M4)
+  s3            http://127.0.0.1:9000 (versitygw; gitdbadmin / gitdb-dev-secret; bucket gitdb-backups)
 
   invariants    docker compose -f deploy/compose/docker-compose.yml run --rm migrate check \
                   --dsn 'postgres://postgres:dev@pg1:5432,pg2:5432/gitdb?target_session_attrs=read-write'

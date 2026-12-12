@@ -286,12 +286,15 @@ func TestSecretRescan(t *testing.T) {
 
 	// A rule change re-baselines the repo: a full scan, which finds nothing new.
 	before := c.count(t, `SELECT count(*) FROM secret_findings`)
+	// The repo's first baseline is done already: wait for one more, not for any.
+	baselines := c.count(t, `SELECT count(*) FROM secret_scan_queue WHERE reason = 'baseline' AND done_at IS NOT NULL`)
 	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE secret_scan_baselines SET rules_version = 'old'`); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the baseline", func() bool {
 		c.Clock().Advance(31 * time.Second)
-		return c.count(t, `SELECT count(*) FROM secret_scan_queue WHERE reason = 'baseline' AND done_at IS NOT NULL`) >= 1
+		return c.count(t, `SELECT count(*) FROM secret_scan_queue WHERE reason = 'baseline' AND done_at IS NOT NULL`) > baselines &&
+			c.count(t, `SELECT count(*) FROM secret_scan_baselines WHERE rules_version = 'old'`) == 0
 	})
 	if n := c.count(t, `SELECT count(*) FROM secret_findings`); n != before {
 		t.Fatalf("baseline added %d findings already recorded", n-before)

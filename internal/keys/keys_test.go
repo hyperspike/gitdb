@@ -224,3 +224,44 @@ func TestWrapSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestSealEncryptWith(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "kek")
+	if err := GenerateFileKEK(path); err != nil {
+		t.Fatal(err)
+	}
+	kek, err := LoadFileKEK(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aad := BundleAAD(1, 2, 3, "full")
+	dek, header, h, err := Seal(ctx, kek, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ct bytes.Buffer
+	w, err := EncryptWith(&ct, dek, header, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := bytes.Repeat([]byte("bundle bytes "), 100000)
+	_, _ = w.Write(msg)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, h2, err := Decrypt(ctx, bytes.NewReader(ct.Bytes()), kek, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(got, msg) {
+		t.Fatalf("round trip: %d bytes, %v", len(got), err)
+	}
+	if h2.KEKVersion != h.KEKVersion || !bytes.Equal(h2.WrappedDEK, h.WrappedDEK) {
+		t.Fatal("header changed")
+	}
+	if _, _, err := Decrypt(ctx, bytes.NewReader(ct.Bytes()), kek, BundleAAD(1, 9, 3, "full")); err == nil {
+		t.Fatal("a bundle decrypted as another repo's")
+	}
+}
