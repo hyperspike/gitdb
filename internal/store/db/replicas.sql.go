@@ -131,6 +131,30 @@ func (q *Queries) LiveTxns(ctx context.Context) ([]pgtype.UUID, error) {
 	return items, nil
 }
 
+const pruneGuard = `-- name: PruneGuard :one
+SELECT rp.applied_generation, p.generation
+  FROM replicas rp JOIN repos p ON p.id = rp.repo_id
+ WHERE rp.repo_id = $1 AND rp.node_id = $2
+`
+
+type PruneGuardParams struct {
+	RepoID int64
+	NodeID string
+}
+
+type PruneGuardRow struct {
+	AppliedGeneration int64
+	Generation        int64
+}
+
+// I5: this node's applied_generation and the repo's generation, read in one statement.
+func (q *Queries) PruneGuard(ctx context.Context, arg PruneGuardParams) (PruneGuardRow, error) {
+	row := q.db.QueryRow(ctx, pruneGuard, arg.RepoID, arg.NodeID)
+	var i PruneGuardRow
+	err := row.Scan(&i.AppliedGeneration, &i.Generation)
+	return i, err
+}
+
 const repoSnapshot = `-- name: RepoSnapshot :many
 SELECT p.generation, p.object_format, r.name, r.target
   FROM repos p LEFT JOIN refs r ON r.repo_id = p.id

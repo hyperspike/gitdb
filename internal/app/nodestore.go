@@ -74,6 +74,14 @@ func (s *nodeStore) Applied(ctx context.Context, repo transport.RepoID) (transpo
 	return transport.Generation(g), err
 }
 
+func (s *nodeStore) PruneGuard(ctx context.Context, repo transport.RepoID) (applied, generation transport.Generation, err error) {
+	row, err := s.q.PruneGuard(ctx, db.PruneGuardParams{RepoID: int64(repo), NodeID: s.id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, fmt.Errorf("%w: no replica row for repo %d on %s", transport.ErrRepoNotFound, repo, s.id)
+	}
+	return transport.Generation(row.AppliedGeneration), transport.Generation(row.Generation), err
+}
+
 func (s *nodeStore) CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error) {
 	n, err := s.q.CASAppliedGeneration(ctx, db.CASAppliedGenerationParams{
 		RepoID: int64(repo), NodeID: s.id, FromGeneration: int64(from), ToGeneration: int64(to)})

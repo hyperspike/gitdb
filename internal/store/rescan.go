@@ -147,3 +147,41 @@ func (s ReconcilerStore) FailScan(ctx context.Context, job reconciler.ScanJob, b
 		last_error = $3 WHERE id = $1`, job.ID, backoff.Microseconds(), cause.Error())
 	return err
 }
+
+// ClaimMaintenance implements reconciler.MaintStore. Liveness uses PostgreSQL's clock, as
+// heartbeats do; the schedule uses the reconciler's.
+func (s ReconcilerStore) ClaimMaintenance(ctx context.Context, now time.Time, every, lease, alive time.Duration, limit int) ([]reconciler.MaintJob, error) {
+	rows, err := s.Pool.Query(ctx, `WITH due AS (
+		  SELECT DISTINCT ON (rp.repo_id) rp.repo_id, rp.node_id, rp.maintained_at
+		    FROM replicas rp
+		    JOIN repos p ON p.id = rp.repo_id AND p.deleted_at IS NULL
+		    JOIN nodes n ON n.id = rp.node_id AND n.state = 'active'
+		         AND n.last_heartbeat > now() - $4 * interval '1 microsecond'
+		   WHERE rp.state = 'healthy' AND rp.applied_generation = p.generation
+		     AND rp.maintained_at <= $1::timestamptz - $2 * interval '1 microsecond'
+		     AND NOT EXISTS (SELECT 1 FROM replicas o WHERE o.repo_id = rp.repo_id
+		                        AND o.maint_started_at > $1::timestamptz - $3 * interval '1 microsecond')
+		   ORDER BY rp.repo_id, rp.maintained_at, rp.node_id),
+		picked AS (SELECT repo_id, node_id FROM due ORDER BY maintained_at, repo_id LIMIT $5)
+		UPDATE replicas r SET maint_started_at = $1 FROM picked
+		 WHERE r.repo_id = picked.repo_id AND r.node_id = picked.node_id
+		RETURNING r.repo_id, r.node_id`, now, every.Microseconds(), lease.Microseconds(), alive.Microseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (reconciler.MaintJob, error) {
+		var (
+			repo int64
+			node string
+		)
+		err := r.Scan(&repo, &node)
+		return reconciler.MaintJob{Repo: transport.RepoID(repo), Node: transport.NodeID(node)}, err
+	})
+}
+
+// FinishMaintenance implements reconciler.MaintStore.
+func (s ReconcilerStore) FinishMaintenance(ctx context.Context, job reconciler.MaintJob, now time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE replicas SET maintained_at = $3, maint_started_at = NULL
+		WHERE repo_id = $1 AND node_id = $2`, int64(job.Repo), string(job.Node), now)
+	return err
+}

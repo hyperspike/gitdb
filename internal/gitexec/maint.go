@@ -1,0 +1,85 @@
+package gitexec
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Maintenance commands (design §8.1). They run in the Maintenance class (its cgroup, or under
+// nice/ionice) and never touch refs.
+
+// Expiry is a git approxidate grace ago, "now" for 0.
+func Expiry(grace time.Duration) string {
+	if grace <= 0 {
+		return "now"
+	}
+	return fmt.Sprintf("%d.seconds.ago", int64(grace/time.Second))
+}
+
+func (r *Runner) maint(ctx context.Context, repo string, args ...string) error {
+	return r.Run(ctx, Cmd{Dir: repo, Args: args, Class: Maintenance})
+}
+
+// WriteMIDX writes the multi-pack index and its bitmap.
+func (r *Runner) WriteMIDX(ctx context.Context, repo string) error {
+	return r.maint(ctx, repo, "multi-pack-index", "write", "--bitmap")
+}
+
+// GeometricRepack rolls small packs together so pack sizes grow geometrically. -l keeps
+// objects a fork borrows from its pool out of the fork's packs (§8.2).
+func (r *Runner) GeometricRepack(ctx context.Context, repo string) error {
+	return r.maint(ctx, repo, "repack", "--geometric=2", "-d", "-l", "--write-midx", "--write-bitmap-index")
+}
+
+// WriteCommitGraph writes a split, reachable commit-graph with changed-path filters.
+func (r *Runner) WriteCommitGraph(ctx context.Context, repo string) error {
+	return r.maint(ctx, repo, "commit-graph", "write", "--reachable", "--changed-paths", "--split")
+}
+
+// CruftRepack packs everything reachable into one pack and the rest into a cruft pack,
+// dropping unreachable objects older than expire.
+func (r *Runner) CruftRepack(ctx context.Context, repo, expire string) error {
+	return r.maint(ctx, repo, "repack", "-a", "-d", "-l", "--cruft", "--cruft-expiration="+expire)
+}
+
+// Prune deletes unreachable loose objects older than expire.
+func (r *Runner) Prune(ctx context.Context, repo, expire string) error {
+	return r.maint(ctx, repo, "prune", "--expire="+expire)
+}
+
+// PackRefs compacts the ref store (the reftable stack).
+func (r *Runner) PackRefs(ctx context.Context, repo string) error {
+	return r.maint(ctx, repo, "pack-refs", "--all")
+}
+
+// ObjectCounts is what git count-objects -v reports.
+type ObjectCounts struct {
+	Loose int
+	Packs int
+}
+
+// CountObjects counts loose objects and packs.
+func (r *Runner) CountObjects(ctx context.Context, repo string) (ObjectCounts, error) {
+	out, err := r.Output(ctx, Cmd{Dir: repo, Args: []string{"count-objects", "-v"}, Class: Maintenance})
+	if err != nil {
+		return ObjectCounts{}, err
+	}
+	var c ObjectCounts
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		k, v, _ := strings.Cut(sc.Text(), ": ")
+		n, _ := strconv.Atoi(strings.TrimSpace(v))
+		switch k {
+		case "count":
+			c.Loose = n
+		case "packs":
+			c.Packs = n
+		}
+	}
+	return c, sc.Err()
+}

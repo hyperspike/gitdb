@@ -42,6 +42,9 @@ type Store interface {
 	LiveTxns(ctx context.Context) ([]transport.TxID, error)
 	// HealSources returns the repo's other healthy replicas, furthest ahead first.
 	HealSources(ctx context.Context, repo transport.RepoID) ([]transport.NodeID, error)
+	// PruneGuard returns this node's applied_generation for repo and the repo's generation,
+	// read in one statement (I5).
+	PruneGuard(ctx context.Context, repo transport.RepoID) (applied, generation transport.Generation, err error)
 }
 
 // Snapshot is PostgreSQL's view of a repo at one generation.
@@ -75,6 +78,8 @@ type Config struct {
 	Policy PolicyHook
 	// Scanner is the secret scanner (design §11.9); nil scans nothing.
 	Scanner *scan.Scanner
+	// Maint configures maintenance (design §8.1).
+	Maint MaintConfig
 }
 
 // Node is the storage node: it implements transport.NodeServer over git repos on local disk
@@ -85,6 +90,7 @@ type Node struct {
 	incoming string
 	prepare  *semaphore.Weighted
 	locks    keyedMutex
+	maint    *maintSched
 
 	activeUploads atomic.Int32
 	waiting       atomic.Int32
@@ -99,12 +105,14 @@ func New(cfg Config) (*Node, error) {
 	if cfg.PrepareWorkers <= 0 {
 		cfg.PrepareWorkers = 4
 	}
+	cfg.Maint.defaults()
 	n := &Node{
 		cfg:      cfg,
 		repos:    filepath.Join(cfg.DataDir, "repos"),
 		incoming: filepath.Join(cfg.DataDir, "incoming"),
 		prepare:  semaphore.NewWeighted(int64(cfg.PrepareWorkers)),
 		locks:    keyedMutex{m: map[transport.RepoID]*lockEntry{}},
+		maint:    newMaintSched(cfg.Maint.Workers),
 	}
 	for _, d := range []string{n.repos, n.incoming} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
@@ -500,12 +508,8 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 		// Someone else moved it (a heal); report where it is now.
 		return n.cfg.Store.Applied(ctx, repo)
 	}
+	n.touched(repo)
 	return gen, nil
-}
-
-// RunMaintenance implements transport.NodeServer. Maintenance arrives in M3.
-func (n *Node) RunMaintenance(context.Context, transport.RepoID, transport.MaintenanceTask, transport.Generation) (transport.Generation, error) {
-	return 0, errors.ErrUnsupported
 }
 
 // UploadPack implements transport.NodeServer (design §6): one stateless-rpc exchange, or with

@@ -40,6 +40,7 @@ type Store interface {
 	RotateRouterKeys(ctx context.Context, rotation, lead time.Duration,
 		newKey func(context.Context) (string, []byte, error)) (bool, int64, error)
 	ScanStore
+	MaintStore
 }
 
 // Placement is a new healing replica.
@@ -101,6 +102,10 @@ type Config struct {
 	RulesVersion string
 	// RescanInterval is how often the secret-scan queue is worked; 0 means 30s.
 	RescanInterval time.Duration
+	// MaintenanceEvery is how often each replica gets its cruft repack and prune (design
+	// §8.1); 0 means weekly. MaintenanceTimeout bounds one run and is the lease that keeps a
+	// repo's other replicas waiting; 0 means 2h.
+	MaintenanceEvery, MaintenanceTimeout time.Duration
 }
 
 // Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
@@ -122,6 +127,7 @@ type metrics struct {
 	rescans     *prometheus.CounterVec
 	findings    prometheus.Counter
 	revoked     prometheus.Counter
+	maint       *prometheus.CounterVec
 }
 
 // New returns a Reconciler.
@@ -177,9 +183,11 @@ func New(cfg Config) *Reconciler {
 			Help: "New open findings from the reconciler's secret rescans."}),
 		revoked: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_secret_leaked_credentials_revoked_total",
 			Help: "Live GitDB tokens found in public repos and revoked."}),
+		maint: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_maintenance_runs_total",
+			Help: "Weekly cruft repacks and prunes the reconciler ran, by result (design §8.1)."}, []string{"result"}),
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed,
-		m.rescans, m.findings, m.revoked} {
+		m.rescans, m.findings, m.revoked, m.maint} {
 		_ = f.Register(c)
 	}
 	return &Reconciler{cfg: cfg, m: m}
@@ -205,7 +213,8 @@ func (r *Reconciler) Loops() []Loop {
 	if rescanEvery <= 0 {
 		rescanEvery = 30 * time.Second
 	}
-	loops = append(loops, Loop{Name: "secret-rescan", Interval: rescanEvery, Run: r.Rescan})
+	loops = append(loops, Loop{Name: "secret-rescan", Interval: rescanEvery, Run: r.Rescan},
+		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain})
 	if r.cfg.KEK != nil && r.cfg.SessionKeyRotation > 0 {
 		loops = append(loops, Loop{Name: "rotate-keys", Interval: max(min(r.cfg.SessionKeyRotation/8, time.Minute), time.Second), Run: r.RotateKeys})
 	}

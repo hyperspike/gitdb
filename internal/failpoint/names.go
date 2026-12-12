@@ -12,6 +12,9 @@ const (
 	// NodeApplyBeforeCAS fires in Apply after the refs moved and before applied_generation
 	// does (F8).
 	NodeApplyBeforeCAS = "node/apply-before-cas"
+	// NodeMaintBeforePrune fires in the weekly maintenance after the prune guard confirmed
+	// the replica is current and before git prune runs (I5, F15).
+	NodeMaintBeforePrune = "node/maint-before-prune"
 
 	// The router's write path (design §5.1), one point before and after each step.
 	RouterBeforePrepare = "router/before-prepare"
@@ -35,7 +38,7 @@ const (
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
 var Names = []string{
-	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS,
+	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS, NodeMaintBeforePrune,
 	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
 	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
 	RouterCommitLostAck, RouterCommitLostBefore, RouterAuthzListen,

@@ -53,6 +53,15 @@ func (s *fakeStore) CASApplied(_ context.Context, _ transport.RepoID, from, to t
 }
 
 // Snapshot replays the whole log: the fake keeps every generation.
+func (s *fakeStore) PruneGuard(context.Context, transport.RepoID) (applied, generation transport.Generation, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for g := range s.log {
+		generation = max(generation, g)
+	}
+	return s.applied, generation, nil
+}
+
 func (s *fakeStore) Snapshot(context.Context, transport.RepoID) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

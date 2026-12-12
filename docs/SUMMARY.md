@@ -15,6 +15,7 @@
 
 - [CI and workload identity](ops/federated-identity.md)
 - [Secret scanning](ops/secret-scanning.md)
+- [Repository maintenance](ops/maintenance.md)
 
 # Research
 

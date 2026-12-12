@@ -30,3 +30,9 @@ SELECT id FROM txns WHERE state IN ('preparing', 'promoted');
 SELECT r.node_id FROM replicas r JOIN nodes n ON n.id = r.node_id
  WHERE r.repo_id = @repo_id AND r.node_id <> @node_id AND r.state = 'healthy' AND n.state <> 'dead'
  ORDER BY r.applied_generation DESC, n.last_heartbeat DESC;
+
+-- name: PruneGuard :one
+-- I5: this node's applied_generation and the repo's generation, read in one statement.
+SELECT rp.applied_generation, p.generation
+  FROM replicas rp JOIN repos p ON p.id = rp.repo_id
+ WHERE rp.repo_id = @repo_id AND rp.node_id = @node_id;

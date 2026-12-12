@@ -32,6 +32,8 @@ type Querier interface {
 	ListNodes(ctx context.Context) ([]Node, error)
 	// Transactions whose incoming/<txid> must stay (M2.C4). RLS shows a node only live rows.
 	LiveTxns(ctx context.Context) ([]pgtype.UUID, error)
+	// I5: this node's applied_generation and the repo's generation, read in one statement.
+	PruneGuard(ctx context.Context, arg PruneGuardParams) (PruneGuardRow, error)
 	// Node registration and heartbeats (design §7.1). The node runs these as its own login
 	// node_<id>; RLS limits it to its own row.
 	// A node (re)registers at startup. A node already marked dead stays dead: re-replication has
