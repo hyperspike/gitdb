@@ -11,6 +11,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -35,6 +36,9 @@ type Store interface {
 	// FinishSeed flips a current healing replica to healthy and retires one replica on a dead
 	// or draining node. It reports whether the replica was flipped.
 	FinishSeed(ctx context.Context, repo transport.RepoID, node transport.NodeID) (bool, error)
+	// RotateRouterKeys deletes expired router_keys and adds the next key when due (M2.C5).
+	RotateRouterKeys(ctx context.Context, rotation, lead time.Duration,
+		newKey func(context.Context) (string, []byte, error)) (bool, int64, error)
 }
 
 // Placement is a new healing replica.
@@ -86,6 +90,11 @@ type Config struct {
 	// HealTimeout bounds one Heal call. Heal is a control RPC but may fetch a whole repo, so
 	// it gets this deadline instead of control_rpc_timeout. Zero means 1h.
 	HealTimeout time.Duration
+	// KEK wraps new router_keys; nil disables the rotate-keys loop. SessionKeyRotation is
+	// session_key_rotation; KeyLead is how long before signing a new key is published.
+	KEK                keys.KEK
+	SessionKeyRotation time.Duration
+	KeyLead            time.Duration
 }
 
 // Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
@@ -170,12 +179,33 @@ type Loop struct {
 // Loops returns the reconciler's loops.
 func (r *Reconciler) Loops() []Loop {
 	healEvery := max(r.cfg.HealAfter/2, time.Second)
-	return []Loop{
+	loops := []Loop{
 		{Name: "heal", Interval: healEvery, Run: r.Heal},
 		{Name: "replace", Interval: healEvery, Run: r.Replace},
 		{Name: "mark-dead", Interval: max(r.cfg.HeartbeatTTL/2, time.Second), Run: r.MarkDead},
 		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
 	}
+	if r.cfg.KEK != nil && r.cfg.SessionKeyRotation > 0 {
+		loops = append(loops, Loop{Name: "rotate-keys", Interval: max(min(r.cfg.SessionKeyRotation/8, time.Minute), time.Second), Run: r.RotateKeys})
+	}
+	return loops
+}
+
+// RotateKeys keeps router_keys current (M2.C5, design §10.3).
+func (r *Reconciler) RotateKeys(ctx context.Context) error {
+	lead := r.cfg.KeyLead
+	if lead <= 0 {
+		lead = 2 * time.Minute // twice the routers' refresh period
+	}
+	added, deleted, err := r.cfg.Store.RotateRouterKeys(ctx, r.cfg.SessionKeyRotation, lead,
+		func(ctx context.Context) (string, []byte, error) { return keys.NewRouterKey(ctx, r.cfg.KEK) })
+	if added {
+		r.cfg.Log.InfoContext(ctx, "router key added")
+	}
+	if deleted > 0 {
+		r.cfg.Log.InfoContext(ctx, "router keys retired", "count", deleted)
+	}
+	return err
 }
 
 // Run runs every loop until ctx ends. Each loop's first pass starts at once.

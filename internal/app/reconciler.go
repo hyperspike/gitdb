@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/reconciler"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/telemetry"
@@ -53,11 +54,20 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	if err := reg.Refresh(ctx); err != nil {
 		log.WarnContext(ctx, "node registry incomplete", "err", err)
 	}
+	var kek keys.KEK
+	if cfg.PlatformKEKFile != "" {
+		if kek, err = keys.LoadFileKEK(cfg.PlatformKEKFile); err != nil {
+			return fmt.Errorf("platform KEK: %w", err)
+		}
+	} else {
+		log.WarnContext(ctx, "platform_kek_file is not set: router session keys are not rotated")
+	}
 	rec := reconciler.New(reconciler.Config{
 		Store: store.ReconcilerStore{Pool: pool}, Nodes: reg, Clock: d.Clock, Log: log, Registerer: d.Registry,
 		Quorum: cfg.WriteQuorum, ReplicationFactor: cfg.ReplicationFactor, ReplaceConcurrency: cfg.ReplaceConcurrency,
 		HealAfter: cfg.HealAfter.D(), TxnTTL: cfg.TxnTTL.D(),
 		HeartbeatTTL: cfg.HeartbeatTTL.D(), DeadAfter: cfg.DeadAfter.D(),
+		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(),
 	})
 	leader := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_reconciler_leader",
 		Help: "1 while this reconciler holds the advisory lock and runs the loops."})

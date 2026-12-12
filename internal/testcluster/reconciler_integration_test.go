@@ -3,6 +3,7 @@
 package testcluster
 
 import (
+	"context"
 	"hash/fnv"
 	"os"
 	"path/filepath"
@@ -11,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -365,4 +369,90 @@ func TestCircuitBreaker(t *testing.T) {
 	if open := c.Metric(0, "gitdb_router_breakers_open"); open != 0 {
 		t.Fatalf("%v breakers open after a successful probe", open)
 	}
+}
+
+// M2.C5: router_keys rotation in real PostgreSQL time. A new key is published lead ahead of
+// its start, starts a rotation after the previous one, and verifies for two periods; expired
+// keys are deleted.
+func TestRouterKeyRotation(t *testing.T) {
+	c := New(t, Options{})
+	kek, err := keys.LoadFileKEK(c.kekFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.ReconcilerStore{Pool: c.DB.Pool(t, "gitdb_reconciler")}
+	newKey := func(ctx context.Context) (string, []byte, error) { return keys.NewRouterKey(ctx, kek) }
+	const rotation, lead = 3 * time.Second, time.Second
+	rotate := func() (bool, int64) {
+		t.Helper()
+		added, deleted, err := s.RotateRouterKeys(tctx(t), rotation, lead, newKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return added, deleted
+	}
+	type row struct{ nb, na float64 } // seconds from now
+	rows := func() []row {
+		t.Helper()
+		rs, err := c.DB.Super.Query(tctx(t), `SELECT extract(epoch FROM not_before - now()), extract(epoch FROM not_after - now())
+			FROM router_keys ORDER BY not_before`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := pgx.CollectRows(rs, func(r pgx.CollectableRow) (row, error) {
+			var x row
+			return x, r.Scan(&x.nb, &x.na)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if added, _ := rotate(); !added {
+		t.Fatal("no first key")
+	}
+	if r := rows(); len(r) != 1 || r[0].nb < 0.5 || r[0].nb > 1.5 || r[0].na < 6.5 || r[0].na > 7.5 {
+		t.Fatalf("first key %+v, want start ≈ +1s and end ≈ +7s", r)
+	}
+	if added, _ := rotate(); added {
+		t.Fatal("second key added at once")
+	}
+	// The first key's period ends at +4s; the next is due lead before that.
+	time.Sleep(3200 * time.Millisecond)
+	if added, _ := rotate(); !added {
+		t.Fatal("no key when due")
+	}
+	r := rows()
+	// It starts at the later of one rotation after the first and lead from now (the sleep
+	// overshoots a little), so never early.
+	if len(r) != 2 || r[1].nb-r[0].nb < 2.95 || r[1].nb-r[0].nb > 3.5 || r[1].nb < 0.9 {
+		t.Fatalf("keys %+v, want the second to start one rotation after the first", r)
+	}
+	// Routers can unwrap them.
+	ks, err := store.LoadRouterKeys(tctx(t), c.DB.Pool(t, "gitdb_router"), kek)
+	if err != nil || len(ks) != 2 {
+		t.Fatalf("router loaded %d keys: %v", len(ks), err)
+	}
+	time.Sleep(time.Duration(r[0].na*float64(time.Second)) + 200*time.Millisecond)
+	if _, deleted := rotate(); deleted != 1 {
+		t.Fatalf("deleted %d expired keys, want 1", deleted)
+	}
+	// A wrapped secret copied to another kid doesn't unwrap (the AAD binds the kid).
+	if _, err := c.DB.Super.Exec(tctx(t), `INSERT INTO router_keys SELECT 'evil', secret_wrapped, not_before, not_after FROM router_keys LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LoadRouterKeys(tctx(t), c.DB.Pool(t, "gitdb_router"), kek); err == nil {
+		t.Fatal("a secret moved to another kid unwrapped")
+	}
+}
+
+// M2.C5: the reconciler publishes a key and every router loads it on its next refresh.
+func TestRoutersLoadRotatedKeys(t *testing.T) {
+	c := New(t, Options{Nodes: 1, Routers: 2, Reconciler: true})
+	eventually(t, "a router key", func() bool {
+		var n int
+		_ = c.DB.Super.QueryRow(tctx(t), `SELECT count(*) FROM router_keys`).Scan(&n)
+		return n == 1
+	})
+	tick(t, c, time.Minute, "both routers to load it", func() bool { return c.Ring(0).Len() == 1 && c.Ring(1).Len() == 1 })
 }

@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/router"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/store/db"
@@ -32,6 +34,8 @@ type RouterDeps struct {
 	Dialer transport.Dialer
 	// OnRegistry, when set, receives the router's node registry once it is populated.
 	OnRegistry func(*transport.Registry)
+	// OnRing, when set, receives the router's session key ring (platform_kek_file set).
+	OnRing func(*keys.Ring)
 	// Git is the git front door's listener; nil listens on https_listen.
 	Git net.Listener
 }
@@ -108,6 +112,20 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	if err != nil {
 		return err
 	}
+	var ring *keys.Ring
+	var kek keys.KEK
+	if cfg.PlatformKEKFile != "" {
+		if kek, err = keys.LoadFileKEK(cfg.PlatformKEKFile); err != nil {
+			return fmt.Errorf("platform KEK: %w", err)
+		}
+		ring = keys.NewRing(d.Clock)
+		_ = d.Registry.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_router_session_keys",
+			Help: "router_keys this router holds that still verify (design §10.3)."}, func() float64 { return float64(ring.Len()) }))
+		refreshRing(ctx, log, pool, kek, ring)
+		if d.OnRing != nil {
+			d.OnRing(ring)
+		}
+	}
 	gitLis := d.Git
 	if gitLis == nil {
 		if gitLis, err = net.Listen("tcp", cfg.HTTPSListen); err != nil {
@@ -150,6 +168,20 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 			}
 		}
 	})
+	if ring != nil {
+		g.Go(func() error {
+			t := d.Clock.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-gctx.Done():
+					return nil
+				case <-t.Chan():
+					refreshRing(gctx, log, pool, kek, ring)
+				}
+			}
+		})
+	}
 	h.ready.Store(true)
 	d.Ready()
 	err = g.Wait()
@@ -189,4 +221,17 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	}))
 	mux.Handle("/", git)
 	return mux, nil
+}
+
+// refreshRing reloads router_keys into ring (M2.C5). On failure the ring keeps its keys: they
+// stay valid until their not_after, which is a rotation period away.
+func refreshRing(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool, kek keys.KEK, ring *keys.Ring) {
+	ks, err := store.LoadRouterKeys(ctx, pool, kek)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.WarnContext(ctx, "router keys refresh", "err", err)
+		}
+		return
+	}
+	ring.Set(ks)
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/invariant"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/store/pgtest"
 	"github.com/hyperspike/gitdb/internal/telemetry"
@@ -68,6 +70,8 @@ type Cluster struct {
 	gitURLs     []string
 	metricsURLs []string
 	reconciler  *proc
+	rings       []*keys.Ring
+	kekFile     string
 }
 
 type proc struct {
@@ -98,6 +102,10 @@ func New(t testing.TB, o Options) *Cluster {
 	c := &Cluster{
 		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClockAt(time.Now()), faults: faulty.New(),
 		logs: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
+	}
+	c.kekFile = filepath.Join(t.TempDir(), "platform.kek")
+	if err := keys.GenerateFileKEK(c.kekFile); err != nil {
+		t.Fatal(err)
 	}
 	c.recordHistory()
 	failpoint.Reset()
@@ -281,21 +289,25 @@ func (c *Cluster) startRouter() {
 	c.t.Helper()
 	i := len(c.routers)
 	var cfg config.Router
-	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1))
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1),
+		"GITDB_PLATFORM_KEK_FILE="+c.kekFile)
 	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))
 	var reg *transport.Registry
+	var ring *keys.Ring
 	gitLis, httpLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunRouter(ctx, cfg, app.RouterDeps{
 			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: httpLis, Ready: ready},
 			Dialer:     dialer,
 			OnRegistry: func(r *transport.Registry) { reg = r },
+			OnRing:     func(r *keys.Ring) { ring = r },
 			Git:        gitLis,
 		})
 	})
 	c.mu.Lock()
 	c.routers = append(c.routers, p)
 	c.registries = append(c.registries, reg)
+	c.rings = append(c.rings, ring)
 	c.gitURLs = append(c.gitURLs, "http://"+gitLis.Addr().String())
 	c.metricsURLs = append(c.metricsURLs, "http://"+httpLis.Addr().String()+"/metrics")
 	c.mu.Unlock()
@@ -304,7 +316,8 @@ func (c *Cluster) startRouter() {
 func (c *Cluster) startReconciler() {
 	c.t.Helper()
 	var cfg config.Reconciler
-	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=rc1")
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=rc1",
+		"GITDB_PLATFORM_KEK_FILE="+c.kekFile)
 	c.reconciler = c.start(func(ctx context.Context, ready func()) error {
 		return app.RunReconciler(ctx, cfg, app.ReconcilerDeps{
 			Deps:   app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", "rc1"), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
@@ -580,4 +593,11 @@ func (l localNodes) Closure(ctx context.Context, nodeID string, repo int64, tips
 		return fmt.Errorf("%w: %s", invariant.ErrMissing, strings.TrimSpace(ge.Stderr))
 	}
 	return err
+}
+
+// Ring is router r's session key ring.
+func (c *Cluster) Ring(r int) *keys.Ring {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rings[r]
 }

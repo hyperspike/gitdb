@@ -41,4 +41,9 @@ issue postgres postgres pg1 pg2 toxiproxy
 for n in node1 node2 node3; do
 	issue "pg-node_$n" "node_$n"
 done
+# The platform KEK that wraps router_keys (design §11.8, M2.C5). A key file is for development
+# only; production uses Transit or KMS.
+if [ ! -f platform.kek ]; then
+	printf 'v1 %s\n' "$(openssl rand -base64 32)" > platform.kek
+fi
 echo "dev certificates in $out"

@@ -159,6 +159,7 @@ services:
     environment:
       <<: *common-env
       GITDB_INSTANCE: router1
+      GITDB_PLATFORM_KEK_FILE: /certs/platform.kek
       GITDB_PG_DSN: postgres://gitdb_router:dev@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem
       GITDB_TLS_CERT_FILE: /certs/router.pem
       GITDB_TLS_KEY_FILE: /certs/router-key.pem
@@ -178,6 +179,7 @@ services:
     environment:
       <<: *common-env
       GITDB_INSTANCE: reconciler1
+      GITDB_PLATFORM_KEK_FILE: /certs/platform.kek
       GITDB_PG_DSN: postgres://gitdb_reconciler:dev@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem
       GITDB_TLS_CERT_FILE: /certs/reconciler.pem
       GITDB_TLS_KEY_FILE: /certs/reconciler-key.pem

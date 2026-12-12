@@ -127,7 +127,9 @@ type Router struct {
 	DrainTimeout Duration `key:"drain_timeout" design:"drain_timeout"`
 	ReadyPGGrace Duration `key:"ready_pg_grace" design:"ready_pg_grace"`
 
-	SessionTokenTTL      Duration `key:"session_token_ttl" design:"session_token_ttl"`
+	SessionTokenTTL Duration `key:"session_token_ttl" design:"session_token_ttl"`
+	// PlatformKEKFile unwraps router_keys (design §11.8); unset, the router has no session keys.
+	PlatformKEKFile      string   `key:"platform_kek_file" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
 	AuthzCacheTTL        Duration `key:"authz_cache_ttl" design:"authz_cache_ttl"`
 	SessionTTL           Duration `key:"session_ttl" design:"session_ttl"`
 	TokenMaxTTL          Duration `key:"token_max_ttl" design:"token_max_ttl"`
@@ -182,6 +184,8 @@ type Reconciler struct {
 	ControlRPCTimeout  Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
 	ReconnectMax       Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	SessionKeyRotation Duration `key:"session_key_rotation" design:"session_key_rotation"`
+	// PlatformKEKFile wraps router_keys (design §11.8); unset, keys are not rotated.
+	PlatformKEKFile    string   `key:"platform_kek_file" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
 	HostkeyOverlap     Duration `key:"hostkey_overlap" design:"hostkey_overlap"`
 	KEKRotation        Duration `key:"kek_rotation" design:"kek_rotation"`
 	BackupInterval     Duration `key:"backup_interval" design:"backup_interval"`

@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1–C4, L1–L4, P1 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1–C5, L1–L4, P1 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -60,6 +60,12 @@ Status: **In progress** (C1–C4, L1–L4, P1 done) · Plan: [plan.md §5](../pl
 **Deps:** M2.C1
 
 - Add a `router_keys` entry (wrapped by the platform KEK, design §11.8) every `session_key_rotation`, keep the previous one valid for one period, and delete expired keys. Routers refresh their cached keys every minute (design §10.3).
+
+*As built (C5):*
+- **Reconciler.** The `rotate-keys` loop (`store.RotateRouterKeys`, under an advisory xact lock, in PG time) deletes expired keys. When the newest key's period will end within the lead (2m), it adds the next key, which starts at the later of the end of that period and now plus the lead, and verifies for two periods. Secrets are 256-bit and wrapped by the platform KEK, with the kid in the AAD.
+- **Routers.** Each router loads a `keys.Ring` at start and every minute (`gitdb_router_session_keys`). `Ring.Sign` and `Ring.Verify` implement the token: claims for repo, principal, generation and expiry, plus kid and HMAC-SHA256.
+- **Configuration.** `platform_kek_file` on routers and the reconciler. Compose generates one in `dev-certs.sh`. Without it, keys are not rotated, with a warning.
+- **Not done: tokens aren't issued to clients yet.** As M1 noted, they are a locality optimisation, not needed for correctness, and stock git has no way to carry one between stateless requests unless cookies are configured. F29 is therefore tested at the ring level: `TestRingRotation` covers a token signed before a rotation verifying after it, expiry, and forgery, and `TestRingRetiredKey` covers retired keys. `TestRouterKeyRotation` covers the timing in real PG and the AAD binding, and `TestRoutersLoadRotatedKeys` covers the wiring.
 
 ### Liveness
 
