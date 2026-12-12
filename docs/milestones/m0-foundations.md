@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.8, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **In progress** (M0.1–M0.9, M0.14 done) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -122,6 +122,8 @@ Ported from `spike/router-tee/go` and hardened:
 **Deps:** M0.6
 
 - `internal/transport/faulty`: a `NodeClient` decorator. For each node and RPC it can drop (return `Unavailable`), delay, duplicate (send twice, return the first result), hold (stall until released) and reorder (queue calls and release them in a chosen order). Rules can be changed while a test runs.
+
+*As built:* `faulty.New()` returns a rule set. `Wrap(client)` and `Dialer(d)` apply it. Rules are keyed by node and method (`faulty.Any` for every method). `Partition`/`Heal` drop or restore every call to a node. Holding and reordering are one mechanism: `Hold` queues calls, `WaitHeld` waits until n are queued, and `Release(node, method, order...)` releases them one at a time, each finishing before the next starts. `Duplicate` applies to control calls only. A stream's rule applies when it opens. Faults inside a stream come from failpoints (`node/bulk-rpc`) and toxiproxy in e2e.
 
 ### M0.10 Test cluster harness
 
