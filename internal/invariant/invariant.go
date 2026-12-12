@@ -68,6 +68,10 @@ type Env struct {
 	// History returns the recorded applied_generation transitions, for I4. The test cluster
 	// records them with a trigger; nil skips the check.
 	History func(context.Context) ([]Transition, error)
+	// Nodes reads replicas' repos for I1 and I2; nil skips both.
+	Nodes Nodes
+	// Quorum is write_quorum, for I1; 0 means 2.
+	Quorum int
 }
 
 // Check is one pluggable check.
@@ -76,9 +80,8 @@ type Check struct {
 	Run  func(context.Context, Env) ([]Violation, error)
 }
 
-// Default is every check M0 knows. The I2 ref comparison and the I1 object walk arrive in M1,
-// once nodes hold real repos.
-var Default = []Check{Generations, StuckTxns, AppliedMonotonic}
+// Default is every check. I1 and I2 run only when Env.Nodes is set.
+var Default = []Check{Generations, StuckTxns, AppliedMonotonic, LocalRefs, ObjectsOnQuorum}
 
 // Run runs checks (Default if none) and collects every violation. An error means a check
 // couldn't run, not that an invariant failed.

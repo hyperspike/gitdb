@@ -12,9 +12,16 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/hyperspike/gitdb/internal/app"
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/invariant"
 	"github.com/hyperspike/gitdb/internal/store"
+	"github.com/hyperspike/gitdb/internal/telemetry"
+	"github.com/hyperspike/gitdb/internal/transport"
 )
 
 const usage = `usage: gitdb-admin <command> [flags]
@@ -25,7 +32,10 @@ commands:
   bootstrap        create the first site admin and print a token for them, once
                    flags: --name <login> (required)  --ttl <duration> (default 90d)
   check            run the invariant checker (run as gitdb_reconciler); exits 1 on a violation
-                   flags: --repo <id>  --txn-ttl <duration>  --full (object walk, from M1)
+                   flags: --repo <id>  --txn-ttl <duration>
+                          --full  also compare each replica's refs with PostgreSQL (I2) and
+                                  fetch to prove objects are on a quorum (I1); dials the nodes
+                                  with the GITDB_TLS_* settings, like the reconciler
 
 The database is given by --dsn or GITDB_ADMIN_DSN.
 `
@@ -105,7 +115,7 @@ func check(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	dsn := fs.String("dsn", os.Getenv("GITDB_ADMIN_DSN"), "PostgreSQL DSN (gitdb_reconciler)")
 	repo := fs.Int64("repo", 0, "check only this repo id")
-	full := fs.Bool("full", false, "also walk objects on every replica (I1; from M1)")
+	full := fs.Bool("full", false, "also check every replica's refs and objects (I1, I2)")
 	ttl, _ := config.ParseDuration(config.Defaults["txn_ttl"])
 	fs.Func("txn-ttl", "transactions open longer than this are stuck (default "+ttl.String()+")", func(s string) error {
 		v, err := config.ParseDuration(s)
@@ -118,15 +128,21 @@ func check(ctx context.Context, args []string, out io.Writer) error {
 	if *dsn == "" {
 		return errors.New("no database: set --dsn or GITDB_ADMIN_DSN")
 	}
-	if *full {
-		return errors.New("check --full needs nodes holding real repos, which arrive in M1")
-	}
 	pool, err := store.Open(ctx, *dsn)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	r, err := invariant.Run(ctx, invariant.Env{DB: pool, TxnTTL: ttl.D(), Repo: *repo})
+	env := invariant.Env{DB: pool, TxnTTL: ttl.D(), Repo: *repo}
+	if *full {
+		nodes, closeNodes, err := remoteNodes(ctx, *dsn, pool)
+		if err != nil {
+			return err
+		}
+		defer closeNodes()
+		env.Nodes = nodes
+	}
+	r, err := invariant.Run(ctx, env)
 	if err != nil {
 		return err
 	}
@@ -164,4 +180,35 @@ func bootstrap(ctx context.Context, args []string, out io.Writer) error {
 	}
 	_, err = fmt.Fprintf(out, "created site admin %q. Their token, shown only now:\n\n%s\n", *name, tok)
 	return err
+}
+
+// remoteNodes dials every node the way the reconciler does, for check --full.
+func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant.Nodes, func(), error) {
+	var cfg config.Reconciler
+	if err := config.Load("gitdb-admin", &cfg, config.Options{Environ: append(os.Environ(), "GITDB_PG_DSN="+dsn)}); err != nil {
+		return nil, nil, err
+	}
+	rpc := telemetry.NewRPCMetrics(prometheus.NewRegistry(), "client")
+	dialer, err := app.RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), 0, 0, rpc)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg := transport.NewRegistry(app.NodeSource(pool), dialer)
+	if err := reg.Refresh(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "gitdb-admin: some nodes unreachable (their replicas are skipped):", err)
+	}
+	git, err := gitexec.New(ctx, gitexec.Options{})
+	if err != nil {
+		_ = reg.Close()
+		return nil, nil, err
+	}
+	scratch, err := os.MkdirTemp("", "gitdb-check-")
+	if err != nil {
+		_ = reg.Close()
+		return nil, nil, err
+	}
+	return invariant.Remote{Nodes: reg, Git: git, Scratch: scratch}, func() {
+		_ = reg.Close()
+		_ = os.RemoveAll(scratch)
+	}, nil
 }

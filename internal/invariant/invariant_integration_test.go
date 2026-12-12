@@ -77,3 +77,78 @@ func TestChecks(t *testing.T) {
 		t.Errorf("scoped to repo 1: %s, %v", r, err)
 	}
 }
+
+// fakeNodes serves I1/I2 from maps: refs per node, and the nodes missing objects.
+type fakeNodes struct {
+	refs    map[string]map[string]string
+	missing map[string]bool
+	down    map[string]bool
+}
+
+func (f fakeNodes) Refs(_ context.Context, node string, _ int64) (map[string]string, error) {
+	if f.down[node] {
+		return nil, invariant.ErrUnavailable
+	}
+	return f.refs[node], nil
+}
+
+func (f fakeNodes) Closure(_ context.Context, node string, _ int64, _ []string) error {
+	switch {
+	case f.down[node]:
+		return invariant.ErrUnavailable
+	case f.missing[node]:
+		return invariant.ErrMissing
+	}
+	return nil
+}
+
+func oid(c string) string { return strings.Repeat(c, 40) }
+
+// I2 rewinds PostgreSQL's refs through ref_log to each replica's applied_generation; I1 counts
+// replicas holding every reachable object.
+func TestReplicaChecks(t *testing.T) {
+	d := srv.NewDB(t)
+	ctx := context.Background()
+	exec(t, d, `INSERT INTO orgs (id, name) VALUES (1, 'a')`)
+	exec(t, d, `INSERT INTO principals (id, kind, name) VALUES (1, 'user', 'u')`)
+	exec(t, d, `INSERT INTO repos (id, org_id, path, generation) VALUES (1, 1, 'a/x', 3)`)
+	exec(t, d, `INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes)
+	            VALUES ('n1','c','b','active',now(),1), ('n2','c','b','active',now(),1), ('n3','c','b','active',now(),1)`)
+	exec(t, d, `INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES (1,'n1','healthy',3), (1,'n2','healthy',2), (1,'n3','healthy',0)`)
+	// gen 1: create main=a; gen 2: create dev=b; gen 3: main a->c, delete dev.
+	exec(t, d, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, auth_method) VALUES
+		(1, 1, 1, gen_random_uuid(), '[{"name":"refs/heads/main","new":"`+oid("a")+`"}]', 1, 'token'),
+		(1, 1, 2, gen_random_uuid(), '[{"name":"refs/heads/dev","new":"`+oid("b")+`"}]', 1, 'token'),
+		(1, 1, 3, gen_random_uuid(), '[{"name":"refs/heads/main","old":"`+oid("a")+`","new":"`+oid("c")+`"},{"name":"refs/heads/dev","old":"`+oid("b")+`"}]', 1, 'token')`)
+	exec(t, d, `INSERT INTO refs (repo_id, org_id, name, target) VALUES (1, 1, 'refs/heads/main', decode('`+oid("c")+`', 'hex'))`)
+
+	nodes := fakeNodes{refs: map[string]map[string]string{
+		"n1": {"refs/heads/main": oid("c")},
+		"n2": {"refs/heads/main": oid("a"), "refs/heads/dev": oid("b")},
+		"n3": {},
+	}, missing: map[string]bool{"n3": true}, down: map[string]bool{}}
+	env := invariant.Env{DB: d.Pool(t, "gitdb_reconciler"), TxnTTL: time.Hour, Nodes: nodes}
+	r, err := invariant.Run(ctx, env, invariant.LocalRefs, invariant.ObjectsOnQuorum)
+	if err != nil || !r.OK() {
+		t.Fatalf("consistent replicas: %s, %v", r, err)
+	}
+
+	// n2's dev points elsewhere; only n1 holds the objects.
+	nodes.refs["n2"]["refs/heads/dev"] = oid("d")
+	nodes.missing["n2"] = true
+	r, err = invariant.Run(ctx, env, invariant.LocalRefs, invariant.ObjectsOnQuorum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Violations) != 2 || r.Violations[0].Check != "I2-local-refs" || r.Violations[0].Node != "n2" ||
+		!strings.Contains(r.Violations[0].Evidence, "refs/heads/dev") || r.Violations[1].Check != "I1-objects-on-quorum" {
+		t.Fatalf("violations:\n%s", r)
+	}
+
+	// With n2 unreachable, neither check can condemn it.
+	nodes.down["n2"] = true
+	r, err = invariant.Run(ctx, env, invariant.LocalRefs, invariant.ObjectsOnQuorum)
+	if err != nil || !r.OK() {
+		t.Fatalf("n2 down: %s, %v", r, err)
+	}
+}

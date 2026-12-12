@@ -21,6 +21,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/app"
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/invariant"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/store/pgtest"
@@ -432,7 +433,16 @@ func (c *Cluster) Check(t testing.TB) {
 	defer cancel()
 	var cfg config.Reconciler
 	c.loadConfig(&cfg, "GITDB_PG_DSN=unused")
-	r, err := invariant.Run(ctx, invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history})
+	env := invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history}
+	if !c.opts.StubNodes {
+		git, err := gitexec.New(ctx, gitexec.Options{Home: t.TempDir()})
+		if err != nil {
+			t.Errorf("invariant checker: %v", err)
+			return
+		}
+		env.Nodes = localNodes{c: c, git: git}
+	}
+	r, err := invariant.Run(ctx, env)
 	if err != nil {
 		t.Errorf("invariant checker: %v", err)
 		return
@@ -517,4 +527,50 @@ func (c *Cluster) DataDir(id transport.NodeID) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.nodes[id].dataDir
+}
+
+// localNodes is invariant.Nodes over the nodes' data directories, read with git directly.
+type localNodes struct {
+	c   *Cluster
+	git *gitexec.Runner
+}
+
+func (l localNodes) dir(id string, repo int64) (string, error) {
+	l.c.mu.Lock()
+	n, ok := l.c.nodes[transport.NodeID(id)]
+	l.c.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("%w: no node %s", invariant.ErrUnavailable, id)
+	}
+	return node.RepoPath(n.dataDir, transport.RepoID(repo)), nil
+}
+
+func (l localNodes) Refs(ctx context.Context, nodeID string, repo int64) (map[string]string, error) {
+	d, err := l.dir(nodeID, repo)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := l.git.ForEachRef(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(refs))
+	for _, r := range refs {
+		out[r.Name] = r.OID
+	}
+	return out, nil
+}
+
+func (l localNodes) Closure(ctx context.Context, nodeID string, repo int64, tips []string) error {
+	d, err := l.dir(nodeID, repo)
+	if err != nil {
+		return err
+	}
+	err = l.git.Run(ctx, gitexec.Cmd{Dir: d, Stdin: strings.NewReader(strings.Join(tips, "\n") + "\n"),
+		Args: []string{"rev-list", "--objects", "--stdin", "--quiet"}})
+	var ge *gitexec.Error
+	if errors.As(err, &ge) {
+		return fmt.Errorf("%w: %s", invariant.ErrMissing, strings.TrimSpace(ge.Stderr))
+	}
+	return err
 }

@@ -1,6 +1,6 @@
 # M1 — Push and fetch over HTTPS
 
-Status: **In progress** (N1–N6, R1–R6, I1–I3 and T4 done; next T1–T3, T5, T6, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
+Status: **In progress** (N1–N6, R1–R6, I1–I3, T4–T6 done; next T1–T3, first numbers) · Plan: [plan.md §5](../plan.md#m1--push-and-fetch-over-https) · Previous: [M0](m0-foundations.md) · Next: [M2](m2-failure-handling.md)
 
 **Goal:** a real `git` client can create, push to, clone and fetch from a repo on a 3-node cluster over HTTPS, with correct concurrency (linearizable refs, read-your-writes), before any failure recovery exists. Crash recovery is M2. In M1 a failure may leave work for the reconciler, but must never break an invariant.
 
@@ -230,9 +230,20 @@ Each scenario runs against compose with each client from plan §4.7:
 - Negative tests run as each database role (design §11.7): a cross-org read returns 0 rows, a cross-org write errors, and a missing org context fails closed. They also cover `SELECT … FOR UPDATE` and `INSERT … ON CONFLICT DO UPDATE` under the policies, both of which the §4.1 CAS uses.
 - **F33:** a failpoint drops the org context before the CAS. The push fails as an internal error, and no ref changes.
 
+*As built (T6):* `internal/store/tenant_integration_test.go`. Under org B's context, the router reads 0 of org A's rows in every fenced table, updates 0, and gets `42501` inserting into org A. `FOR UPDATE` on org A's repo locks nothing. `INSERT … ON CONFLICT DO UPDATE` onto org A's existing ref fails whichever `org_id` it claims, and the ref is unchanged. `admin_create_repo` across orgs fails closed. The CAS run under the wrong org returns `ErrNoOrgContext` (F33 at the store level).
+
+The other roles are covered too. A node can't read `refs`, `txns`, `credentials` or `grants`, and can't write `refs`, `repos` or `ref_log`. It does read `repos` across orgs, by design. The reconciler can't write `refs`. Backup can't write at all. The router can't touch `credentials`, `grants` or `principals` except through the definer functions. M0's tests already cover a missing org context and the org fence.
+
 #### M1.T5 Invariant checker, complete for M1
 
 - Add I2 (local refs equal PG refs at `applied_generation`, read with `for-each-ref` on each node) and I1 (objects reachable from PG refs present on ≥ Q replicas, through `cat-file --batch-check`).
+
+*As built (T5):* `invariant.LocalRefs` (I2) and `invariant.ObjectsOnQuorum` (I1) are in the default set. They run when `Env.Nodes` is set.
+- **I2** rewinds PG's refs through `ref_log` to each healthy replica's `applied_generation` and diffs them against the replica's refs. If the replica applied while it was being read, it is read again.
+- **I1** needs `write_quorum` healthy replicas to hold every object reachable from PG's refs.
+- **Unreachable nodes** are skipped rather than failed.
+- **Two `Nodes` implementations.** The test cluster's reads node disks with `for-each-ref` and `rev-list --objects`, and every cluster test now ends with I1 and I2. `invariant.Remote`, behind `gitdb-admin check --full`, works over `UploadPack`. Refs come from the v0 advertisement. Closure is proved by fetching a full pack for PG's tips into a scratch repo, then `index-pack --strict` and `rev-list --objects` there. A replica missing an object can't serve that pack.
+- **Tests.** `TestReplicaChecks` uses fake nodes, and `TestInvariantsOverRPC` uses real nodes with deleted packs and a moved ref.
 
 ---
 

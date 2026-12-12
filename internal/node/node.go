@@ -91,6 +91,11 @@ func (n *Node) RepoDir(repo transport.RepoID) string {
 	return filepath.Join(n.repos, fmt.Sprintf("%02x", uint64(repo)%256), fmt.Sprintf("%d.git", repo)) // #nosec G115 -- ids are positive
 }
 
+// RepoPath is where a node with dataDir keeps repo, for tools that read a node's disk.
+func RepoPath(dataDir string, repo transport.RepoID) string {
+	return (&Node{repos: filepath.Join(dataDir, "repos")}).RepoDir(repo)
+}
+
 func (n *Node) txDir(tx transport.TxID) string { return filepath.Join(n.incoming, tx.String()) }
 
 func (n *Node) inject(ctx context.Context, bulk bool) error {
