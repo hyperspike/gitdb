@@ -1,0 +1,432 @@
+package router
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/pktline"
+	"github.com/hyperspike/gitdb/internal/tee"
+	"github.com/hyperspike/gitdb/internal/telemetry"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+func telemetryTx(ctx context.Context, tx transport.TxID) context.Context {
+	return telemetry.WithTxID(ctx, tx.String())
+}
+
+// Messages shown to the git client. Retryable failures say so (M1.R4).
+const (
+	msgRetry       = "gitdb: temporarily unable to replicate, retry the push"
+	msgFetchFirst  = "fetch first"
+	msgStale       = "stale info"
+	msgAtomic      = "atomic push failure"
+	msgForbidden   = "permission denied"
+	msgReadOnly    = "gitdb: repository is read-only"
+	msgInternal    = "gitdb: internal error, retry the push"
+	msgHook        = "gitdb: rejected by policy"
+	msgDeleteFirst = "deletion of the current branch prohibited"
+)
+
+// pushResult is what the client is told.
+type pushResult struct {
+	unpack string // "" for ok
+	cmds   []*command
+}
+
+// progress writes side-band progress lines unless the client asked for quiet.
+type progress struct {
+	w *pktline.Writer
+}
+
+func (p *progress) printf(format string, args ...any) {
+	if p == nil || p.w == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(pktline.NewSideband(p.w, pktline.BandProgress), format, args...)
+}
+
+// push runs the write path for one receive-pack request (design §5.1 steps 1–9).
+func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pushRequest, prog *progress) pushResult {
+	res := pushResult{cmds: req.Commands}
+	atomic := req.Caps.Has("atomic")
+	failAll := func(msg string) pushResult {
+		for _, c := range res.cmds {
+			if c.Result == "" {
+				c.Result = msg
+			}
+		}
+		return res
+	}
+
+	// Step 2: checks that need only the commands, before any pack bytes are teed.
+	gen, refs, err := r.cfg.Store.Refs(ctx, repo)
+	if err != nil {
+		r.cfg.Log.ErrorContext(ctx, "push: read refs", "err", err)
+		return failAll(msgInternal)
+	}
+	current := make(map[string][]byte, len(refs))
+	for _, ref := range refs {
+		current[ref.Name] = ref.Target
+	}
+	for _, c := range req.Commands {
+		switch {
+		case checkRefName(c.Name) != nil:
+			c.Result = "funny refname"
+		case isZeroID(c.Old) && isZeroID(c.New):
+			c.Result = "funny refname"
+		case !bytes.Equal(current[c.Name], nilIfZero(c.Old)):
+			c.Result = msgFetchFirst
+		case c.isDelete() && c.Name == repo.Head:
+			c.Result = msgDeleteFirst
+		}
+	}
+	live := slices.DeleteFunc(slices.Clone(req.Commands), func(c *command) bool { return c.Result != "" })
+	if len(live) == 0 || (atomic && len(live) != len(req.Commands)) {
+		if atomic {
+			return failAll(msgAtomic)
+		}
+		return res
+	}
+	if repo.ReadOnly {
+		return failAll(msgReadOnly)
+	}
+
+	// Step 1: admission. Q current replicas, then the txns row.
+	start := r.cfg.Clock.Now()
+	pgGen, replicas, err := r.cfg.Store.Replicas(ctx, repo)
+	if err != nil {
+		r.cfg.Log.ErrorContext(ctx, "push: read replicas", "err", err)
+		return failAll(msgInternal)
+	}
+	if pgGen != gen {
+		// Someone committed between our ref read and now; the client must fetch first.
+		return failAll(msgFetchFirst)
+	}
+	cur := r.currentReplicas(replicas, gen)
+	q := r.cfg.WriteQuorum
+	if len(cur) < q {
+		r.m.pushes.WithLabelValues("no_quorum").Inc()
+		return failAll(fmt.Sprintf("%s (%d of %d replicas current, %d needed)", msgRetry, len(cur), len(replicas), q))
+	}
+	tx, err := newTxID()
+	if err != nil {
+		return failAll(msgInternal)
+	}
+	if err := r.cfg.Store.BeginTxn(ctx, repo, tx, r.cfg.ID, gen); err != nil {
+		r.cfg.Log.ErrorContext(ctx, "push: begin txn", "err", err)
+		return failAll(msgInternal)
+	}
+	ctx = telemetryTx(ctx, tx)
+	committed := false
+	var opened []transport.NodeClient
+	defer func() {
+		if committed {
+			return
+		}
+		r.abort(ctx, repo, tx, opened)
+	}()
+
+	// Step 3–4: tee the pack to every current replica's Prepare.
+	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePrepare); err != nil {
+		return failAll(msgRetry)
+	}
+	cmds := make([]transport.Command, len(live))
+	for i, c := range live {
+		cmds[i] = transport.Command{Name: c.Name, Old: c.Old, New: c.New}
+	}
+	hdr := transport.PrepareHeader{Repo: repo.ID, Tx: tx, Commands: cmds, ObjectFormat: repo.ObjectFormat, MaxInputSize: r.cfg.MaxPackInputSize}
+	var teeReps []tee.Replica
+	for _, rep := range cur {
+		cl, err := r.cfg.Nodes.Get(rep.Node)
+		if err != nil {
+			continue
+		}
+		w, err := cl.Prepare(ctx, hdr)
+		if err != nil {
+			r.cfg.Log.WarnContext(ctx, "push: open prepare", "node", rep.Node, "err", err)
+			continue
+		}
+		opened = append(opened, cl)
+		teeReps = append(teeReps, tee.Replica{ID: rep.Node, W: w})
+	}
+	if len(teeReps) < q {
+		for _, tr := range teeReps {
+			tr.W.Abort()
+		}
+		return failAll(msgRetry)
+	}
+	pack := req.Pack
+	if allDeletes(live) {
+		pack = bytes.NewReader(nil)
+	}
+	teeRes, err := r.cfg.Tee.Run(ctx, pack, teeReps, q)
+	r.observe("prepare", start)
+	if err != nil || teeRes.Prepared < q {
+		if rejectedByAll(teeRes) {
+			r.m.pushes.WithLabelValues("bad_pack").Inc()
+			res.unpack = "index-pack failed"
+			return failAll("unpacker error")
+		}
+		r.cfg.Log.WarnContext(ctx, "push: prepare quorum not reached", "prepared", teeRes.Prepared, "err", err)
+		r.m.pushes.WithLabelValues("prepare_failed").Inc()
+		if errors.Is(err, tee.ErrAdmission) {
+			return failAll(msgRetry + " (router busy)")
+		}
+		return failAll(msgRetry)
+	}
+	var prepared []transport.NodeID
+	for _, rr := range teeRes.Replicas {
+		if rr.OK() {
+			prepared = append(prepared, rr.ID)
+		}
+	}
+	prog.printf("gitdb: replicated %d/%d (%s)\n", len(prepared), len(cur), mib(teeRes.Size))
+	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPrepared); err != nil {
+		return failAll(msgRetry)
+	}
+
+	// Step 5: policy hooks on the first prepared replica, one retry on another.
+	if rej := r.runHooks(ctx, repo, tx, cmds, req.Options, prepared); rej != "" {
+		r.m.pushes.WithLabelValues("hook_rejected").Inc()
+		if rej == msgRetry {
+			return failAll(msgRetry)
+		}
+		return failAll(rej)
+	}
+
+	// Step 6: promote; Q must report PROMOTED.
+	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePromote); err != nil {
+		return failAll(msgRetry)
+	}
+	pstart := r.cfg.Clock.Now()
+	promoted := r.fanOut(ctx, prepared, func(ctx context.Context, cl transport.NodeClient) error {
+		return cl.Promote(ctx, repo.ID, tx)
+	})
+	r.observe("promote", pstart)
+	if len(promoted) < q {
+		r.m.pushes.WithLabelValues("promote_failed").Inc()
+		return failAll(msgRetry)
+	}
+	if err := r.cfg.Store.MarkPromoted(ctx, repo, tx, promoted); err != nil {
+		r.cfg.Log.ErrorContext(ctx, "push: mark promoted", "err", err)
+		return failAll(msgInternal)
+	}
+	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPromote); err != nil {
+		return failAll(msgRetry)
+	}
+
+	// Step 7: the single commit point.
+	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforeCommit); err != nil {
+		return failAll(msgRetry)
+	}
+	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic}
+	for _, c := range live {
+		creq.Commands = append(creq.Commands, CommitCommand{Name: c.Name, Old: nilIfZero(c.Old), New: nilIfZero(c.New)})
+	}
+	cstart := r.cfg.Clock.Now()
+	// Past promote, a client hanging up must not leave the commit's outcome undecided: the
+	// commit runs to completion on its own deadline.
+	cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.scoped(ctx)), 30*time.Second)
+	cres, err := r.cfg.Store.Commit(cctx, creq)
+	ccancel()
+	r.observe("commit", cstart)
+	switch {
+	case errors.Is(err, ErrForbidden):
+		return failAll(msgForbidden)
+	case errors.Is(err, ErrReadOnly):
+		return failAll(msgReadOnly)
+	case err != nil:
+		// Includes ErrNoOrgContext (F33): internal, never "stale".
+		r.cfg.Log.ErrorContext(ctx, "push: commit", "err", err)
+		r.m.pushes.WithLabelValues("commit_failed").Inc()
+		return failAll(msgInternal)
+	}
+	committed = true // from here the txn row is final; promoted objects stay either way
+	for i, c := range live {
+		if cres.Stale[i] {
+			c.Result = msgStale
+		}
+	}
+	if cres.Generation == 0 {
+		r.abortNodes(ctx, repo, tx, opened) // nothing committed: drop the quarantines
+		if atomic {
+			return failAll(msgAtomic)
+		}
+		return res
+	}
+	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterCommit); err != nil {
+		// Committed: the push is durable even though this router stops here (F6, F7).
+		return res
+	}
+
+	// Step 8–9: Apply on the promoted replicas; reply after the first success or
+	// apply_timeout, whichever comes first. The push is durable either way.
+	astart := r.cfg.Clock.Now()
+	r.apply(ctx, repo, cres.Generation, promoted)
+	r.observe("apply", astart)
+	_ = failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterApply)
+	r.m.pushes.WithLabelValues("ok").Inc()
+	r.observe("total", start)
+	return res
+}
+
+func nilIfZero(b []byte) []byte {
+	if isZeroID(b) {
+		return nil
+	}
+	return b
+}
+
+func allDeletes(cmds []*command) bool {
+	for _, c := range cmds {
+		if !c.isDelete() {
+			return false
+		}
+	}
+	return true
+}
+
+// rejectedByAll reports whether every replica that answered rejected the input as invalid,
+// which means the pack itself is bad rather than the cluster being unhealthy.
+func rejectedByAll(res tee.Result) bool {
+	n := 0
+	for _, rr := range res.Replicas {
+		if rr.Err == nil {
+			return false
+		}
+		if errors.Is(rr.Err, transport.ErrRejected) {
+			n++
+		}
+	}
+	return n > 0 && n == len(res.Replicas)
+}
+
+// currentReplicas are the replicas that may take part in a write or serve a fresh read:
+// healthy, at gen, on an active node with a fresh heartbeat.
+func (r *Router) currentReplicas(reps []Replica, gen transport.Generation) []Replica {
+	var out []Replica
+	for _, rep := range reps {
+		if rep.State == "healthy" && rep.Applied == gen && r.live(rep) {
+			out = append(out, rep)
+		}
+	}
+	return out
+}
+
+func (r *Router) live(rep Replica) bool {
+	return rep.NodeState == "active" && (r.cfg.HeartbeatTTL <= 0 || r.cfg.Clock.Since(rep.LastHeartbeat) <= r.cfg.HeartbeatTTL)
+}
+
+// fanOut calls fn on each node in parallel and returns the nodes where it succeeded, in the
+// order given.
+func (r *Router) fanOut(ctx context.Context, nodes []transport.NodeID, fn func(context.Context, transport.NodeClient) error) []transport.NodeID {
+	ok := make([]bool, len(nodes))
+	var wg sync.WaitGroup
+	for i, id := range nodes {
+		cl, err := r.cfg.Nodes.Get(id)
+		if err != nil {
+			continue
+		}
+		wg.Go(func() {
+			if err := fn(ctx, cl); err != nil {
+				r.cfg.Log.WarnContext(ctx, "push: node call failed", "node", id, "err", err)
+				return
+			}
+			ok[i] = true
+		})
+	}
+	wg.Wait()
+	var out []transport.NodeID
+	for i, id := range nodes {
+		if ok[i] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// runHooks asks one prepared replica to run policy hooks (design §5.1 step 5). It returns ""
+// to accept, msgRetry when no replica could run them, or the rejection message.
+func (r *Router) runHooks(ctx context.Context, repo Repo, tx transport.TxID, cmds []transport.Command, _ []string, prepared []transport.NodeID) string {
+	tries := 0
+	for _, id := range prepared {
+		if tries == 2 {
+			break
+		}
+		cl, err := r.cfg.Nodes.Get(id)
+		if err != nil {
+			continue
+		}
+		tries++
+		res, err := cl.RunHooks(ctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, ProtectionLevel: "standard"})
+		if err != nil {
+			r.cfg.Log.WarnContext(ctx, "push: hooks failed", "node", id, "err", err)
+			continue
+		}
+		if len(res.Rejections) > 0 {
+			return msgHook + ": " + res.Rejections[0].Message
+		}
+		return ""
+	}
+	return msgRetry
+}
+
+// apply sends Apply(gen) to the promoted nodes and returns after the first success or
+// apply_timeout. The calls carry on in the background, bounded by the control timeout, so a
+// slow replica still catches up.
+func (r *Router) apply(ctx context.Context, repo Repo, gen transport.Generation, nodes []transport.NodeID) {
+	done := make(chan struct{}, len(nodes))
+	bg := context.WithoutCancel(ctx)
+	for _, id := range nodes {
+		cl, err := r.cfg.Nodes.Get(id)
+		if err != nil {
+			continue
+		}
+		go func() {
+			actx, cancel := context.WithTimeout(bg, max(r.cfg.ApplyTimeout, r.cfg.ControlTimeout))
+			defer cancel()
+			if _, err := cl.Apply(actx, repo.ID, gen); err != nil {
+				r.cfg.Log.WarnContext(actx, "apply failed; the reconciler will heal it", "node", id, "generation", gen, "err", err)
+				return
+			}
+			done <- struct{}{}
+		}()
+	}
+	t := time.NewTimer(r.cfg.ApplyTimeout) // a latency bound: real time, like read_wait
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+// abort closes the txn and drops quarantines on every node that was sent the pack.
+func (r *Router) abort(ctx context.Context, repo Repo, tx transport.TxID, nodes []transport.NodeClient) {
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := r.cfg.Store.FinishTxn(bg, repo, tx, "aborted"); err != nil {
+		r.cfg.Log.WarnContext(bg, "push: close txn", "err", err)
+	}
+	r.abortNodes(bg, repo, tx, nodes)
+}
+
+func (r *Router) abortNodes(ctx context.Context, repo Repo, tx transport.TxID, nodes []transport.NodeClient) {
+	bg := context.WithoutCancel(ctx)
+	for _, cl := range nodes {
+		go func() {
+			actx, cancel := context.WithTimeout(bg, r.cfg.ControlTimeout)
+			defer cancel()
+			if err := cl.Abort(actx, repo.ID, tx); err != nil {
+				r.cfg.Log.DebugContext(actx, "abort failed; the sweep will clean up", "node", cl.ID(), "err", err)
+			}
+		}()
+	}
+}

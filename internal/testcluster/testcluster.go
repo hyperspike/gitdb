@@ -58,6 +58,7 @@ type Cluster struct {
 	order      []transport.NodeID
 	routers    []*proc
 	registries []*transport.Registry
+	gitURLs    []string
 	reconciler *proc
 }
 
@@ -86,7 +87,7 @@ func New(t testing.TB, o Options) *Cluster {
 		t.Fatal("testcluster: call testcluster.Main from TestMain")
 	}
 	c := &Cluster{
-		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClock(), faults: faulty.New(),
+		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClockAt(time.Now()), faults: faulty.New(),
 		logs: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
 	}
 	c.recordHistory()
@@ -269,16 +270,19 @@ func (c *Cluster) startRouter() {
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1))
 	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))
 	var reg *transport.Registry
+	gitLis := listen(c.t, "127.0.0.1:0")
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunRouter(ctx, cfg, app.RouterDeps{
 			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
 			Dialer:     dialer,
 			OnRegistry: func(r *transport.Registry) { reg = r },
+			Git:        gitLis,
 		})
 	})
 	c.mu.Lock()
 	c.routers = append(c.routers, p)
 	c.registries = append(c.registries, reg)
+	c.gitURLs = append(c.gitURLs, "http://"+gitLis.Addr().String())
 	c.mu.Unlock()
 }
 
@@ -439,4 +443,24 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// GitURL returns router r's git endpoint, e.g. http://127.0.0.1:41234.
+func (c *Cluster) GitURL(r int) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gitURLs[r]
+}
+
+// RefreshRegistries makes every router re-read the nodes table now.
+func (c *Cluster) RefreshRegistries() {
+	c.t.Helper()
+	c.mu.Lock()
+	regs := append([]*transport.Registry(nil), c.registries...)
+	c.mu.Unlock()
+	for _, r := range regs {
+		if err := r.Refresh(context.Background()); err != nil {
+			c.t.Fatal(err)
+		}
+	}
 }

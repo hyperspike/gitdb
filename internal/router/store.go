@@ -1,0 +1,90 @@
+package router
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// Repo is a repo as the router sees it.
+type Repo struct {
+	ID           transport.RepoID
+	Org          int64
+	Path         string
+	ObjectFormat string
+	Generation   transport.Generation
+	Head         string
+	ReadOnly     bool
+	PublicRead   bool
+	Tier         string
+}
+
+// Ref is one ref in PostgreSQL.
+type Ref struct {
+	Name   string
+	Target []byte
+}
+
+// Replica is one replica of a repo, with its node's liveness.
+type Replica struct {
+	Node              transport.NodeID
+	State             string
+	Applied           transport.Generation
+	LastHeartbeat     time.Time
+	NodeState         string
+	ActiveUploadPacks int32
+	BulkQueueDepth    int32
+}
+
+// CommitCommand is one ref command for the CAS. A nil Old means create, a nil New delete.
+type CommitCommand struct {
+	Name     string
+	Old, New []byte
+}
+
+// CommitRequest is the §4.1 CAS transaction's input.
+type CommitRequest struct {
+	Repo      Repo
+	Tx        transport.TxID
+	Principal *auth.Principal
+	Commands  []CommitCommand
+	Atomic    bool
+}
+
+// CommitResult says what the CAS did. Generation is 0 when nothing was accepted.
+type CommitResult struct {
+	Generation transport.Generation
+	// Stale marks each command whose old value didn't match (ng "stale info").
+	Stale []bool
+}
+
+// Store errors.
+var (
+	// ErrNotFound: no such org or repo.
+	ErrNotFound = errors.New("router: not found")
+	// ErrForbidden: the commit-time access re-check failed (design §11.4).
+	ErrForbidden = errors.New("router: access revoked")
+	// ErrReadOnly: the repo is read-only.
+	ErrReadOnly = errors.New("router: repo is read-only")
+	// ErrNoOrgContext: the repo row wasn't visible under the org context at commit. Always
+	// an internal error, never "not found" or "stale" (F33, design §11.7).
+	ErrNoOrgContext = errors.New("router: repo row missing under org context")
+)
+
+// Store is the router's PostgreSQL access. Every tenant read and write runs in SecureTx with
+// the repo's org (design §11.7).
+type Store interface {
+	ResolveRepo(ctx context.Context, path string) (Repo, error)
+	// Refs returns the repo's refs and the generation they are at, read together.
+	Refs(ctx context.Context, repo Repo) (transport.Generation, []Ref, error)
+	// Replicas returns the repo's replicas and the current repos.generation.
+	Replicas(ctx context.Context, repo Repo) (transport.Generation, []Replica, error)
+	BeginTxn(ctx context.Context, repo Repo, tx transport.TxID, routerID string, base transport.Generation) error
+	MarkPromoted(ctx context.Context, repo Repo, tx transport.TxID, nodes []transport.NodeID) error
+	// FinishTxn closes a txn that didn't commit: state is "aborted" or "rejected".
+	FinishTxn(ctx context.Context, repo Repo, tx transport.TxID, state string) error
+	Commit(ctx context.Context, req CommitRequest) (CommitResult, error)
+}

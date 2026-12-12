@@ -322,6 +322,8 @@ sequenceDiagram
 3. The router proxies the bytes to `git upload-pack` on that node (protocol v2). The node's local refs are, by I2, exactly PostgreSQL's refs at that generation.
 4. **Stateless HTTP v2:** a single fetch can span several HTTP requests (`ls-refs`, then one or more `fetch` rounds). The router pins the session to one replica with a short-lived signed token, which verifies on any router (§10.3), and falls back to any replica with `applied_generation ≥` the generation it advertised. Objects only ever get added within `prune_grace`, so that fallback is safe.
 
+   *As built (M1):* there is no token yet. Every request, advertisement or `fetch` round, goes through steps 1–2 on its own. A current replica is at `repos.generation`, which is never below the generation an earlier request advertised, so each round lands on a replica that has every object the client was shown. What the token would add is page-cache locality across rounds, and the `repo_id` hash already gives most of that. A ref that moves between rounds can still produce `not our ref`, as it does with `git http-backend`.
+
 Upload-pack configuration: `uploadpack.allowAnySHA1InWant=false` and `uploadpack.allowReachableSHA1InWant=false`, so objects that were promoted but rejected or orphaned can never be fetched. Also `pack.useBitmaps=true` and `repack.writeBitmaps=true`.
 
 ---

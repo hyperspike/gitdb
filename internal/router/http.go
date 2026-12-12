@@ -1,0 +1,199 @@
+package router
+
+import (
+	"compress/gzip"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/pktline"
+	"github.com/hyperspike/gitdb/internal/telemetry"
+)
+
+// segment is one lowercase path component of an org or repo name.
+var segment = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
+
+// parseGitPath splits "/org/name[.git]/<rest>" into the repo path and the git endpoint.
+func parseGitPath(p string) (repoPath, endpoint string, ok bool) {
+	for _, ep := range []string{"/info/refs", "/git-upload-pack", "/git-receive-pack"} {
+		if base, found := strings.CutSuffix(p, ep); found {
+			base = strings.TrimSuffix(strings.Trim(base, "/"), ".git")
+			parts := strings.Split(strings.ToLower(base), "/")
+			if len(parts) != 2 {
+				return "", "", false
+			}
+			for _, s := range parts {
+				if !segment.MatchString(s) || strings.Contains(s, "..") || strings.HasSuffix(s, ".git") {
+					return "", "", false
+				}
+			}
+			return parts[0] + "/" + parts[1], strings.TrimPrefix(ep, "/"), true
+		}
+	}
+	return "", "", false
+}
+
+// ServeHTTP serves git's smart HTTP protocol (M1.R2).
+func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	repoPath, endpoint, ok := parseGitPath(req.URL.Path)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	var service string
+	switch {
+	case endpoint == "info/refs" && req.Method == http.MethodGet:
+		service = req.URL.Query().Get("service")
+		if service != "git-upload-pack" && service != "git-receive-pack" {
+			http.Error(w, "dumb HTTP is not supported", http.StatusForbidden)
+			return
+		}
+	case (endpoint == "git-upload-pack" || endpoint == "git-receive-pack") && req.Method == http.MethodPost:
+		service = endpoint
+		if req.Header.Get("Content-Type") != "application/x-"+service+"-request" {
+			http.Error(w, "bad content type", http.StatusUnsupportedMediaType)
+			return
+		}
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx := req.Context()
+
+	// Authenticate, resolve, authorize. A repo the caller can't read is 404 rather than 403,
+	// so names don't leak (M1.I2); an anonymous caller is asked for credentials first.
+	var p *auth.Principal
+	if secret, has := auth.Credentials(req); has {
+		var err error
+		if p, err = r.cfg.Auth.Authenticate(ctx, secret); err != nil {
+			if !errors.Is(err, auth.ErrUnauthenticated) {
+				r.internal(w, req, "authenticate", err)
+				return
+			}
+			challenge(w)
+			return
+		}
+	}
+	repo, err := r.cfg.Store.ResolveRepo(ctx, repoPath)
+	if errors.Is(err, ErrNotFound) {
+		if p == nil {
+			challenge(w)
+		} else {
+			http.NotFound(w, req)
+		}
+		return
+	}
+	if err != nil {
+		r.internal(w, req, "resolve repo", err)
+		return
+	}
+	ctx = telemetry.WithRepoID(ctx, int64(repo.ID))
+	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+	if err != nil {
+		r.internal(w, req, "authorize", err)
+		return
+	}
+	need := auth.Read
+	if service == "git-receive-pack" {
+		need = auth.Write
+	}
+	switch {
+	case role >= need:
+	case p == nil:
+		challenge(w)
+		return
+	case role < auth.Read:
+		http.NotFound(w, req)
+		return
+	default:
+		http.Error(w, "permission denied", http.StatusForbidden)
+		return
+	}
+	if repo.Tier != "hot" {
+		http.Error(w, "repository is archived; rehydration arrives with archiving", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
+	gitProtocol := req.Header.Get("Git-Protocol")
+	if endpoint == "info/refs" {
+		w.Header().Set("Content-Type", "application/x-"+service+"-advertisement")
+		pw := pktline.NewWriter(w)
+		_ = pw.Line("# service=%s", service)
+		_ = pw.Flush()
+		if service == "git-receive-pack" {
+			_, refs, err := r.cfg.Store.Refs(ctx, repo)
+			if err != nil {
+				r.cfg.Log.ErrorContext(ctx, "advertise: read refs", "err", err)
+				return
+			}
+			_ = writeReceivePackAdvertisement(pw, refs, repo.ObjectFormat)
+			return
+		}
+		if err := r.uploadPack(ctx, repo, gitProtocol, true, nil, w); err != nil {
+			r.cfg.Log.WarnContext(ctx, "advertise: upload-pack", "err", err)
+		}
+		return
+	}
+
+	body := io.Reader(req.Body)
+	if req.Header.Get("Content-Encoding") == "gzip" {
+		gz, err := gzip.NewReader(req.Body)
+		if err != nil {
+			http.Error(w, "bad gzip body", http.StatusBadRequest)
+			return
+		}
+		defer func() { _ = gz.Close() }()
+		body = gz
+	}
+	w.Header().Set("Content-Type", "application/x-"+service+"-result")
+	if service == "git-upload-pack" {
+		if err := r.uploadPack(ctx, repo, gitProtocol, false, body, w); err != nil {
+			if errors.Is(err, errNoReplica) {
+				http.Error(w, "no replica available, retry", http.StatusServiceUnavailable)
+			}
+			r.cfg.Log.WarnContext(ctx, "upload-pack", "err", err)
+		}
+		return
+	}
+	r.receivePack(ctx, w, repo, p, body)
+}
+
+func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Repo, p *auth.Principal, body io.Reader) {
+	req, err := readPushRequest(body, repo.ObjectFormat)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(req.Commands) == 0 {
+		return
+	}
+	// Progress goes out while the pack is still arriving.
+	_ = http.NewResponseController(w).EnableFullDuplex()
+	pw := pktline.NewWriter(w)
+	sideband := req.Caps.Has("side-band-64k")
+	var prog *progress
+	if sideband && !req.Caps.Has("quiet") {
+		prog = &progress{w: pw}
+	}
+	res := r.push(ctx, repo, p, req, prog)
+	// Read what's left of the pack, so the client sees our report rather than a reset.
+	_, _ = io.Copy(io.Discard, io.LimitReader(req.Pack, r.cfg.MaxPackInputSize+1))
+	if req.Caps.Has("report-status") {
+		_ = writeReport(pw, sideband, res.unpack, res.cmds)
+	}
+}
+
+func challenge(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Basic realm="gitdb"`)
+	http.Error(w, "authentication required", http.StatusUnauthorized)
+}
+
+func (r *Router) internal(w http.ResponseWriter, req *http.Request, what string, err error) {
+	r.cfg.Log.ErrorContext(req.Context(), what, "err", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
+}

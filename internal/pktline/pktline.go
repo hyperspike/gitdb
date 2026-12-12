@@ -143,6 +143,9 @@ func (w *Writer) Line(format string, args ...any) error {
 	return w.Data([]byte(s))
 }
 
+// Raw writes bytes that are already framed as pkt-lines.
+func (w *Writer) Raw(framed []byte) error { w.write(framed); return w.err }
+
 // Flush writes 0000.
 func (w *Writer) Flush() error { w.write([]byte("0000")); return w.err }
 

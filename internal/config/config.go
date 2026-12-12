@@ -94,6 +94,10 @@ type Router struct {
 
 	SSHListen   string `key:"ssh_listen" default:":2222"`
 	HTTPSListen string `key:"https_listen" default:":8443"`
+	// The git front door's certificate. Without one the router serves plain HTTP, which is
+	// only for development and tests.
+	HTTPSCertFile string `key:"https_cert_file" help:"TLS certificate for git over HTTPS"`
+	HTTPSKeyFile  string `key:"https_key_file" secret:"true" help:"TLS key for git over HTTPS"`
 
 	ReplicationFactor int `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum       int `key:"write_quorum" design:"write_quorum"`

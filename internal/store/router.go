@@ -1,0 +1,283 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/failpoint"
+	"github.com/hyperspike/gitdb/internal/reflog"
+	"github.com/hyperspike/gitdb/internal/router"
+	"github.com/hyperspike/gitdb/internal/store/db"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// RouterStore is router.Store over PostgreSQL, run as gitdb_router.
+type RouterStore struct{ Pool *pgxpool.Pool }
+
+var _ router.Store = RouterStore{}
+
+func uuidString(tx transport.TxID) string {
+	h := tx.String()
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// ResolveRepo implements router.Store: the org by name (orgs is unfenced), then the repo
+// under that org's context (design §11.7).
+func (s RouterStore) ResolveRepo(ctx context.Context, path string) (router.Repo, error) {
+	org, _, ok := cutOrg(path)
+	if !ok {
+		return router.Repo{}, router.ErrNotFound
+	}
+	orgID, err := db.New(s.Pool).GetOrgByName(ctx, org)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return router.Repo{}, router.ErrNotFound
+	}
+	if err != nil {
+		return router.Repo{}, err
+	}
+	var r db.GetRepoByPathRow
+	err = SecureTx(ctx, s.Pool, orgID, func(tx pgx.Tx) error {
+		var err error
+		r, err = db.New(tx).GetRepoByPath(ctx, path)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return router.Repo{}, router.ErrNotFound
+	}
+	if err != nil {
+		return router.Repo{}, err
+	}
+	return router.Repo{
+		ID: transport.RepoID(r.ID), Org: r.OrgID, Path: r.Path, ObjectFormat: r.ObjectFormat,
+		Generation: transport.Generation(r.Generation), Head: r.Head, ReadOnly: r.ReadOnly,
+		PublicRead: r.PublicRead, Tier: r.Tier,
+	}, nil
+}
+
+func cutOrg(path string) (org, rest string, ok bool) {
+	for i := 0; i < len(path); i++ {
+		if path[i] == '/' {
+			return path[:i], path[i+1:], i > 0 && i < len(path)-1
+		}
+	}
+	return "", "", false
+}
+
+// Refs implements router.Store.
+func (s RouterStore) Refs(ctx context.Context, repo router.Repo) (transport.Generation, []router.Ref, error) {
+	var gen int64
+	var refs []router.Ref
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		// REPEATABLE READ isn't needed: the generation is read first and refs can only move
+		// with it, so refs newer than gen are possible but never older. Readers then see refs
+		// at least as new as the generation they report, which is safe for routing (I3).
+		if err := tx.QueryRow(ctx, `SELECT generation FROM repos WHERE id = $1`, int64(repo.ID)).Scan(&gen); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT name, target FROM refs WHERE repo_id = $1 ORDER BY name`, int64(repo.ID))
+		if err != nil {
+			return err
+		}
+		refs, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (router.Ref, error) {
+			var x router.Ref
+			return x, r.Scan(&x.Name, &x.Target)
+		})
+		return err
+	})
+	return transport.Generation(gen), refs, err
+}
+
+// Replicas implements router.Store.
+func (s RouterStore) Replicas(ctx context.Context, repo router.Repo) (transport.Generation, []router.Replica, error) {
+	var gen int64
+	var out []router.Replica
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT generation FROM repos WHERE id = $1`, int64(repo.ID)).Scan(&gen); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT r.node_id, r.state, r.applied_generation, n.last_heartbeat, n.state,
+			       n.active_upload_packs, n.bulk_queue_depth
+			  FROM replicas r JOIN nodes n ON n.id = r.node_id
+			 WHERE r.repo_id = $1
+			 ORDER BY r.node_id`, int64(repo.ID))
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (router.Replica, error) {
+			var x router.Replica
+			var node string
+			var applied int64
+			err := r.Scan(&node, &x.State, &applied, &x.LastHeartbeat, &x.NodeState, &x.ActiveUploadPacks, &x.BulkQueueDepth)
+			x.Node, x.Applied = transport.NodeID(node), transport.Generation(applied)
+			return x, err
+		})
+		return err
+	})
+	return transport.Generation(gen), out, err
+}
+
+// BeginTxn implements router.Store.
+func (s RouterStore) BeginTxn(ctx context.Context, repo router.Repo, tx transport.TxID, routerID string, base transport.Generation) error {
+	return SecureTx(ctx, s.Pool, repo.Org, func(t pgx.Tx) error {
+		_, err := t.Exec(ctx, `INSERT INTO txns (id, repo_id, org_id, router_id, state, base_generation)
+			VALUES ($1, $2, $3, $4, 'preparing', $5)`, uuidString(tx), int64(repo.ID), repo.Org, routerID, int64(base))
+		return err
+	})
+}
+
+// MarkPromoted implements router.Store.
+func (s RouterStore) MarkPromoted(ctx context.Context, repo router.Repo, tx transport.TxID, nodes []transport.NodeID) error {
+	names := make([]string, len(nodes))
+	for i, n := range nodes {
+		names[i] = string(n)
+	}
+	return SecureTx(ctx, s.Pool, repo.Org, func(t pgx.Tx) error {
+		_, err := t.Exec(ctx, `UPDATE txns SET state = 'promoted', promoted_nodes = $2 WHERE id = $1 AND state = 'preparing'`, uuidString(tx), names)
+		return err
+	})
+}
+
+// FinishTxn implements router.Store.
+func (s RouterStore) FinishTxn(ctx context.Context, repo router.Repo, tx transport.TxID, state string) error {
+	if state != "aborted" && state != "rejected" {
+		return fmt.Errorf("store: finish txn as %q", state)
+	}
+	return SecureTx(ctx, s.Pool, repo.Org, func(t pgx.Tx) error {
+		_, err := t.Exec(ctx, `UPDATE txns SET state = $2, finished_at = now() WHERE id = $1 AND finished_at IS NULL`, uuidString(tx), state)
+		return err
+	})
+}
+
+// Commit implements router.Store: the ref CAS transaction of design §4.1.
+func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (router.CommitResult, error) {
+	res := router.CommitResult{Stale: make([]bool, len(req.Commands))}
+	org := req.Repo.Org
+	if err := failpoint.Inject(ctx, failpoint.RouterCommitNoOrg); err != nil {
+		org = req.Repo.Org + 1<<40 // F33: commit under an org context that matches no row
+	}
+	err := SecureTx(ctx, s.Pool, org, func(tx pgx.Tx) error {
+		var gen int64
+		var readOnly bool
+		err := tx.QueryRow(ctx, `SELECT generation, read_only FROM repos WHERE id = $1 FOR UPDATE`, int64(req.Repo.ID)).Scan(&gen, &readOnly)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return router.ErrNoOrgContext
+		}
+		if err != nil {
+			return err
+		}
+		if readOnly {
+			return router.ErrReadOnly
+		}
+		var role *string
+		var cred *int64
+		if req.Principal.CredentialID != 0 {
+			cred = &req.Principal.CredentialID
+		}
+		if err := tx.QueryRow(ctx, `SELECT gitdb_effective_role($1, $2, $3)`, req.Principal.ID, cred, int64(req.Repo.ID)).Scan(&role); err != nil {
+			return err
+		}
+		if role == nil || auth.ParseRole(*role) < auth.Write {
+			return router.ErrForbidden
+		}
+
+		var accepted []reflog.Update
+		for i, c := range req.Commands {
+			if !req.Atomic {
+				if _, err := tx.Exec(ctx, "SAVEPOINT cmd"); err != nil {
+					return err
+				}
+			}
+			ok, err := applyCommand(ctx, tx, req.Repo, c)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				res.Stale[i] = true
+				if req.Atomic {
+					return errAtomicRejected
+				}
+				if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT cmd"); err != nil {
+					return err
+				}
+				continue
+			}
+			if !req.Atomic {
+				if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT cmd"); err != nil {
+					return err
+				}
+			}
+			accepted = append(accepted, reflog.FromRaw(c.Name, c.Old, c.New))
+		}
+		if len(accepted) == 0 {
+			_, err := tx.Exec(ctx, `UPDATE txns SET state = 'rejected', finished_at = now() WHERE id = $1`, uuidString(req.Tx))
+			return err
+		}
+		if err := tx.QueryRow(ctx, `UPDATE repos SET generation = generation + 1 WHERE id = $1 RETURNING generation`, int64(req.Repo.ID)).Scan(&gen); err != nil {
+			return err
+		}
+		updates, err := reflog.Encode(accepted)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			int64(req.Repo.ID), req.Repo.Org, gen, uuidString(req.Tx), updates, req.Principal.ID, cred, req.Principal.Method); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE txns SET state = 'committed', commit_generation = $2, finished_at = now()
+			WHERE id = $1 AND state = 'promoted'`, uuidString(req.Tx), gen)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("store: txn %s is not promoted", req.Tx)
+		}
+		res.Generation = transport.Generation(gen)
+		return nil
+	})
+	if errors.Is(err, errAtomicRejected) {
+		// An atomic push with a stale command commits nothing; close the txn separately.
+		return res, s.FinishTxn(ctx, req.Repo, req.Tx, "rejected")
+	}
+	return res, err
+}
+
+var errAtomicRejected = errors.New("atomic push rejected")
+
+// applyCommand runs one command's CAS and reports whether exactly one row matched.
+func applyCommand(ctx context.Context, tx pgx.Tx, repo router.Repo, c router.CommitCommand) (bool, error) {
+	var sql string
+	var args []any
+	switch {
+	case isZero(c.Old) && !isZero(c.New):
+		sql, args = `INSERT INTO refs (repo_id, org_id, name, target) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+			[]any{int64(repo.ID), repo.Org, c.Name, c.New}
+	case isZero(c.New) && !isZero(c.Old):
+		sql, args = `DELETE FROM refs WHERE repo_id = $1 AND name = $2 AND target = $3`, []any{int64(repo.ID), c.Name, c.Old}
+	case !isZero(c.Old) && !isZero(c.New):
+		sql, args = `UPDATE refs SET target = $3 WHERE repo_id = $1 AND name = $2 AND target = $4`, []any{int64(repo.ID), c.Name, c.New, c.Old}
+	default:
+		return false, fmt.Errorf("store: command for %s has neither old nor new", strconv.Quote(c.Name))
+	}
+	tag, err := tx.Exec(ctx, sql, args...)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func isZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}

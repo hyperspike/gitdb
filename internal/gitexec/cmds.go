@@ -42,7 +42,7 @@ func (q *Quarantine) env() []string {
 
 // Init creates a bare reftable repo at dir.
 func (r *Runner) Init(ctx context.Context, dir, objectFormat string) error {
-	return r.Run(ctx, Cmd{Args: []string{"init", "-q", "--bare", "--ref-format=reftable", "--object-format=" + objectFormat, dir}})
+	return r.Run(ctx, Cmd{Args: []string{"init", "-q", "--bare", "--ref-format=reftable", "--initial-branch=main", "--object-format=" + objectFormat, dir}})
 }
 
 // ConfigSet sets a repo config key.

@@ -9,7 +9,22 @@ const (
 	NodeControlRPC = "node/control-rpc"
 	// NodeBulkRPC fires at the start of every bulk-plane RPC on a node.
 	NodeBulkRPC = "node/bulk-rpc"
+
+	// The router's write path (design §5.1), one point before and after each step.
+	RouterBeforePrepare = "router/before-prepare"
+	RouterAfterPrepared = "router/after-prepared"
+	RouterBeforePromote = "router/before-promote"
+	RouterAfterPromote  = "router/after-promote"
+	RouterBeforeCommit  = "router/before-commit"
+	RouterAfterCommit   = "router/after-commit"
+	RouterAfterApply    = "router/after-apply"
+	// RouterCommitNoOrg makes the CAS run under an org context matching no row (F33).
+	RouterCommitNoOrg = "router/commit-no-org"
 )
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
-var Names = []string{NodeHeartbeat, NodeControlRPC, NodeBulkRPC}
+var Names = []string{
+	NodeHeartbeat, NodeControlRPC, NodeBulkRPC,
+	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
+	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
+}

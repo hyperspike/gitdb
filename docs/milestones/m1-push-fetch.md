@@ -137,6 +137,8 @@ Implements design §5.1 steps 1–9:
 
 A failpoint before and after each step (plan §4.3). Errors map to messages the git client shows. Retryable errors say so in the text.
 
+*As built (R2–R4):* `internal/router` (`http.go`, `protocol.go`, `push.go`), with PostgreSQL behind `router.Store`, implemented by `store.RouterStore` (`internal/store/router.go`). The HTTP front end resolves the path, authenticates, then authorizes. An anonymous caller gets `401` for anything it can't read, an authenticated one gets `404`, and a reader pushing gets `403`. Non-`hot` repos get `503` until archiving lands. TLS comes from `https_cert_file`/`https_key_file` (TLS 1.2 minimum). Without them the router serves plain HTTP and warns, which the test cluster uses. Commands are checked against PG's refs before any pack byte is teed: a bad ref name gets `funny refname`, a stale `old` gets `fetch first`, and deleting `repos.head`'s branch gets `deletion of the current branch prohibited`. Then come admission, tee, hooks, promote, the CAS and Apply. A delete-only push tees an empty body. The CAS runs detached from the client's context, with its own 30s deadline, so a hang-up after promote never leaves the outcome undecided. A pack every replica rejects is reported as `unpack index-pack failed`. Anything else that loses quorum is reported as retryable. `apply_timeout` and `read_wait` run on real time, because they are latency bounds. The injected clock is for TTLs. Failpoints: `router/before-prepare`, `after-prepared`, `before-promote`, `after-promote`, `before-commit`, `after-commit`, `after-apply`, and `router/commit-no-org` for F33. Metrics: `gitdb_pushes_total{outcome}` and `gitdb_push_phase_seconds{phase}`. Node repos are created with `--initial-branch=main`, matching the `repos.head` default. Keeping a node's `HEAD` in step with a changed `repos.head` arrives with the admin API that can change it.
+
 ### Router read path
 
 #### M1.R5 Read routing
@@ -154,6 +156,8 @@ A failpoint before and after each step (plan §4.3). Errors map to messages the 
 - **v2:** `ls-refs` and `fetch`. The router issues a session token (design §6 step 4, signed with the current `router_keys` entry; M1 seeds one key at bootstrap) in a response header, and routes later requests that carry it to the pinned replica, falling back to any replica at ≥ the advertised generation.
 - **v0:** the advertisement and each negotiation POST are routed to a current replica. That's safe because objects are only added within `prune_grace` (design §6), so no token is needed.
 - **A race git already has:** a ref that moves between the advertisement and the fetch can make `upload-pack` answer `not our ref`. Stock `git http-backend` behaves the same way. A differential test checks that the error matches, and the client simply retries.
+
+*As built (R5–R6):* `internal/router/fetch.go`. The replica choice follows design §6 step 1. The router's in-flight count is the per-router signal. After `read_wait` with nothing current, it serves the highest healthy generation and counts `gitdb_read_freshness_violations_total`. Bodies stream through `UploadPack` in both directions, with no buffering. **Deviation:** there is no v2 session token yet. Each request is routed on its own to a current replica, which is at or above any generation advertised earlier (design §6 step 4, "As built"). `router_keys` stays unused until SSH and session tokens need it.
 
 ### Identity (minimal)
 
