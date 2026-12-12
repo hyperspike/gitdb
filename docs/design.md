@@ -326,6 +326,8 @@ sequenceDiagram
 
 Upload-pack configuration: `uploadpack.allowAnySHA1InWant=false` and `uploadpack.allowReachableSHA1InWant=false`, so objects that were promoted but rejected or orphaned can never be fetched. Also `pack.useBitmaps=true` and `repack.writeBitmaps=true`.
 
+**Protocol v2 ignores those settings.** Its upload-pack serves any object the repo holds (checked against git 2.54, found by the F5 test in M2). So the node checks each v2 `fetch` request before git sees it. Wants that are current ref tips pass. Any other want must be a commit reachable from a ref, the rule v0 applies with `allowReachableSHA1InWant`. Anything else gets `ERR upload-pack: not our ref`. Ref tips are the usual case and cost one `for-each-ref`. The rest cost one `cat-file --batch-check` and one `rev-list --max-count=1 <wants> --not --all`. This is slightly more lenient than the v0 configuration, which allows tips only: a reachable commit can be fetched by id, which also covers a ref that moved between `ls-refs` and `fetch`. It is strictly safer than stock v2. Partial clone (blob wants) is not supported, as before.
+
 ---
 
 ## 7. Reconciler
@@ -1005,7 +1007,7 @@ Replication factor is 3 and Q = 2.
 | F2 | One node dies during Prepare | 2 of 3 PREPARED | Continue with Q=2. The dead node is healed or replaced later. | I1 holds with 2 promoted |
 | F3 | Two nodes die during Prepare | < Q PREPARED | Abort, and the client gets a retryable error | Nothing committed |
 | F4 | Router dies after PREPARED, before Promote | Quarantines on disk | The sweeper aborts the txn and deletes `incoming/<txid>`. The client sees a dropped connection. | Nothing committed |
-| F5 | Router dies after Promote, before PG commit | Unreferenced packs in `objects/pack` | Pruned after `prune_grace`. Not fetchable (§6 config). | Unreferenced objects are harmless |
+| F5 | Router dies after Promote, before PG commit | Unreferenced packs in `objects/pack` | Pruned after `prune_grace`. Not fetchable: by v0's configuration, and by the node's want check for v2 (§6). | Unreferenced objects are harmless |
 | F6 | PG commit succeeds, router dies before Apply | PG at N, replicas at N-1 | Reconciler heals: the promoted packs are already local, so the fetch is a no-op and refs are applied. Reads wait or serve N-1 until healed (`read_wait`). | I1 (objects present), I2 (replicas stay at N-1 until applied) |
 | F7 | PG commit succeeds, router dies before replying | Durable push, client sees an error | The client retries. The CAS fails with `stale info` because refs already moved, and `git` reports the ref as up to date or rejected. Documented as at-least-once ambiguity, the same as any Git server. | Correct state |
 | F8 | Node crashes during Apply | reftable transaction either committed or not | Before a repo is first used after restart, and in a background walk, the node compares its local refs with PG's refs rewound through `ref_log` to its `applied_generation`. On a mismatch it converges to PG's current refs (fetching from a sibling only what is missing) and CASes forward. | I2, I4 |

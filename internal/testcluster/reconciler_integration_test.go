@@ -218,6 +218,8 @@ func TestRestartRepairsRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := node.RepoPath(c.DataDir("n3"), transport.RepoID(repo))
+	// The router answers after the first Apply; n3's may still be running.
+	eventually(t, "n3 current", func() bool { return applied(t, c, "n3") == generation(t, c) })
 	gen := applied(t, c, "n3")
 	c.Kill("n3")
 	g.run(dir, "update-ref", "refs/heads/main", first)

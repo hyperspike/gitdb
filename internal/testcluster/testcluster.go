@@ -69,9 +69,12 @@ type Cluster struct {
 	registries  []*transport.Registry
 	gitURLs     []string
 	metricsURLs []string
-	reconciler  *proc
+	reconcilers []*proc
+	recMetrics  []string
 	rings       []*keys.Ring
-	kekFile     string
+	// routerCrashes counts crash failpoints fired in each router (by instance name).
+	routerCrashes map[string]int
+	kekFile       string
 }
 
 type proc struct {
@@ -126,7 +129,7 @@ func New(t testing.TB, o Options) *Cluster {
 		c.startRouter()
 	}
 	if o.Reconciler {
-		c.startReconciler()
+		c.StartReconciler()
 	}
 	t.Cleanup(func() { c.Check(t) }) // runs first: cleanups are LIFO
 	return c
@@ -172,6 +175,13 @@ func (c *Cluster) Running(id transport.NodeID) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.nodes[id].running
+}
+
+// RouterCrashes is how many crash failpoints router instance r ("r1", ...) has hit.
+func (c *Cluster) RouterCrashes(r string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.routerCrashes[r]
 }
 
 // Crashes returns how many times a node was stopped by a crash failpoint.
@@ -313,17 +323,60 @@ func (c *Cluster) startRouter() {
 	c.mu.Unlock()
 }
 
-func (c *Cluster) startReconciler() {
+// StartReconciler starts another reconciler (rc1, rc2, ...) and returns its index. Only one
+// at a time holds the advisory lock and runs the loops (M2.C1).
+func (c *Cluster) StartReconciler() int {
 	c.t.Helper()
+	c.mu.Lock()
+	i := len(c.reconcilers)
+	c.mu.Unlock()
+	name := fmt.Sprintf("rc%d", i+1)
 	var cfg config.Reconciler
-	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=rc1",
+	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE="+name,
 		"GITDB_PLATFORM_KEK_FILE="+c.kekFile)
-	c.reconciler = c.start(func(ctx context.Context, ready func()) error {
+	httpLis := listen(c.t, "127.0.0.1:0")
+	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunReconciler(ctx, cfg, app.ReconcilerDeps{
-			Deps:   app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", "rc1"), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
+			Deps:   app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", name), HTTP: httpLis, Ready: ready},
 			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
 		})
 	})
+	c.mu.Lock()
+	c.reconcilers = append(c.reconcilers, p)
+	c.recMetrics = append(c.recMetrics, "http://"+httpLis.Addr().String()+"/metrics")
+	c.mu.Unlock()
+	return i
+}
+
+// KillReconciler stops reconciler i. Its database session ends, which releases the advisory
+// lock as a crash would (F16).
+func (c *Cluster) KillReconciler(i int) {
+	c.t.Helper()
+	c.mu.Lock()
+	p := c.reconcilers[i]
+	c.reconcilers[i] = nil
+	c.mu.Unlock()
+	if p == nil {
+		return
+	}
+	p.cancel(errors.New("killed"))
+	select {
+	case err := <-p.done:
+		if err != nil {
+			c.t.Logf("testcluster: killed reconciler %d returned %v", i, err)
+		}
+	case <-time.After(30 * time.Second):
+		c.t.Fatalf("testcluster: reconciler %d did not stop", i)
+	}
+}
+
+// ReconcilerMetric reads a metric from reconciler i.
+func (c *Cluster) ReconcilerMetric(i int, name string) float64 {
+	c.t.Helper()
+	c.mu.Lock()
+	u := c.recMetrics[i]
+	c.mu.Unlock()
+	return c.scrape(u, name)
 }
 
 // Kill stops a node at once, as a crash would; its data directory is kept.
@@ -358,11 +411,22 @@ func (c *Cluster) stopNode(id transport.NodeID) error {
 }
 
 // crash is the crash hook: a failpoint fired crash in node id's code.
+//
+// A router's crash points drop the request with no cleanup and the router itself keeps
+// serving: in-process, "the router died mid-push" and "a new router took its place" look the
+// same to everything else.
 func (c *Cluster) crash(id transport.NodeID) {
 	c.mu.Lock()
-	if n, ok := c.nodes[id]; ok {
-		n.crashCount++
+	n, ok := c.nodes[id]
+	if !ok {
+		if c.routerCrashes == nil {
+			c.routerCrashes = map[string]int{}
+		}
+		c.routerCrashes[string(id)]++
+		c.mu.Unlock()
+		return
 	}
+	n.crashCount++
 	c.mu.Unlock()
 	if err := c.stopNode(id); err != nil {
 		c.t.Errorf("testcluster: crash %s: %v", id, err)
@@ -393,7 +457,9 @@ func (c *Cluster) stopAll() {
 			c.t.Errorf("testcluster: service did not stop within 30s")
 		}
 	}
-	stop(c.reconciler)
+	for _, r := range c.reconcilers {
+		stop(r)
+	}
 	for _, r := range c.routers {
 		stop(r)
 	}
@@ -516,6 +582,11 @@ func (c *Cluster) Metric(r int, name string) float64 {
 	c.mu.Lock()
 	u := c.metricsURLs[r]
 	c.mu.Unlock()
+	return c.scrape(u, name)
+}
+
+func (c *Cluster) scrape(u, name string) float64 {
+	c.t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
 	if err != nil {
 		c.t.Fatal(err)

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/pktline"
 	"github.com/hyperspike/gitdb/internal/reflog"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -540,6 +542,18 @@ func (n *Node) UploadPack(ctx context.Context, hdr transport.UploadPackHeader, r
 	var in io.Reader = rw
 	if hdr.AdvertiseRefs {
 		in = nil
+	} else if strings.Contains(hdr.GitProtocol, "version=2") {
+		req, err := n.checkV2Fetch(ctx, repoDir, rw)
+		if errors.Is(err, errWantRefused) {
+			n.cfg.Log.InfoContext(ctx, "refused a fetch of an object no ref reaches", "repo", int64(hdr.Repo))
+			w := pktline.NewWriter(rw)
+			_ = w.Line("ERR %s\n", err)
+			return w.Err()
+		}
+		if err != nil {
+			return err
+		}
+		in = bytes.NewReader(req)
 	}
 	return n.cfg.Git.UploadPack(ctx, repoDir, hdr.GitProtocol, hdr.AdvertiseRefs, in, rw)
 }

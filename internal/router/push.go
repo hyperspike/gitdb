@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -84,6 +85,7 @@ func (p *progress) printf(format string, args ...any) {
 
 // push runs the write path for one receive-pack request (design §5.1 steps 1–9).
 func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pushRequest, prog *progress) pushResult {
+	crashed := false
 	res := pushResult{cmds: req.Commands}
 	atomic := req.Caps.Has("atomic")
 	failAll := func(msg string) pushResult {
@@ -166,14 +168,14 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 	committed := false
 	var opened []transport.NodeClient
 	defer func() {
-		if committed {
-			return
+		if committed || crashed {
+			return // a crashed router cleans nothing up: that is the sweeper's job (F4)
 		}
 		r.abort(ctx, repo, tx, opened)
 	}()
 
 	// Step 3–4: tee the pack to every current replica's Prepare.
-	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePrepare); err != nil {
+	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePrepare)); err != nil {
 		return failAll(msgRetry)
 	}
 	cmds := make([]transport.Command, len(live))
@@ -227,7 +229,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 		}
 	}
 	prog.printf("gitdb: replicated %d/%d (%s)\n", len(prepared), len(cur), mib(teeRes.Size))
-	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPrepared); err != nil {
+	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPrepared)); err != nil {
 		return failAll(msgRetry)
 	}
 
@@ -241,7 +243,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 	}
 
 	// Step 6: promote; Q must report PROMOTED.
-	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePromote); err != nil {
+	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePromote)); err != nil {
 		return failAll(msgRetry)
 	}
 	pstart := r.cfg.Clock.Now()
@@ -257,12 +259,12 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 		r.cfg.Log.ErrorContext(ctx, "push: mark promoted", "err", err)
 		return failAll(msgInternal)
 	}
-	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPromote); err != nil {
+	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPromote)); err != nil {
 		return failAll(msgRetry)
 	}
 
 	// Step 7: the single commit point.
-	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforeCommit); err != nil {
+	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforeCommit)); err != nil {
 		return failAll(msgRetry)
 	}
 	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic}
@@ -300,7 +302,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 		}
 		return res
 	}
-	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterCommit); err != nil {
+	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterCommit)); err != nil {
 		// Committed: the push is durable even though this router stops here (F6, F7).
 		return res
 	}
@@ -310,7 +312,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, req *pu
 	astart := r.cfg.Clock.Now()
 	r.apply(ctx, repo, cres.Generation, promoted)
 	r.observe("apply", astart)
-	_ = failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterApply)
+	_ = crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterApply))
 	r.m.pushes.WithLabelValues("ok").Inc()
 	r.observe("total", start)
 	return res
@@ -469,4 +471,15 @@ func (r *Router) abortNodes(ctx context.Context, repo Repo, tx transport.TxID, n
 			}
 		}()
 	}
+}
+
+// crashAt takes a write-path failpoint's result. The crash action stands for this router dying
+// at that point: nothing is cleaned up and the client's connection is dropped without a reply
+// (F4–F7, F26). Other actions come back as errors.
+func crashAt(crashed *bool, err error) error {
+	if errors.Is(err, failpoint.ErrCrashed) {
+		*crashed = true
+		panic(http.ErrAbortHandler)
+	}
+	return err
 }

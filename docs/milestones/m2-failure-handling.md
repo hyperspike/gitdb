@@ -1,6 +1,6 @@
 # M2 — Failure handling
 
-Status: **In progress** (C1–C5, L1–L4, P1 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** (C1–C5, L1–L4, P1, F1 done) · Plan: [plan.md §5](../plan.md#m2--failure-handling) · Previous: [M1](m1-push-fetch.md) · Next: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** the cluster survives every crash, partition and failover in the design without human help, and proves it under randomised faults. By the end of M2, GitDB is correct. M3 and M4 make it complete and operable.
 
@@ -127,6 +127,12 @@ Status: **In progress** (C1–C5, L1–L4, P1 done) · Plan: [plan.md §5](../pl
 #### M2.F1 Fault rows
 
 One test for each, as listed in [plan.md §4.6](../plan.md#46-fault-matrix): F4, F5 (not fetchable; pruning in M3), F6, F7 (the linearizability history records "maybe applied"), F8, F9 (duplicate and delayed `Apply` through the faulty transport), F11 (toxiproxy blackhole between a node and PG and the routers), F12 (kill the Patroni primary during a commit-heavy workload), F16, F26 and F29.
+
+*As built (F1):* `m2faults_integration_test.go` covers F4, F5, F6+F7, F9, F11, F16 and F26. F8 and F12 are with L3 and P1, F29 is with C5, and F35 is with L4. F2, F3, F10, F25 and F33 date from M1. What the rows needed:
+- **A router that dies.** A router `crash` failpoint now stands for the router dying at that point: `push` skips its deferred abort, and the handler panics with `http.ErrAbortHandler`, so the client gets a dropped connection with no report. In testcluster the router keeps serving later requests, which looks the same as a replacement router.
+- **curl resends.** If a reused keep-alive connection dies before any response byte, curl resends the POST. A one-shot crash point therefore lets the resend through as a new push, so the tests keep the point armed for the whole push. git 2.54 can exit 0 after such a drop. It never reports the ref as updated, so the tests read `--porcelain` output.
+- **Several reconcilers.** testcluster gained `StartReconciler` and `KillReconciler`. A standby reconciler is now ready (healthy, not leading), where before it never became ready.
+- **Found by F5: protocol v2 serves unreferenced objects by id.** It ignores `uploadpack.allow*SHA1InWant`, so promoted but uncommitted objects, including those from rejected pushes, were fetchable by anyone who could read the repo and knew the id. Nodes now check v2 wants themselves (design §6, `node/wants.go`, `gitexec.UnreachableWant`): tips pass, reachable commits pass, anything else gets `ERR`. The test fetches the orphan over v0 and v2 (both refused) and a reachable non-tip commit by id (allowed). The e2e suite passes on git 2.30, the node image's git, the latest git, and go-git.
 
 #### M2.F2 Linearizability with faults
 

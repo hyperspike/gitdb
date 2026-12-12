@@ -182,3 +182,41 @@ func IsExit(err error, code int) bool {
 	var e *Error
 	return errors.As(err, &e) && e.ExitCode == code
 }
+
+// UnreachableWant returns a want that upload-pack must refuse, or "" if every one is allowed:
+// a commit reachable from some ref passes; anything else (an object that isn't a commit, a
+// missing object, or a commit no ref reaches) does not. This is upload-pack's own rule for
+// v0 with uploadpack.allowReachableSHA1InWant, which protocol v2 doesn't apply (design §6).
+// Callers pass only the wants that aren't ref tips.
+func (r *Runner) UnreachableWant(ctx context.Context, repo string, oids []string) (string, error) {
+	if len(oids) == 0 {
+		return "", nil
+	}
+	out, err := r.Output(ctx, Cmd{Dir: repo, Stdin: strings.NewReader(strings.Join(oids, "\n") + "\n"),
+		Args: []string{"cat-file", "--batch-check=%(objectname) %(objecttype)"}})
+	if err != nil {
+		return "", err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		oid, typ, _ := strings.Cut(sc.Text(), " ")
+		if typ != "commit" {
+			return oid, nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	for start := 0; start < len(oids); start += 1000 {
+		chunk := oids[start:min(start+1000, len(oids))]
+		args := append(append([]string{"rev-list", "--max-count=1"}, chunk...), "--not", "--all")
+		out, err := r.Output(ctx, Cmd{Dir: repo, Args: args})
+		if err != nil {
+			return "", err
+		}
+		if s := strings.TrimSpace(string(out)); s != "" {
+			return s, nil
+		}
+	}
+	return "", nil
+}

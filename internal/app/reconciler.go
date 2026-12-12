@@ -92,15 +92,13 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 			}
 		}
 	})
+	// A standby is ready too: it is healthy, only not leading (gitdb_reconciler_leader says
+	// which). Otherwise a rolling update would wait forever on the second instance.
+	h.ready.Store(true)
+	d.Ready()
 	g.Go(func() error {
-		readied := false
 		for gctx.Err() == nil {
 			err := lead(gctx, pool, d.Clock, cfg.LockPoll.D(), log, func(lctx context.Context) {
-				if !readied {
-					readied = true
-					h.ready.Store(true)
-					d.Ready()
-				}
 				leader.Set(1)
 				defer leader.Set(0)
 				_ = rec.Run(lctx)
