@@ -1,0 +1,6 @@
+.git
+bin
+book
+deploy/compose/certs
+**/*_test.go
+**/testdata

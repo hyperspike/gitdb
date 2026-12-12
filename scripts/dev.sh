@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# make dev: build and start the compose dev cluster, wait until it is healthy, and print the
+# endpoints (plan M0.13). `make dev-down` stops it; `make dev-down V=1` also drops its volumes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+compose=(docker compose -f deploy/compose/docker-compose.yml)
+
+scripts/dev-certs.sh deploy/compose/certs >/dev/null
+# The services run as uid 10001 and read these through a bind mount. Dev keys only.
+chmod a+r deploy/compose/certs/*.pem
+
+"${compose[@]}" up -d --build --wait --wait-timeout 180
+
+cat <<'TXT'
+
+GitDB dev cluster is up.
+  router        metrics/health http://127.0.0.1:19090/readyz   (git over SSH :2222 and HTTPS :8443 from M1)
+  reconciler    metrics/health http://127.0.0.1:19091/readyz
+  node1..3      metrics/health http://127.0.0.1:1910{1,2,3}/readyz
+  postgres      postgres://postgres:dev@127.0.0.1:5432/gitdb
+  toxiproxy     http://127.0.0.1:8474/proxies
+  minio         http://127.0.0.1:9001 (gitdb / gitdb-dev-secret; idle until M4)
+
+  invariants    docker compose -f deploy/compose/docker-compose.yml run --rm migrate check \
+                  --dsn postgres://postgres:dev@postgres:5432/gitdb?sslmode=disable
+  logs          docker compose -f deploy/compose/docker-compose.yml logs -f
+TXT

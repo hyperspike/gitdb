@@ -48,6 +48,10 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			return fmt.Errorf("listen bulk: %w", err)
 		}
 	}
+	if fs, err := node.FSType(cfg.DataDir); err == nil && fs != "xfs" {
+		log.WarnContext(ctx, "data_dir is not on XFS; production nodes should use XFS (design §3)",
+			"data_dir", cfg.DataDir, "fs", fs)
+	}
 	advertise := func(configured string, l net.Listener) string {
 		if configured != "" {
 			return configured

@@ -27,6 +27,26 @@ func newBulkCodec() bulkCodec { return bulkCodec{proto: encoding.GetCodecV2("pro
 // Name is "proto": the content type stays application/grpc+proto, because the bytes are.
 func (bulkCodec) Name() string { return "proto" }
 
+// MaxFrame is the largest data frame sent. gRPC's default receive limit is 4 MiB, and writes
+// of any size, including chunks larger than bulk_chunk_size's default, are split to fit.
+const MaxFrame = 1 << 20
+
+type msgSender interface{ SendMsg(m any) error }
+
+// sendBytes sends b as data frames of at most MaxFrame. Each frame is a copy, since io.Writer
+// callers may reuse b once Write returns. It returns how many bytes were sent.
+func sendBytes(s msgSender, field protowire.Number, b []byte) (int, error) {
+	n := 0
+	for len(b) > 0 {
+		k := min(len(b), MaxFrame)
+		if err := s.SendMsg(&outFrame{field: field, data: append([]byte(nil), b[:k]...)}); err != nil {
+			return n, err
+		}
+		n, b = n+k, b[k:]
+	}
+	return n, nil
+}
+
 // outFrame is a data frame to send: field number field, wire type bytes, payload data.
 type outFrame struct {
 	field protowire.Number

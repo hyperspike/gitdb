@@ -59,7 +59,7 @@ func genCerts(t *testing.T, names ...string) map[string]tgrpc.TLSFiles {
 		tmpl := &x509.Certificate{
 			SerialNumber: big.NewInt(int64(i + 2)), Subject: pkix.Name{CommonName: n},
 			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-			IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
+			DNSNames: []string{n}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
 			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		}
 		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
@@ -138,9 +138,9 @@ func ctx(t *testing.T) context.Context {
 
 // Every RPC round-trips over mTLS, and the stub records it.
 func TestRoundTripEveryRPC(t *testing.T) {
-	certs := genCerts(t, "node", "router")
+	certs := genCerts(t, "n1", "router")
 	stub := node.NewStub("n1")
-	c := dial(t, startNode(t, "n1", stub, certs["node"]), certs["router"], 2*time.Second)
+	c := dial(t, startNode(t, "n1", stub, certs["n1"]), certs["router"], 2*time.Second)
 	cx := ctx(t)
 	tx := transport.TxID{1, 2, 3}
 
@@ -230,6 +230,75 @@ func TestMTLSRequired(t *testing.T) {
 	c := dial(t, n, other["router"], time.Second)
 	if _, err := c.Apply(ctx(t), 1, 1); err == nil {
 		t.Fatal("apply succeeded with a certificate from another CA")
+	}
+}
+
+// Writes of any size fit under gRPC's message limit: Write, WriteChunk and the echo stream
+// split them into frames of at most MaxFrame. (Found by the dev cluster: io.Copy from a
+// bytes.Reader hands Write the whole buffer.)
+func TestLargeWrites(t *testing.T) {
+	c := dial(t, startNode(t, "n1", node.NewStub("n1"), tgrpc.TLSFiles{}), tgrpc.TLSFiles{}, time.Second)
+	cx := ctx(t)
+	big := make([]byte, 9<<20+17)
+	for i := range big {
+		big[i] = "abcdefghijklmnopqrstuvw"[i%23]
+	}
+	sum := sha256.Sum256(big)
+
+	w, err := c.Prepare(cx, transport.PrepareHeader{Repo: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Write(big); err != nil || n != len(big) {
+		t.Fatalf("write: %d, %v", n, err)
+	}
+	if p, err := w.CloseAndVerify(); err != nil || !bytes.Equal(p.SHA256, sum[:]) {
+		t.Fatalf("prepare via Write: %v", err)
+	}
+
+	var live atomic.Int64
+	ch := &testChunk{b: big, live: &live}
+	w, err = c.Prepare(cx, transport.PrepareHeader{Repo: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteChunk(ch); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := w.CloseAndVerify(); err != nil || !bytes.Equal(p.SHA256, sum[:]) {
+		t.Fatalf("prepare via WriteChunk: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for live.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := live.Load(); n != 0 {
+		t.Fatalf("%d chunk references never released", n)
+	}
+
+	rw, err := c.UploadPack(cx, transport.UploadPackHeader{Repo: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() {
+		_, err := rw.Write(big)
+		errc <- errors.Join(err, rw.Close())
+	}()
+	got, err := io.ReadAll(rw)
+	if err != nil || !bytes.Equal(got, big) || <-errc != nil {
+		t.Fatalf("echo: %d bytes, %v", len(got), err)
+	}
+}
+
+// A node serving another node's certificate is refused: the router checks the node ID, not
+// the address it dialed.
+func TestNodeIdentityChecked(t *testing.T) {
+	certs := genCerts(t, "n1", "n2", "router")
+	n := startNode(t, "n1", node.NewStub("n1"), certs["n2"])
+	c := dial(t, n, certs["router"], time.Second)
+	if _, err := c.Apply(ctx(t), 1, 1); err == nil {
+		t.Fatal("apply succeeded against a node presenting n2's certificate as n1")
 	}
 }
 

@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: help generate lint test test-integration test-e2e dev soak tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e dev soak tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -37,9 +37,13 @@ test-integration:
 test-e2e:
 	@go test -tags e2e ./test/e2e/...
 
-## dev: build and start the compose dev cluster (lands in M0.13)
+## dev: build and start the compose dev cluster, wait until healthy, print endpoints
 dev:
-	@echo "make dev: the compose cluster lands in M0.13" >&2; exit 1
+	scripts/dev.sh
+
+## dev-down: stop the dev cluster (V=1 also removes its volumes)
+dev-down:
+	docker compose -f deploy/compose/docker-compose.yml down $(if $(V),-v)
 
 ## soak: nemesis-driven soak run (lands in M2)
 soak:

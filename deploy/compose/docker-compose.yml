@@ -1,0 +1,170 @@
+# GitDB dev cluster (plan M0.13). Start it with `make dev`; stop it with `make dev-down`.
+#
+# Every internal link goes through toxiproxy: services reach PostgreSQL and the nodes' control
+# and bulk listeners via proxies, so e2e tests can cut or slow any of them (API on :8474).
+# Credentials and certificates here are for local development only.
+name: gitdb
+
+x-build: &build
+  context: ../..
+  args:
+    GO_TAGS: failpoints
+
+x-common-env: &common-env
+  GITDB_LOG_FORMAT: text
+  GITDB_TLS_CA_FILE: /certs/ca.pem
+  GITDB_TELEMETRY_METRICS_ADDR: ":9090"
+
+x-health: &health
+  test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/readyz"]
+  interval: 2s
+  timeout: 2s
+  retries: 30
+
+x-node: &node
+  image: gitdb-node:dev
+  build: {<<: *build, target: node}
+  depends_on:
+    bootstrap: {condition: service_completed_successfully}
+    toxiproxy: {condition: service_started}
+  volumes: ["./certs:/certs:ro"]
+  healthcheck: *health
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    command: ["postgres", "-c", "synchronous_commit=on"]
+    environment:
+      POSTGRES_DB: gitdb
+      POSTGRES_PASSWORD: dev
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "gitdb"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/toxiproxy.json"]
+    volumes: ["./toxiproxy.json:/toxiproxy.json:ro"]
+    ports: ["127.0.0.1:8474:8474"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  migrate:
+    image: gitdb-admin:dev
+    build: {<<: *build, target: admin}
+    command: ["migrate", "up"]
+    environment:
+      GITDB_ADMIN_DSN: postgres://postgres:dev@postgres:5432/gitdb?sslmode=disable
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  bootstrap:
+    image: postgres:17-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/bootstrap.sql"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: gitdb
+      PGUSER: postgres
+      PGPASSWORD: dev
+    volumes: ["./bootstrap.sql:/bootstrap.sql:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  node1:
+    <<: *node
+    hostname: node1
+    environment:
+      <<: *common-env
+      GITDB_NODE_ID: node1
+      GITDB_PG_DSN: postgres://node_node1:dev@toxiproxy:15432/gitdb?sslmode=disable
+      GITDB_CONTROL_ADVERTISE: toxiproxy:17101
+      GITDB_BULK_ADVERTISE: toxiproxy:17102
+      GITDB_TLS_CERT_FILE: /certs/node1.pem
+      GITDB_TLS_KEY_FILE: /certs/node1-key.pem
+    volumes: ["./certs:/certs:ro", "node1-data:/var/lib/gitdb/data"]
+    ports: ["127.0.0.1:19101:9090"]
+
+  node2:
+    <<: *node
+    hostname: node2
+    environment:
+      <<: *common-env
+      GITDB_NODE_ID: node2
+      GITDB_PG_DSN: postgres://node_node2:dev@toxiproxy:15432/gitdb?sslmode=disable
+      GITDB_CONTROL_ADVERTISE: toxiproxy:17201
+      GITDB_BULK_ADVERTISE: toxiproxy:17202
+      GITDB_TLS_CERT_FILE: /certs/node2.pem
+      GITDB_TLS_KEY_FILE: /certs/node2-key.pem
+    volumes: ["./certs:/certs:ro", "node2-data:/var/lib/gitdb/data"]
+    ports: ["127.0.0.1:19102:9090"]
+
+  node3:
+    <<: *node
+    hostname: node3
+    environment:
+      <<: *common-env
+      GITDB_NODE_ID: node3
+      GITDB_PG_DSN: postgres://node_node3:dev@toxiproxy:15432/gitdb?sslmode=disable
+      GITDB_CONTROL_ADVERTISE: toxiproxy:17301
+      GITDB_BULK_ADVERTISE: toxiproxy:17302
+      GITDB_TLS_CERT_FILE: /certs/node3.pem
+      GITDB_TLS_KEY_FILE: /certs/node3-key.pem
+    volumes: ["./certs:/certs:ro", "node3-data:/var/lib/gitdb/data"]
+    ports: ["127.0.0.1:19103:9090"]
+
+  router:
+    image: gitdb-router:dev
+    build: {<<: *build, target: router}
+    environment:
+      <<: *common-env
+      GITDB_INSTANCE: router1
+      GITDB_PG_DSN: postgres://gitdb_router:dev@toxiproxy:15432/gitdb?sslmode=disable
+      GITDB_TLS_CERT_FILE: /certs/router.pem
+      GITDB_TLS_KEY_FILE: /certs/router-key.pem
+    volumes: ["./certs:/certs:ro"]
+    ports: ["127.0.0.1:19090:9090", "127.0.0.1:2222:2222", "127.0.0.1:8443:8443"]
+    healthcheck: *health
+    restart: unless-stopped
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      toxiproxy: {condition: service_started}
+
+  reconciler:
+    image: gitdb-reconciler:dev
+    build: {<<: *build, target: reconciler}
+    environment:
+      <<: *common-env
+      GITDB_INSTANCE: reconciler1
+      GITDB_PG_DSN: postgres://gitdb_reconciler:dev@toxiproxy:15432/gitdb?sslmode=disable
+      GITDB_TLS_CERT_FILE: /certs/reconciler.pem
+      GITDB_TLS_KEY_FILE: /certs/reconciler-key.pem
+    volumes: ["./certs:/certs:ro"]
+    ports: ["127.0.0.1:19091:9090"]
+    healthcheck: *health
+    restart: unless-stopped
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      toxiproxy: {condition: service_started}
+
+  # Object storage for backups and archives. Idle until M4. Upstream MinIO no longer
+  # publishes images; this is Chainguard's build.
+  minio:
+    image: chainguard/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: gitdb
+      MINIO_ROOT_PASSWORD: gitdb-dev-secret
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: ["minio-data:/data"]
+
+volumes:
+  pgdata:
+  node1-data:
+  node2-data:
+  node3-data:
+  minio-data:

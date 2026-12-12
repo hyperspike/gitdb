@@ -1,6 +1,6 @@
 # M0 — Foundations
 
-Status: **In progress** (M0.1–M0.12, M0.14 done; M0.13 left) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
+Status: **Done** (2026-12-12) · Plan: [plan.md §5](../plan.md#m0--foundations) · Next: [M1](m1-push-fetch.md)
 
 **Goal:** build the skeleton every later milestone builds on, and put the correctness tooling in place before the logic it checks. At the end of M0 nothing serves git yet. The services start, talk to each other over the real transport, and are tested by the real harness.
 
@@ -188,6 +188,23 @@ Exit-criteria tests: `TestControlAndBulkThroughTee` (a no-op control RPC and 1 G
   - MinIO, idle until M4.
 - One multi-stage `Dockerfile` producing the router, node and reconciler images. The node image installs git ≥ 2.45 and runs as a non-root user.
 - `make dev`: build, start, migrate, wait until healthy, and print the endpoints.
+
+*As built:* `make dev` runs `scripts/dev.sh`. It generates the dev certificates, then runs `docker compose up --build --wait`. One-shot `migrate` (gitdb-admin) and `bootstrap` (psql: dev passwords and the `node_nodeN` logins) services run before the cluster starts. Every internal link goes through toxiproxy (API on :8474): PostgreSQL, and each node's control and bulk listeners. Nodes advertise their proxy addresses. Images are built with `GO_TAGS=failpoints`, so `/failpoints/` is live on each service's metrics port. Other details:
+- The node image is Alpine 3.24 with git 2.54. It runs as uid 10001.
+- Named volumes are ext4 under Docker Desktop. The node logs a warning when `data_dir` isn't on XFS (`node.FSType`).
+- Upstream MinIO images are no longer published, so the cluster uses `chainguard/minio`.
+
+`make dev-down [V=1]` stops the cluster.
+
+Verified by hand from a clean state:
+- the whole cluster is healthy in about 35s;
+- a router-certificate client inside the network makes a control call and a 64 MiB Prepare to each node through toxiproxy;
+- a node dialled under another node's ID is refused;
+- a disabled proxy gives `ErrUnavailable`;
+- cutting PostgreSQL makes nodes log failed heartbeats and recover, while the reconciler exits on losing its lock session and is restarted into the lock;
+- `gitdb-admin check` is clean.
+
+Two transport fixes came out of this. First, `packWriter.Write`, `pipe.Write` and the server's frame writer sent a whole write as one message, so `io.Copy` from a `bytes.Reader` broke gRPC's 4 MiB limit. All writes, and `WriteChunk` (zero copy, one reference per frame), now split at `MaxFrame` (1 MiB); covered by `TestLargeWrites`. Second, clients verify a node's certificate against its node ID through the gRPC authority (`TestNodeIdentityChecked`; design §10.2).
 
 ---
 

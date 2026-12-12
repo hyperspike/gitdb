@@ -46,6 +46,12 @@ func Dial(a transport.NodeAddr, o ClientOptions) (*Client, error) {
 		creds = insecure.NewCredentials()
 	}
 	base := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, o.DialOptions...)
+	if o.TLS != nil {
+		// Verify the node's certificate against its node ID, not the address dialed: the
+		// address may be a proxy (toxiproxy in e2e, a load balancer), and a node ID can't be
+		// served by another node's certificate.
+		base = append(base, grpc.WithAuthority(string(a.ID)))
+	}
 	ctrl, err := grpc.NewClient(a.ControlAddr, base...)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s control: %w", a.ID, err)
@@ -202,18 +208,23 @@ type packWriter struct {
 }
 
 func (w *packWriter) Write(p []byte) (int, error) {
-	// The codec references data until it is written, so send a copy: io.Writer callers may
-	// reuse p as soon as Write returns.
-	if err := w.stream.SendMsg(&outFrame{field: 2, data: append([]byte(nil), p...)}); err != nil {
-		return 0, w.sendErr(err)
+	n, err := sendBytes(w.stream, 2, p)
+	if err != nil {
+		return n, w.sendErr(err)
 	}
-	return len(p), nil
+	return n, nil
 }
 
 func (w *packWriter) WriteChunk(ch transport.Chunk) error {
-	ch.Retain() // released by the codec once gRPC has written the bytes
-	if err := w.stream.SendMsg(&outFrame{field: 2, data: ch.Bytes(), chunk: ch}); err != nil {
-		return w.sendErr(err)
+	// Zero copy: each frame is a slice of the chunk holding its own reference, released by
+	// the codec once gRPC has written it.
+	for data := ch.Bytes(); len(data) > 0; {
+		k := min(len(data), MaxFrame)
+		ch.Retain()
+		if err := w.stream.SendMsg(&outFrame{field: 2, data: data[:k], chunk: ch}); err != nil {
+			return w.sendErr(err)
+		}
+		data = data[k:]
 	}
 	return nil
 }
@@ -281,13 +292,14 @@ type pipe struct {
 }
 
 func (p *pipe) Write(b []byte) (int, error) {
-	if err := p.s.SendMsg(&outFrame{field: 2, data: append([]byte(nil), b...)}); err != nil {
+	n, err := sendBytes(p.s, 2, b)
+	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return 0, io.ErrClosedPipe
+			return n, io.ErrClosedPipe
 		}
-		return 0, p.c.wrap(p.op, err)
+		return n, p.c.wrap(p.op, err)
 	}
-	return len(b), nil
+	return n, nil
 }
 
 func (p *pipe) Read(b []byte) (int, error) {

@@ -529,6 +529,8 @@ All RPCs that change state are idempotent, keyed by `txid` or `(repo, generation
 2. **Flow-control windows.** If the default windows aren't tuned, they cap per-stream throughput. grpc-go adjusts the window from measured bandwidth by default. *Mitigation:* set `InitialWindowSize` and `InitialConnWindowSize` explicitly on the bulk connections and benchmark them.
 3. **Copies per message.** Packs carried as protobuf `bytes` chunks cost allocations and copies. *Mitigation:* 1 MiB chunks, pooled buffers, and a pass-through codec on the bulk services, so `UploadPack` and `InternalFetch` carry raw git pkt-line bytes without re-framing.
 
+**Peer identity.** A node's certificate names its node ID. Clients check the certificate against the node ID they expect (the TLS server name is the node ID, not the dialed address), so a proxy or load balancer in the path changes nothing, and one node can't answer for another. Data frames are at most 1 MiB whatever the caller writes, which keeps them under gRPC's message limit.
+
 **Transport is hidden behind an interface.** Router, reconciler and node code depend on `transport.NodeClient`, never on gRPC types. Swapping the transport later changes one package.
 
 ```go

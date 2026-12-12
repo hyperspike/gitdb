@@ -215,10 +215,7 @@ func (r *frameReader) close() { r.in.free() }
 type frameWriter struct{ s grpc.ServerStream }
 
 func (w frameWriter) Write(b []byte) (int, error) {
-	if err := w.s.SendMsg(&outFrame{field: 1, data: append([]byte(nil), b...)}); err != nil {
-		return 0, err
-	}
-	return len(b), nil
+	return sendBytes(w.s, 1, b)
 }
 
 type readWriter struct {

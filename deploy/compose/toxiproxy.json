@@ -1,0 +1,9 @@
+[
+  {"name": "pg",            "listen": "0.0.0.0:15432", "upstream": "postgres:5432", "enabled": true},
+  {"name": "node1-control", "listen": "0.0.0.0:17101", "upstream": "node1:7001",    "enabled": true},
+  {"name": "node1-bulk",    "listen": "0.0.0.0:17102", "upstream": "node1:7002",    "enabled": true},
+  {"name": "node2-control", "listen": "0.0.0.0:17201", "upstream": "node2:7001",    "enabled": true},
+  {"name": "node2-bulk",    "listen": "0.0.0.0:17202", "upstream": "node2:7002",    "enabled": true},
+  {"name": "node3-control", "listen": "0.0.0.0:17301", "upstream": "node3:7001",    "enabled": true},
+  {"name": "node3-bulk",    "listen": "0.0.0.0:17302", "upstream": "node3:7002",    "enabled": true}
+]
