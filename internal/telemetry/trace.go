@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // TraceOptions configures InitTracing.
@@ -19,6 +20,15 @@ type TraceOptions struct {
 	Endpoint string
 	// Insecure sends spans without TLS, for a collector on localhost or in compose.
 	Insecure bool
+	// SampleRatio is the share of root traces kept. A span with a parent follows the
+	// parent's decision, carried in the W3C traceparent, so a push the router samples is
+	// sampled on every node it touches (M4.O3).
+	SampleRatio float64
+}
+
+// Sampler is the sampler InitTracing installs: parent-based, with ratio for roots.
+func Sampler(ratio float64) sdktrace.Sampler {
+	return sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))
 }
 
 // InitTracing installs the global tracer provider and the W3C trace-context propagator, so
@@ -42,7 +52,17 @@ func InitTracing(ctx context.Context, o TraceOptions) (shutdown func(context.Con
 		attribute.String("service.name", o.Service),
 		attribute.String("service.instance.id", o.Instance),
 	)
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res))
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res),
+		sdktrace.WithSampler(Sampler(o.SampleRatio)))
 	otel.SetTracerProvider(tp)
 	return tp.Shutdown, nil
+}
+
+// TraceID returns the id of ctx's trace when it is sampled, for joining a log record to its
+// trace, or "".
+func TraceID(ctx context.Context) string {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsSampled() {
+		return sc.TraceID().String()
+	}
+	return ""
 }

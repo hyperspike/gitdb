@@ -110,7 +110,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.internal(w, req, "resolve repo", err)
 		return
 	}
-	ctx = telemetry.WithRepoID(ctx, int64(repo.ID))
+	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaHTTP, p)
 	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
 	if err != nil {
 		r.internal(w, req, "authorize", err)

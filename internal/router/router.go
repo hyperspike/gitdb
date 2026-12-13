@@ -11,12 +11,16 @@ import (
 
 	"github.com/jonboulle/clockwork"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
 
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/tee"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
+
+// tracer starts the router's spans. With no OTLP endpoint the global provider is a no-op.
+var tracer = otel.Tracer("github.com/hyperspike/gitdb/internal/router")
 
 // Nodes gives the router a client per node; *transport.Registry satisfies it.
 type Nodes interface {
@@ -33,6 +37,8 @@ type Config struct {
 	Authz *auth.Authorizer
 	Clock clockwork.Clock
 	Log   *slog.Logger
+	// AccessLog receives one record per read exchange (M4.O3); nil logs none.
+	AccessLog *slog.Logger
 	// Registerer receives the router's metrics; nil skips them.
 	Registerer prometheus.Registerer
 

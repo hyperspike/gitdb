@@ -67,7 +67,7 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 		r.cfg.Log.ErrorContext(ctx, "ssh: resolve repo", "err", err)
 		return fatal("gitdb: internal error\n")
 	}
-	ctx = telemetry.WithRepoID(ctx, int64(repo.ID))
+	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaSSH, p)
 	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "ssh: authorize", "err", err)
@@ -128,9 +128,9 @@ func (r *Router) sshUploadPackV2(ctx context.Context, repo Repo, gitProtocol str
 			return nil // a bare flush: the client is done
 		}
 		hdr := transport.UploadPackHeader{Repo: repo.ID, GitProtocol: gitProtocol, MinGeneration: pin.gen}
-		start := r.cfg.Clock.Now()
-		err = r.uploadPackOn(ctx, pin.node, hdr, bytes.NewReader(req), rw)
-		r.observeRead("fetch", start, err)
+		op, in, out := r.beginRead(ctx, "fetch", repo, bytes.NewReader(req), rw)
+		err = r.uploadPackOn(op.ctx, pin.node, hdr, in, out)
+		r.endRead(op, pin.node, pin.gen, err)
 		if err != nil {
 			return err
 		}

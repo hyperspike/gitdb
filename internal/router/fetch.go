@@ -110,11 +110,13 @@ func (r *Router) uploadPack(ctx context.Context, repo Repo, gitProtocol string, 
 // first can't be opened, and returns the replica and generation it used. hdr's Repo and
 // MinGeneration are filled in.
 func (r *Router) uploadPackAny(ctx context.Context, repo Repo, hdr transport.UploadPackHeader, in io.Reader, out io.Writer) (p pinned, err error) {
-	kind, start := "fetch", r.cfg.Clock.Now()
+	kind := "fetch"
 	if hdr.AdvertiseRefs {
 		kind = "advertise"
 	}
-	defer func() { r.observeRead(kind, start, err) }()
+	op, in, out := r.beginRead(ctx, kind, repo, in, out)
+	ctx = op.ctx
+	defer func() { r.endRead(op, p.node, p.gen, err) }()
 	skip := map[transport.NodeID]bool{}
 	for {
 		node, gen, err := r.pickReplica(ctx, repo, skip)
@@ -178,15 +180,20 @@ func (r *Router) uploadPackOn(ctx context.Context, node transport.NodeID, hdr tr
 	return cerr
 }
 
+// readOutcome classes a read's error: ok, unavailable or error.
+func readOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, transport.ErrUnavailable) || errors.Is(err, errNoReplica):
+		return "unavailable"
+	default:
+		return "error"
+	}
+}
+
 // observeRead records one upload-pack exchange for the read-path metrics.
 func (r *Router) observeRead(kind string, start time.Time, err error) {
-	outcome := "ok"
-	switch {
-	case errors.Is(err, transport.ErrUnavailable) || errors.Is(err, errNoReplica):
-		outcome = "unavailable"
-	case err != nil:
-		outcome = "error"
-	}
-	r.m.reads.WithLabelValues(kind, outcome).Inc()
+	r.m.reads.WithLabelValues(kind, readOutcome(err)).Inc()
 	r.m.readTime.WithLabelValues(kind).Observe(r.cfg.Clock.Since(start).Seconds())
 }

@@ -24,6 +24,11 @@ x-common-env: &common-env
   GITDB_OBJECT_STORE_SECRET_KEY_FILE: /certs/s3-secret
   GITDB_TLS_CA_FILE: /certs/ca.pem
   GITDB_TELEMETRY_METRICS_ADDR: ":9090"
+  # Tracing (M4.O3) is off unless GITDB_OTLP_ENDPOINT is set, e.g. to jaeger:4317 with the
+  # monitoring profile. Compose keeps every trace; production samples 10% by default.
+  GITDB_TELEMETRY_OTLP_ENDPOINT: ${GITDB_OTLP_ENDPOINT:-}
+  GITDB_TELEMETRY_OTLP_INSECURE: "true"
+  GITDB_TELEMETRY_TRACE_SAMPLE_RATIO: ${GITDB_TRACE_SAMPLE_RATIO:-1}
 
 x-health: &health
   test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/readyz"]
@@ -319,7 +324,14 @@ services:
       - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/gitdb.yml:ro
       - ../monitoring/dashboards:/var/lib/grafana/dashboards/gitdb:ro
     ports: ["127.0.0.1:3000:3000"]
-    depends_on: [prometheus]
+    depends_on: [prometheus, jaeger]
+
+  # Traces (M4.O3): OTLP/gRPC on jaeger:4317, the UI on 127.0.0.1:16686, and a Grafana
+  # datasource. In-memory storage: traces go when it stops.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [monitoring]
+    ports: ["127.0.0.1:16686:16686"]
 
 volumes:
   etcd-data:

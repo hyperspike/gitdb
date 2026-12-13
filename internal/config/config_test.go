@@ -186,15 +186,17 @@ func TestLoadRejects(t *testing.T) {
 		file      string
 		want      string
 	}{
-		"missing dsn":         {want: "pg.dsn is required"},
-		"quorum above rf":     {env: []string{"GITDB_PG_DSN=x", "GITDB_WRITE_QUORUM=4"}, want: "write_quorum (4) must not exceed replication_factor (3)"},
-		"replica over budget": {env: []string{"GITDB_PG_DSN=x", "GITDB_TEE_REPLICA_BUFFER=2 GiB"}, want: "tee_replica_buffer (2 GiB) must not exceed tee_buffer_budget (1 GiB)"},
-		"zero duration":       {args: []string{"--pg-dsn=x", "--apply-timeout=0s"}, want: "apply_timeout must be positive"},
-		"bad duration":        {args: []string{"--pg-dsn=x", "--apply-timeout=soon"}, want: `invalid duration "soon"`},
-		"unknown yaml key":    {args: []string{"--config=f"}, file: "pg: {dsn: x}\napply_timout: 1s\n", want: `unknown setting "apply_timout"`},
-		"unknown flag":        {args: []string{"--nope"}, want: "flag provided but not defined"},
-		"partial tls":         {env: []string{"GITDB_PG_DSN=x", "GITDB_TLS_CA_FILE=ca.pem"}, want: "must be set together"},
-		"bad log level":       {env: []string{"GITDB_PG_DSN=x", "GITDB_LOG_LEVEL=loud"}, want: "log.level must be"},
+		"missing dsn":          {want: "pg.dsn is required"},
+		"quorum above rf":      {env: []string{"GITDB_PG_DSN=x", "GITDB_WRITE_QUORUM=4"}, want: "write_quorum (4) must not exceed replication_factor (3)"},
+		"replica over budget":  {env: []string{"GITDB_PG_DSN=x", "GITDB_TEE_REPLICA_BUFFER=2 GiB"}, want: "tee_replica_buffer (2 GiB) must not exceed tee_buffer_budget (1 GiB)"},
+		"zero duration":        {args: []string{"--pg-dsn=x", "--apply-timeout=0s"}, want: "apply_timeout must be positive"},
+		"bad duration":         {args: []string{"--pg-dsn=x", "--apply-timeout=soon"}, want: `invalid duration "soon"`},
+		"unknown yaml key":     {args: []string{"--config=f"}, file: "pg: {dsn: x}\napply_timout: 1s\n", want: `unknown setting "apply_timout"`},
+		"unknown flag":         {args: []string{"--nope"}, want: "flag provided but not defined"},
+		"partial tls":          {env: []string{"GITDB_PG_DSN=x", "GITDB_TLS_CA_FILE=ca.pem"}, want: "must be set together"},
+		"bad log level":        {env: []string{"GITDB_PG_DSN=x", "GITDB_LOG_LEVEL=loud"}, want: "log.level must be"},
+		"sample ratio above 1": {env: []string{"GITDB_PG_DSN=x", "GITDB_TELEMETRY_TRACE_SAMPLE_RATIO=1.5"}, want: "trace_sample_ratio must be between 0 and 1"},
+		"bad sample ratio":     {env: []string{"GITDB_PG_DSN=x", "GITDB_TELEMETRY_TRACE_SAMPLE_RATIO=most"}, want: `invalid number "most"`},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -28,6 +28,10 @@ func Validate(cfg any) error {
 			if f.def != "" && v <= 0 {
 				errs = append(errs, fmt.Errorf("%s must be positive, got %d", f.key, v))
 			}
+		case float64:
+			if v < 0 || v > 1 {
+				errs = append(errs, fmt.Errorf("%s must be between 0 and 1, got %g", f.key, v))
+			}
 		case string:
 			if f.required && v == "" {
 				errs = append(errs, fmt.Errorf("%s is required (flag --%s or env %s)", f.key, f.flagName(), f.envName()))

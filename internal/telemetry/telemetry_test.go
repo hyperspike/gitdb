@@ -43,6 +43,25 @@ func TestLoggerStampsAndRedacts(t *testing.T) {
 	}
 }
 
+// M4.O3: access records go to their own stream, tagged log=access, stamped and redacted like
+// any other record.
+func TestAccessLogger(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewAccessLogger("gitdb-router", "r1", &buf)
+	key := "pa" + "th" // a dynamic key, which gitdblint can't see
+	log.InfoContext(WithRepoID(context.Background(), 7), "read", "principal_id", 3, key, "acme/api")
+	var rec map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+		t.Fatalf("%v: %s", err, buf.String())
+	}
+	if rec["log"] != "access" || rec["service"] != "gitdb-router" || rec["repo_id"] != float64(7) || rec["principal_id"] != float64(3) {
+		t.Errorf("record %v", rec)
+	}
+	if strings.Contains(buf.String(), "acme/api") {
+		t.Errorf("path reached the access log: %s", buf.String())
+	}
+}
+
 func TestLoggerLevel(t *testing.T) {
 	var buf bytes.Buffer
 	log := NewLogger(LogOptions{Level: "warn", Format: "text", Out: &buf})

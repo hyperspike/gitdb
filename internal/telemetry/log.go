@@ -42,6 +42,15 @@ func NewLogger(o LogOptions) *slog.Logger {
 	return slog.New(&ctxHandler{h}).With(slog.String("service", o.Service), slog.String("instance", o.Instance))
 }
 
+// NewAccessLogger returns the JSON logger for read access records (M4.O3). Each record carries
+// log=access, so a pipeline that merges streams can still route them: access logs are
+// Confidential (design §11.6), kept access_log_retention, where the service log is Internal.
+// Repos are named by id here too, and path and ref attributes are redacted as in NewLogger.
+func NewAccessLogger(service, instance string, out io.Writer) *slog.Logger {
+	return NewLogger(LogOptions{Service: service, Instance: instance, Level: "info", Out: out}).
+		With(slog.String("log", "access"))
+}
+
 func redact(_ []string, a slog.Attr) slog.Attr {
 	if forbiddenKeys[strings.ToLower(a.Key)] {
 		return slog.String(a.Key, Redacted)

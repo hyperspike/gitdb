@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/jonboulle/clockwork"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"google.golang.org/grpc"
 
 	"github.com/hyperspike/gitdb/internal/app"
 	"github.com/hyperspike/gitdb/internal/config"
@@ -69,6 +71,7 @@ type Cluster struct {
 	clock  *clockwork.FakeClock
 	faults *faulty.Faults
 	logs   *syncBuffer
+	access *syncBuffer // every router's read access log (M4.O3)
 	// skipCheck turns off the invariant check at cleanup, for tests of documented losses.
 	skipCheck atomic.Bool
 
@@ -123,7 +126,7 @@ func New(t testing.TB, o Options) *Cluster {
 	}
 	c := &Cluster{
 		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClockAt(time.Now()), faults: faulty.New(),
-		logs: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
+		logs: &syncBuffer{}, access: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
 	}
 	c.kekFile = filepath.Join(t.TempDir(), "platform.kek")
 	if err := keys.GenerateFileKEK(c.kekFile); err != nil {
@@ -358,7 +361,10 @@ func (c *Cluster) startRouter() {
 	var cfg config.Router
 	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1),
 		"GITDB_PLATFORM_KEK_FILE="+c.kekFile, "GITDB_SSH_HOST_KEY_FILES="+c.hostKeyFile)
-	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))
+	// The otelgrpc client handler carries trace context to the nodes, as RouterDialer's
+	// telemetry options do in production.
+	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D(),
+		DialOptions: []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler())}}))
 	var reg *transport.Registry
 	var ring *keys.Ring
 	gitLis, httpLis, sshLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
@@ -368,6 +374,7 @@ func (c *Cluster) startRouter() {
 			Dialer:     dialer,
 			OnRegistry: func(r *transport.Registry) { reg = r },
 			OnRing:     func(r *keys.Ring) { ring = r },
+			AccessLog:  c.access,
 			Git:        gitLis,
 			SSH:        sshLis,
 		})
@@ -632,6 +639,9 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// AccessLog returns every router's read access log so far, one JSON record per line.
+func (c *Cluster) AccessLog() string { return c.access.String() }
 
 // GitURL returns router r's git endpoint, e.g. http://127.0.0.1:41234.
 func (c *Cluster) GitURL(r int) string {

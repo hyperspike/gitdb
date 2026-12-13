@@ -102,6 +102,12 @@ func (f field) set(s string) error {
 			return fmt.Errorf("%s: invalid integer %q", f.key, s)
 		}
 		*p = v
+	case *float64:
+		v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		if err != nil {
+			return fmt.Errorf("%s: invalid number %q", f.key, s)
+		}
+		*p = v
 	case *bool:
 		v, err := strconv.ParseBool(s)
 		if err != nil {

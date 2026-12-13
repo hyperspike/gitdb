@@ -10,6 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/pktline"
@@ -85,7 +89,11 @@ func (p *progress) printf(format string, args ...any) {
 
 // push runs the write path for one receive-pack request (design §5.1 steps 1–9). role is the
 // pusher's effective role on the repo, for ref rules.
-func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role auth.Role, req *pushRequest, prog *progress) pushResult {
+func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role auth.Role, req *pushRequest, prog *progress) (out pushResult) {
+	ctx, span := tracer.Start(ctx, "git.push", trace.WithAttributes(
+		attribute.Int64("gitdb.repo_id", int64(repo.ID)), attribute.Int64("gitdb.org_id", repo.Org),
+		attribute.Int("gitdb.commands", len(req.Commands))))
+	defer func() { endPushSpan(span, out) }()
 	crashed := false
 	res := pushResult{cmds: req.Commands}
 	atomic := req.Caps.Has("atomic")
@@ -110,6 +118,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	// waits up to read_wait, like reads do (design §5.1 step 1). Failing instead would tell the
 	// client "fetch first" or "retry" for a push whose leases still hold.
 	start := r.cfg.Clock.Now()
+	actx, admit := tracer.Start(ctx, "push.admit")
+	defer admit.End() // ended early on success; a second End is a no-op
 	q := max(r.cfg.WriteQuorum, repo.WriteQuorum)
 	deadline := time.Now().Add(r.cfg.ReadWait)
 	var (
@@ -120,7 +130,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		cur        []Replica
 		replicas   []Replica
 	)
-	rules, err := r.cfg.Store.RefRules(ctx, repo)
+	rules, err := r.cfg.Store.RefRules(actx, repo)
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "push: read ref rules", "err", err)
 		return failAll(msgInternal)
@@ -128,7 +138,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	for {
 		var refs []Ref
 		var err error
-		gen, refs, err = r.cfg.Store.Refs(ctx, repo)
+		gen, refs, err = r.cfg.Store.Refs(actx, repo)
 		if err != nil {
 			r.cfg.Log.ErrorContext(ctx, "push: read refs", "err", err)
 			return failAll(msgInternal)
@@ -149,7 +159,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 			return failAll(msgReadOnly)
 		}
 		var pgGen transport.Generation
-		pgGen, replicas, err = r.cfg.Store.Replicas(ctx, repo)
+		pgGen, replicas, err = r.cfg.Store.Replicas(actx, repo)
 		if err != nil {
 			r.cfg.Log.ErrorContext(ctx, "push: read replicas", "err", err)
 			return failAll(msgInternal)
@@ -169,6 +179,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	admit.SetAttributes(attribute.Int64("gitdb.generation", int64(gen)), attribute.Int("gitdb.current_replicas", len(cur)))
+	admit.End()
 	tx, err := newTxID()
 	if err != nil {
 		return failAll(msgInternal)
@@ -178,6 +190,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		return failAll(msgInternal)
 	}
 	ctx = telemetryTx(ctx, tx)
+	span.SetAttributes(attribute.String("gitdb.txid", tx.String()))
 	committed := false
 	var opened []transport.NodeClient
 	defer func() {
@@ -195,6 +208,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	for i, c := range live {
 		cmds[i] = transport.Command{Name: c.Name, Old: c.Old, New: c.New}
 	}
+	pctx, prep := tracer.Start(ctx, "push.prepare")
+	defer prep.End()
 	hdr := transport.PrepareHeader{Repo: repo.ID, Tx: tx, Commands: cmds, ObjectFormat: repo.ObjectFormat, MaxInputSize: r.cfg.MaxPackInputSize}
 	var teeReps []tee.Replica
 	for _, rep := range cur {
@@ -202,7 +217,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		if err != nil {
 			continue
 		}
-		w, err := cl.Prepare(ctx, hdr)
+		w, err := cl.Prepare(pctx, hdr)
 		if err != nil {
 			r.cfg.Log.WarnContext(ctx, "push: open prepare", "node", rep.Node, "err", err)
 			continue
@@ -220,8 +235,11 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	if allDeletes(live) {
 		pack = bytes.NewReader(nil)
 	}
-	teeRes, err := r.cfg.Tee.Run(ctx, pack, teeReps, q)
+	teeRes, err := r.cfg.Tee.Run(pctx, pack, teeReps, q)
 	r.observe("prepare", start)
+	prep.SetAttributes(attribute.Int64("gitdb.pack_bytes", teeRes.Size), attribute.Int("gitdb.prepared", teeRes.Prepared),
+		attribute.Int("gitdb.replicas", len(teeReps)))
+	prep.End()
 	if err != nil || teeRes.Prepared < q {
 		if rejectedByAll(teeRes) {
 			r.m.pushes.WithLabelValues("bad_pack").Inc()
@@ -247,8 +265,11 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	}
 
 	// Step 5: policy hooks on the first prepared replica, one retry on another.
-	hres, ok := r.runHooks(ctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
+	hctx, hooks := tracer.Start(ctx, "push.hooks")
+	hres, ok := r.runHooks(hctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
 		ProtectionLevel: repo.ProtectionLevel, PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path}, prepared)
+	hooks.SetAttributes(attribute.Int("gitdb.rejections", len(hres.Rejections)))
+	hooks.End()
 	if !ok {
 		r.m.pushes.WithLabelValues("hooks_unavailable").Inc()
 		return failAll(msgRetry)
@@ -284,7 +305,9 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	}
 
 	// The secret scan's verdict for this repo's protection level (design §11.6, §11.9).
-	block, secrets, err := r.secretVerdict(ctx, repo, p.ID, req.Options, hres)
+	sctx, verdict := tracer.Start(ctx, "push.secret_verdict")
+	block, secrets, err := r.secretVerdict(sctx, repo, p.ID, req.Options, hres)
+	verdict.End()
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "push: secret verdict", "err", err)
 		return failAll(msgInternal)
@@ -316,7 +339,9 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		return failAll(msgRetry)
 	}
 	pstart := r.cfg.Clock.Now()
-	promoted := r.fanOut(ctx, prepared, func(ctx context.Context, cl transport.NodeClient) error {
+	pmctx, prom := tracer.Start(ctx, "push.promote")
+	defer prom.End()
+	promoted := r.fanOut(pmctx, prepared, func(ctx context.Context, cl transport.NodeClient) error {
 		return cl.Promote(ctx, repo.ID, tx)
 	})
 	r.observe("promote", pstart)
@@ -324,10 +349,12 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		r.m.pushes.WithLabelValues("promote_failed").Inc()
 		return failAll(msgRetry)
 	}
-	if err := r.cfg.Store.MarkPromoted(ctx, repo, tx, promoted); err != nil {
+	if err := r.cfg.Store.MarkPromoted(pmctx, repo, tx, promoted); err != nil {
 		r.cfg.Log.ErrorContext(ctx, "push: mark promoted", "err", err)
 		return failAll(msgInternal)
 	}
+	prom.SetAttributes(attribute.Int("gitdb.promoted", len(promoted)))
+	prom.End()
 	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterPromote)); err != nil {
 		return failAll(msgRetry)
 	}
@@ -344,7 +371,14 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	// Past promote, a client hanging up must not leave the commit's outcome undecided: the
 	// commit runs to completion on its own deadline.
 	cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.scoped(ctx)), 30*time.Second)
+	cctx, commit := tracer.Start(cctx, "push.commit")
 	cres, err := r.cfg.Store.Commit(cctx, creq)
+	if err == nil {
+		commit.SetAttributes(attribute.Int64("gitdb.generation", int64(cres.Generation)))
+	} else {
+		commit.SetStatus(codes.Error, "commit failed")
+	}
+	commit.End()
 	ccancel()
 	r.observe("commit", cstart)
 	switch {
@@ -381,12 +415,33 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	// Step 8–9: Apply on the promoted replicas; reply after the first success or
 	// apply_timeout, whichever comes first. The push is durable either way.
 	astart := r.cfg.Clock.Now()
-	r.apply(ctx, repo, cres.Generation, promoted)
+	apctx, ap := tracer.Start(ctx, "push.apply")
+	r.apply(apctx, repo, cres.Generation, promoted)
+	ap.End()
 	r.observe("apply", astart)
 	_ = crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterAfterApply))
 	r.m.pushes.WithLabelValues("ok").Inc()
 	r.observe("total", start)
 	return res
+}
+
+// endPushSpan records a push's outcome on its root span: how many commands were accepted and
+// rejected, and an error status when none was accepted. Rejection reasons stay out of the span,
+// since they sit beside ref names in the report.
+func endPushSpan(span trace.Span, res pushResult) {
+	ok, rejected := 0, 0
+	for _, c := range res.cmds {
+		if c.Result == "" {
+			ok++
+		} else {
+			rejected++
+		}
+	}
+	span.SetAttributes(attribute.Int("gitdb.accepted", ok), attribute.Int("gitdb.rejected", rejected))
+	if res.unpack != "" || (ok == 0 && rejected > 0) {
+		span.SetStatus(codes.Error, "push rejected")
+	}
+	span.End()
 }
 
 func nilIfZero(b []byte) []byte {

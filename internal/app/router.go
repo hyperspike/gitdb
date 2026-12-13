@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,32 @@ type RouterDeps struct {
 	Git net.Listener
 	// SSH is the SSH front door's listener; nil listens on ssh_listen.
 	SSH net.Listener
+	// AccessLog receives the read access log; nil writes where access_log says.
+	AccessLog io.Writer
+}
+
+// openAccessLog returns where access_log sends read access records (M4.O3), and a close
+// function. A file is opened for append with mode 0600: the records are Confidential (design
+// §11.6). Rotation is the log shipper's, with copytruncate, and so is access_log_retention.
+func openAccessLog(dest string) (io.Writer, func() error, error) {
+	nop := func() error { return nil }
+	switch dest {
+	case "", "off":
+		return nil, nop, nil
+	case "stdout":
+		return os.Stdout, nop, nil
+	case "stderr":
+		return os.Stderr, nop, nil
+	}
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) // #nosec G304 -- operator-configured path
+	if err != nil {
+		return nil, nil, fmt.Errorf("access_log: %w", err)
+	}
+	if st, err := f.Stat(); err == nil && st.Mode().Perm()&0o077 != 0 {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("access_log: %s is accessible by group or others (mode %v); chmod 600 it", dest, st.Mode().Perm())
+	}
+	return f, f.Close, nil
 }
 
 // RouterDialer is the production dialer for a router or reconciler.
@@ -117,6 +144,14 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		d.OnRegistry(reg)
 	}
 
+	if d.AccessLog == nil {
+		w, closeLog, err := openAccessLog(cfg.AccessLog)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = closeLog() }()
+		d.AccessLog = w
+	}
 	rt, err := newRouter(cfg, d, instance, pool, reg)
 	if err != nil {
 		return err
@@ -410,11 +445,15 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		ClockSkew: cfg.ClockSkew.D(), MaxTTL: cfg.FederatedTokenMaxTTL.D(),
 	})
 	authz := auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock)
+	var accessLog *slog.Logger
+	if d.AccessLog != nil {
+		accessLog = telemetry.NewAccessLogger("gitdb-router", instance, d.AccessLog)
+	}
 	git := router.New(router.Config{
 		ID: instance, Store: store.RouterStore{Pool: pool}, Nodes: reg, Tee: t,
 		Auth:  authn,
 		Authz: authz,
-		Clock: d.Clock, Log: d.Log, Registerer: d.Registry,
+		Clock: d.Clock, Log: d.Log, Registerer: d.Registry, AccessLog: accessLog,
 		WriteQuorum: cfg.WriteQuorum, ApplyTimeout: cfg.ApplyTimeout.D(), HookTimeout: cfg.HookTimeout.D(), ControlTimeout: cfg.ControlRPCTimeout.D(),
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),

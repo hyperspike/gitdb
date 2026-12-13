@@ -80,7 +80,12 @@ type Log struct {
 type Telemetry struct {
 	MetricsAddr  string `key:"metrics_addr" default:":9090" help:"address of /metrics, /livez and /readyz"`
 	PprofAddr    string `key:"pprof_addr" default:"127.0.0.1:6060" help:"localhost-only /debug/pprof listener; empty disables it"`
-	OTLPEndpoint string `key:"otlp_endpoint" help:"OTLP trace endpoint; empty disables tracing"`
+	OTLPEndpoint string `key:"otlp_endpoint" help:"OTLP/gRPC trace collector (host:port); empty disables tracing"`
+	OTLPInsecure bool   `key:"otlp_insecure" help:"send spans to the collector without TLS (a collector on localhost or in compose)"`
+	// TraceSampleRatio is the share of traces a service starts on its own that are kept. A
+	// span with a parent follows the parent's decision, so a push sampled at the router is
+	// sampled on every node and in PostgreSQL too (M4.O3).
+	TraceSampleRatio float64 `key:"trace_sample_ratio" default:"0.1" help:"share of root traces sampled, 0 to 1"`
 }
 
 // TLS holds mTLS files for internal gRPC (design §10.2). M4 automates issuance.
@@ -124,6 +129,9 @@ type Router struct {
 	// only for development and tests.
 	HTTPSCertFile string `key:"https_cert_file" help:"TLS certificate for git over HTTPS"`
 	HTTPSKeyFile  string `key:"https_key_file" secret:"true" help:"TLS key for git over HTTPS"`
+	// AccessLog is where read access records go (M4.O3). They are Confidential (design
+	// §11.6) where the service log is Internal, so they get their own stream.
+	AccessLog string `key:"access_log" default:"stdout" help:"read access log: stdout, stderr, a file path (appended, mode 0600) or off"`
 
 	ReplicationFactor int `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum       int `key:"write_quorum" design:"write_quorum"`

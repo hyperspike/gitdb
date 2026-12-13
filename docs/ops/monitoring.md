@@ -79,3 +79,46 @@ The reconciler's `status` loop computes the cluster-wide gauges from PostgreSQL 
 | Nodes | heartbeat age, prepare queue, upload-packs, quarantine, and control-RPC p99 with and without bulk in flight |
 | Reconciler | loop lag, errors and duration; heals, placement, maintenance, backups, restore tests, KEK errors, erasure |
 | Identity | token and role cache hit rates, invalidations, SSH auth failures, revoked leaked credentials, certificate expiry |
+
+## Traces
+
+Every service exports OpenTelemetry spans over OTLP/gRPC to `telemetry.otlp_endpoint` (`host:port`; empty, the default, turns tracing off; `telemetry.otlp_insecure` skips TLS for a collector on localhost). Trace context travels in the W3C `traceparent` across the gRPC hop, so one push is one trace:
+
+```
+git.push                      router; repo_id, org_id, txid, commands, accepted, rejected
+├─ push.admit                 ref rules, refs and replicas read under read_wait
+│  └─ pg <query>              every PostgreSQL query is a span, named by its sqlc name
+├─ push.prepare               pack bytes, prepared, replicas
+│  └─ …/BulkService/Prepare   one server span on each node
+├─ push.hooks                 RunHooks on the first prepared node
+├─ push.secret_verdict
+├─ push.promote               Promote on each prepared node, then MarkPromoted
+├─ push.commit                the commit transaction; generation
+│  └─ pg <query>
+└─ push.apply                 Apply on each promoted node, and the node's own PostgreSQL reads
+```
+
+Reads are `git.upload-pack` spans (kind, node, generation, bytes in and out, outcome), one per exchange.
+
+**Sampling.** `telemetry.trace_sample_ratio` (default 0.1) is the share of traces a service starts itself. A span with a parent follows the parent, so a push the router samples is sampled on every node and in PostgreSQL too, and a push it drops costs the nodes nothing. A PostgreSQL query outside a sampled trace (the reconciler's loops, heartbeats) gets no span.
+
+**What spans carry.** Ids, counts and outcomes only: no repo path, ref name, SQL text, query arguments or PostgreSQL error message (design §11.6). A failed query records only its SQLSTATE. `TestPushTrace` pushes to a branch and checks the trace's shape, and that no span or event attribute holds the path or the ref name. A trace backend is therefore Internal, like the metrics.
+
+In compose, start the monitoring profile with `GITDB_OTLP_ENDPOINT=jaeger:4317`. Jaeger's UI is on `127.0.0.1:16686`, and Grafana has it as a datasource. Compose samples every trace (`GITDB_TRACE_SAMPLE_RATIO`, default 1 there).
+
+## Access logs
+
+Each router writes one JSON record per read exchange, that is per upload-pack advertisement or fetch over HTTP, and per protocol v2 command over SSH (a v0 SSH session is one record), to `access_log`:
+
+```json
+{"time":"…","level":"INFO","msg":"read","service":"gitdb-router","instance":"router1","log":"access",
+ "transport":"http","op":"fetch","org_id":3,"node":"node2","generation":41,"bytes_in":312,"bytes_out":48211,
+ "duration_ms":18.4,"outcome":"ok","principal_id":17,"principal_kind":"user","credential_id":52,
+ "auth_method":"token","trace_id":"4bf9…","repo_id":9}
+```
+
+- `access_log` is `stdout` (the default), `stderr`, a file path, or `off`. The service log goes to stderr, so the default keeps the two apart. A file is opened for append with mode 0600, and the router refuses one readable by group or others. Rotate it with `copytruncate`.
+- Access logs are **Confidential** (design §11.6): they tie principals to the repos they read. The service log and metrics are Internal. Ship them to a separate index, keep them `access_log_retention` (90d by default, open question 7), and let the shipper delete older ones. GitDB doesn't prune them. Each record has `log: access` so a pipeline that merges stdout and stderr can still route them.
+- Principals and repos appear by id, never by name or path. An anonymous read of a `public_read` repo has `anonymous: true` and no principal fields. Erasing a principal (B5) therefore leaves only an id that no longer resolves.
+- `trace_id` is present when the read was sampled, to join the record to its trace.
+- Pushes aren't in the access log. They are in `ref_log` (principal, credential and auth method of every committed push) and in traces.

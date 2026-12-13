@@ -146,7 +146,8 @@ func tlsFiles(c config.TLS) tgrpc.TLSFiles {
 
 // common starts what every service runs beside its own work: tracing, HTTP and pprof.
 func common(ctx context.Context, g *errgroup.Group, service, instance string, c config.Common, d Deps, h *health) error {
-	shutdown, err := telemetry.InitTracing(ctx, telemetry.TraceOptions{Service: service, Instance: instance, Endpoint: c.Telemetry.OTLPEndpoint})
+	shutdown, err := telemetry.InitTracing(ctx, telemetry.TraceOptions{Service: service, Instance: instance,
+		Endpoint: c.Telemetry.OTLPEndpoint, Insecure: c.Telemetry.OTLPInsecure, SampleRatio: c.Telemetry.TraceSampleRatio})
 	if err != nil {
 		return err
 	}
