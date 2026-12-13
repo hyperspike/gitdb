@@ -26,6 +26,8 @@ type field struct {
 	help     string
 	secret   bool
 	required bool
+	// secretFile is "one" or "list" for a setting naming files of secret material (M4.X1).
+	secretFile string
 }
 
 func (f field) envName() string {
@@ -68,6 +70,7 @@ func fields(cfg any) ([]field, error) {
 			f := field{
 				key: full, v: fv, help: sf.Tag.Get("help"),
 				secret: sf.Tag.Get("secret") == "true", required: sf.Tag.Get("required") == "true",
+				secretFile: sf.Tag.Get("secretfile"),
 			}
 			if name, ok := sf.Tag.Lookup("design"); ok {
 				d, ok := Defaults[name]

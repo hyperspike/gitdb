@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/hyperspike/gitdb/internal/app"
+	"github.com/hyperspike/gitdb/internal/certs"
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/gitexec"
@@ -97,6 +98,7 @@ type Cluster struct {
 	s3proxy       *tcpProxy
 	hostKeyFile   string
 	sshAddrs      []string
+	pki           *pki
 }
 
 type proc struct {
@@ -128,6 +130,7 @@ func New(t testing.TB, o Options) *Cluster {
 		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClockAt(time.Now()), faults: faulty.New(),
 		logs: &syncBuffer{}, access: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
 	}
+	c.pki = newPKI(t)
 	c.kekFile = filepath.Join(t.TempDir(), "platform.kek")
 	if err := keys.GenerateFileKEK(c.kekFile); err != nil {
 		t.Fatal(err)
@@ -315,8 +318,9 @@ func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 	n.ctlAddr, n.bulkAddr = ctl.Addr().String(), bulk.Addr().String()
 
 	var cfg config.Node
-	c.loadConfig(&cfg, append([]string{"GITDB_PG_DSN=" + c.DB.DSN(n.login), "GITDB_NODE_ID=" + string(id), "GITDB_DATA_DIR=" + n.dataDir,
-		"GITDB_INSTANCE=" + string(id), "GITDB_SECRET_FINDING_KEY_FILE=" + c.kekFile}, c.backupEnv...)...)
+	nodeID := certs.Identity{Role: certs.RoleNode, Name: string(id)}
+	c.loadConfig(&cfg, append(append([]string{"GITDB_PG_DSN=" + c.DB.DSN(n.login), "GITDB_NODE_ID=" + string(id), "GITDB_DATA_DIR=" + n.dataDir,
+		"GITDB_INSTANCE=" + string(id), "GITDB_SECRET_FINDING_KEY_FILE=" + c.kekFile}, c.backupEnv...), c.pki.env(nodeID)...)...)
 	var handler transport.NodeServer // nil runs the real node
 	if n.stub != nil {
 		handler = n.stub
@@ -332,7 +336,7 @@ func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
 			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: nodeHTTP, Ready: ready},
 			Handler: handler, Control: ctl, Bulk: bulk,
-			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
+			Dialer: c.faults.Dialer(tgrpc.Dialer(c.pki.client(nodeID, tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))),
 		})
 	})
 	if err != nil {
@@ -359,12 +363,13 @@ func (c *Cluster) startRouter() {
 	c.t.Helper()
 	i := len(c.routers)
 	var cfg config.Router
-	c.loadConfig(&cfg, "GITDB_PG_DSN="+c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1),
-		"GITDB_PLATFORM_KEK_FILE="+c.kekFile, "GITDB_SSH_HOST_KEY_FILES="+c.hostKeyFile)
+	routerID := certs.Identity{Role: certs.RoleRouter, Name: fmt.Sprintf("r%d", i+1)}
+	c.loadConfig(&cfg, append([]string{"GITDB_PG_DSN=" + c.DB.DSN("gitdb_router"), fmt.Sprintf("GITDB_INSTANCE=r%d", i+1),
+		"GITDB_PLATFORM_KEK_FILE=" + c.kekFile, "GITDB_SSH_HOST_KEY_FILES=" + c.hostKeyFile}, c.pki.env(routerID)...)...)
 	// The otelgrpc client handler carries trace context to the nodes, as RouterDialer's
 	// telemetry options do in production.
-	dialer := c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D(),
-		DialOptions: []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler())}}))
+	dialer := c.faults.Dialer(tgrpc.Dialer(c.pki.client(routerID, tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D(),
+		DialOptions: []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler())}})))
 	var reg *transport.Registry
 	var ring *keys.Ring
 	gitLis, httpLis, sshLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
@@ -398,7 +403,8 @@ func (c *Cluster) StartReconciler() int {
 	c.mu.Unlock()
 	name := fmt.Sprintf("rc%d", i+1)
 	var cfg config.Reconciler
-	env := []string{"GITDB_PG_DSN=" + c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=" + name, "GITDB_PLATFORM_KEK_FILE=" + c.kekFile}
+	recID := certs.Identity{Role: certs.RoleReconciler, Name: name}
+	env := append([]string{"GITDB_PG_DSN=" + c.DB.DSN("gitdb_reconciler"), "GITDB_INSTANCE=" + name, "GITDB_PLATFORM_KEK_FILE=" + c.kekFile}, c.pki.env(recID)...)
 	if c.kekDir != "" {
 		env = append(append(env, c.reconcilerS3...), "GITDB_KEK_STORE=file:"+c.kekDir)
 	}
@@ -407,7 +413,7 @@ func (c *Cluster) StartReconciler() int {
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunReconciler(ctx, cfg, app.ReconcilerDeps{
 			Deps:   app.Deps{Clock: c.clock, Log: c.logger("gitdb-reconciler", name), HTTP: httpLis, Ready: ready},
-			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
+			Dialer: c.faults.Dialer(tgrpc.Dialer(c.pki.client(recID, tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))),
 		})
 	})
 	c.mu.Lock()

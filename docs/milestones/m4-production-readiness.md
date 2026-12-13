@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); D1, D2 and K1 wait on open question 6; X1, X2 and G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); D1, D2 and K1 wait on open question 6; G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -289,11 +289,66 @@ F27 and F28.
 - Automated certificate issuance for services (cert-manager on Kubernetes, an internal ACME or Vault PKI on bare metal), rotation without restarts, and SAN checks on both ends (routers accept only node identities from nodes, and the reverse).
 - Secrets: host keys, TLS keys and bucket credentials come only from the secret store. Startup refuses world-readable secret files.
 
+*As built (X1):* operators read [keys-and-certificates.md](../ops/keys-and-certificates.md); design §10.2 and §10.3 describe identities and the new secrets row.
+- **Identities.** Each service's certificate names it with a URI SAN, `spiffe://<tls.trust_domain>/<role>/<name>`, for the roles `node`, `router`, `reconciler` and `admin` (`internal/certs`). cert-manager, OpenBao/Vault PKI and step-ca all issue URI SANs, so no GitDB-specific issuer is needed. DNS SANs are no longer checked.
+- **Checks on both ends.**
+  - *Callers check the node.* A client verifies the chain against the CA bundle and requires `node/<id>`, with the id it dialled as the TLS server name.
+  - *Nodes check the caller per RPC.* An interceptor on both node servers maps every RPC to the roles that may call it:
+    - routers: the push and read RPCs, plus `CreateRepo`, `Heal`, `SyncPool`, `LeavePool` and `DeleteRepo` for the admin API they serve;
+    - the reconciler: commit, heal, maintenance, scan, backup, restore and erasure RPCs;
+    - `gitdb-admin`: `UploadPack`, for `check --full`;
+    - a node: `InternalFetch`, and only with itself as the requester.
+
+    So a compromised node can't apply, promote or delete on its peers, which "accept only node identities" alone wouldn't stop. An RPC missing from the map is refused, and `TestMethodRolesCoverEveryRPC` keeps the map complete. Refusals count under the existing gRPC metrics as `PermissionDenied`, and the new GitDBRPCRefused alert fires on any.
+- **Rotation without restarts.** `certs.Source` checks the files every 5s, both on a timer and when a handshake asks, and reloads them when they change. The timer is there because gRPC connections live long: a compose run first relied on handshakes alone and logged no reload, although certificates were being renewed. A pair that doesn't load (a certificate without its new key) keeps the old material and is reported once. Three things reload:
+  - the gRPC server and client credentials (`GetCertificate`, `GetClientCertificate`, and `VerifyConnection` against the bundle as it is now);
+  - the router's HTTPS certificate, which design §10.3 already promised;
+  - PostgreSQL's `sslrootcert` under `verify-full`. pgx 5.13 already re-reads `sslcert` and `sslkey` per connection.
+
+  `gitdb_tls_reloads_total{cert,outcome}` and the GitDBTLSReloadFailing alert cover a reload that failed. The expiry metric reads the files, so without this alert it would miss a service still holding the old certificate. `TestRotationWithoutRestart` runs the three-pass CA rotation against a live node and a client whose credentials were built once; `TestReloadRootCA` does the same for PostgreSQL's bundle.
+- **Automated issuance.** Two routes:
+  - *Compose:* `deploy/compose/docker-compose.pki.yml` adds OpenBao as the cluster CA. A PKI role per GitDB role may sign only `spiffe://gitdb/<role>/*`, and an OpenBao agent renders each service's `tls.pem` (certificate then key; `cert_file` and `key_file` may name the same file) and `ca.pem` with `pkiCert`, renewing before expiry. With `PKI_TTL=2m`, every service logged reloads as the agent renewed (none failed and no RPC was refused), and the git-latest e2e client passed across the renewals.
+  - *Kubernetes and bare metal:* the runbook has a cert-manager `Certificate`, and the agent and role setup for bare metal. The Helm chart that templates them is K1.
+- **Secret files.** Every setting that names a key, password or credential file is tagged `secretfile` in `config`, plus the `sslkey` and `passfile` of `pg.dsn`. Each service checks them before it opens anything: a file with any permission bit for others, or one that isn't a regular file, stops the start with the setting and path named. Group-readable files pass, since Kubernetes Secrets with `defaultMode: 0440` need that. A password inline in the DSN logs a warning. `TestCheckSecretFiles` and `TestServicesRefuseWorldReadableSecrets` cover it.
+- **Compose.** The dev keys had been bind-mounted at 0644 so uid 10001 could read them, which the check now refuses. A `secrets` one-shot copies them into a volume owned by 10001 (keys 0400, the CA key left out), and rerunning it rotates them. The router and reconciler read their PostgreSQL passwords from a `passfile` in that volume. `scripts/dev-certs.sh` adds the URI SANs and reissues certificates made before them.
+- **testcluster** runs internal gRPC over mTLS with a certificate per service, so every integration test goes through the role checks. Tests that call reconciler RPCs by hand use `ClientAs(certs.RoleReconciler, …)`.
+- **On compose:** all five e2e clients pass on the secrets volume with role certificates.
+- **Still open:**
+  - one shared AppRole issues every role's certificate in compose (threat model TM-7);
+  - the cert-manager wiring ships with the Helm chart (K1);
+  - SSH host keys, KEK files and the bucket secret are still read once at start;
+  - a connection opened before a rotation keeps its certificate until it closes, since TLS doesn't re-verify. Bounding connection age is threat model TM-9.
+
 #### M4.X2 Review
 
 - A threat model document covering the router as the internet-facing parser (pkt-line, SSH, HTTP), multi-tenant authorization, node compromise (F23, F35), supply chain, the data classes (design §11.6), every role that bypasses RLS, and the erasure paths.
 - Fuzzing in CI for `pktline`, the receive-pack command parser, the JWT and token parsers, and the path normaliser.
 - A dependency audit: `govulncheck` clean, licences recorded (no AGPL dependencies, design §10.4).
+
+*As built (X2):* the pages are [threat-model.md](../security/threat-model.md) and [audit.md](../security/audit.md).
+- **Threat model.** It covers assets, actors and trust boundaries, then the router's parsers, multi-tenant authorization, node compromise (F23, F35, and X1's role checks), supply chain, the data classes, every role that bypasses RLS and the erasure paths. Each threat names its control and the test that shows it. It lists nine open items with owner milestones:
+  - TM-1: a compromised node can advertise false ref tips on reads, because the upload-pack advertisement passes through;
+  - TM-2: the policy hook can be dialled in plaintext over TCP;
+  - TM-3, TM-4: slow-body clients, and PROXY v2, which are D1's;
+  - TM-5: images pinned by tag, and no signatures or SBOM yet (K1);
+  - TM-6: git CVEs;
+  - TM-7: compose's shared AppRole;
+  - TM-8: reconciler privilege;
+  - TM-9: connections that outlive a rotation.
+- **Fuzzing.** `make fuzz` (`scripts/fuzz.sh`) runs nine targets for `FUZZTIME` each:
+  - `pktline`'s reader and capabilities;
+  - receive-pack commands, and a new `FuzzCheckRefName`, both checking accepted ref names against an independent restatement of check-ref-format;
+  - the repo path normaliser (idempotent, and agreeing with `parseGitPath`);
+  - SSH exec commands;
+  - `gdb_` tokens, session tokens, and federated JWTs against a live test issuer.
+
+  The script fails if a `Fuzz` function isn't listed. A 15s run of each found one bug, in the new capabilities check's own invariant, and its input is kept as a seed.
+- **Dependency audit.** `make audit` (`scripts/audit.sh`) has three steps:
+  - `govulncheck`, failing on imported and required findings, not only reachable ones;
+  - `go-licenses check` over `./cmd/...` for linux/amd64, refusing forbidden, restricted and unknown licences;
+  - a comparison with [licences.csv](../security/licences.csv), which needs `UPDATE=1` to change.
+
+  The first run found GO-2026-7051 (`x/net`, reachable), GO-2025-3922 (`ulikunitz/xz`, reachable through the secret scanner) and GO-2025-4020 (`rardecode`, imported). Upgrades fixed all three: `x/net` 0.64.0, `xz` 0.5.15, and `rardecode` 2.2.0 with `mholt/archives` 0.1.5. 134 modules are recorded, and none is AGPL or GPL. The three MPL-2.0 modules are HashiCorp libraries used unmodified. govulncheck and go-licenses are pinned in `tools/go.mod`.
 
 ### Game day
 

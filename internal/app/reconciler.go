@@ -39,6 +39,9 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	instance := instanceName(cfg.Common, "reconciler")
 	d.defaults("gitdb-reconciler", instance, cfg.Common)
 	log := d.Log
+	if err := checkSecrets(&cfg, cfg.Common, log); err != nil {
+		return err
+	}
 	if err := checkRetention(cfg); err != nil {
 		return err
 	}
@@ -50,7 +53,7 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	defer pool.Close()
 	if d.Dialer == nil {
 		rpc := telemetry.NewRPCMetrics(d.Registry, "client")
-		if d.Dialer, err = RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), 0, 0, rpc); err != nil {
+		if d.Dialer, err = RouterDialer(ctx, cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), 0, 0, rpc, log, d.Registry); err != nil {
 			return err
 		}
 	}

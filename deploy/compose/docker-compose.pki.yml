@@ -1,0 +1,82 @@
+# Automated mTLS issuance for the compose cluster (M4.X1): OpenBao's PKI engine is the cluster
+# CA, and an OpenBao Agent issues every GitDB service a short-lived certificate and renews it
+# before it expires. The services reload the files without a restart. Development only.
+#
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.pki.yml up -d --wait
+#
+# PKI_TTL (default 5m) sets the certificate lifetime. PostgreSQL's certificates, and the nodes'
+# PostgreSQL client certificates, stay on the dev CA in ./certs.
+x-pki-svc: &pki-svc
+  volumes: ["pki:/pki:ro"]
+  depends_on:
+    pki-agent: {condition: service_healthy}
+
+services:
+  openbao:
+    image: openbao/openbao:2.4.4
+    command: ["server", "-dev", "-dev-root-token-id=dev", "-dev-listen-address=0.0.0.0:8200"]
+    ports: ["127.0.0.1:8200:8200"]
+    healthcheck:
+      test: ["CMD", "sh", "-c", "BAO_ADDR=http://127.0.0.1:8200 bao status"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  pki-setup:
+    image: openbao/openbao:2.4.4
+    entrypoint: ["sh", "/setup.sh"]
+    environment:
+      BAO_ADDR: http://openbao:8200
+      BAO_TOKEN: dev
+      PKI_TTL: ${PKI_TTL:-5m}
+    volumes: ["./pki/setup.sh:/setup.sh:ro", "pki:/pki"]
+    depends_on:
+      openbao: {condition: service_healthy}
+
+  pki-agent:
+    image: openbao/openbao:2.4.4
+    user: "10001:10001"
+    command: ["agent", "-config=/agent.hcl"]
+    volumes: ["./pki/agent.hcl:/agent.hcl:ro", "pki:/pki"]
+    healthcheck:
+      test: ["CMD", "sh", "-c", "for s in router reconciler admin node1 node2 node3; do test -s /pki/$$s/tls.pem && test -s /pki/$$s/ca.pem || exit 1; done"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+    depends_on:
+      pki-setup: {condition: service_completed_successfully}
+
+  router:
+    <<: *pki-svc
+    environment:
+      GITDB_TLS_CA_FILE: /pki/router/ca.pem
+      GITDB_TLS_CERT_FILE: /pki/router/tls.pem
+      GITDB_TLS_KEY_FILE: /pki/router/tls.pem
+  reconciler:
+    <<: *pki-svc
+    environment:
+      GITDB_TLS_CA_FILE: /pki/reconciler/ca.pem
+      GITDB_TLS_CERT_FILE: /pki/reconciler/tls.pem
+      GITDB_TLS_KEY_FILE: /pki/reconciler/tls.pem
+  node1:
+    <<: *pki-svc
+    environment:
+      GITDB_TLS_CA_FILE: /pki/node1/ca.pem
+      GITDB_TLS_CERT_FILE: /pki/node1/tls.pem
+      GITDB_TLS_KEY_FILE: /pki/node1/tls.pem
+  node2:
+    <<: *pki-svc
+    environment:
+      GITDB_TLS_CA_FILE: /pki/node2/ca.pem
+      GITDB_TLS_CERT_FILE: /pki/node2/tls.pem
+      GITDB_TLS_KEY_FILE: /pki/node2/tls.pem
+  node3:
+    <<: *pki-svc
+    environment:
+      GITDB_TLS_CA_FILE: /pki/node3/ca.pem
+      GITDB_TLS_CERT_FILE: /pki/node3/tls.pem
+      GITDB_TLS_KEY_FILE: /pki/node3/tls.pem
+
+volumes:
+  pki:

@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 compose=(docker compose -f deploy/compose/docker-compose.yml)
 
 scripts/dev-certs.sh deploy/compose/certs >/dev/null
-# The services run as uid 10001 and read these through a bind mount. Dev keys only.
+# PostgreSQL, WAL-G and the e2e clients read these through a bind mount. Dev keys only. The
+# GitDB services get private copies through the "secrets" service, since they refuse key files
+# others can read (M4.X1).
 chmod a+r deploy/compose/certs/*.pem deploy/compose/certs/ssh_host_* deploy/compose/certs/s3-secret deploy/compose/certs/s3-node-secret deploy/compose/certs/pg-backup.key
 
 "${compose[@]}" up -d --build --wait --wait-timeout 180

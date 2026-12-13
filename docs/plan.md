@@ -93,10 +93,12 @@ The storage node is **Linux only**, because of cgroup v2, XFS and `sync_file_ran
 | Target | Does |
 |---|---|
 | `make generate` | `buf generate`, `sqlc generate`; CI fails if the generated files differ from what's committed |
-| `make lint` | golangci-lint, `buf lint`, `buf breaking`, `govulncheck` |
+| `make lint` | golangci-lint, `gitdblint`, `buf lint`, `buf breaking`, `sqlc vet` |
 | `make test` | unit and component tests (`go test -race ./...`) |
 | `make test-integration` | testcluster suites with `-tags failpoints`, against a PostgreSQL container |
 | `make test-e2e` | brings up `deploy/compose`, runs `test/e2e` and `test/linearizability` |
+| `make fuzz FUZZTIME=…` | every fuzz target in turn (M4.X2) |
+| `make audit` | `govulncheck`, licences of the shipped binaries checked and compared with the record (M4.X2) |
 | `make soak DURATION=…` | `test/soak` against compose (nightly) |
 | `make dev` | compose cluster for manual testing, with a bootstrapped admin and a demo repo |
 

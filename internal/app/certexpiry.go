@@ -72,3 +72,22 @@ func earliestExpiry(file string) float64 {
 	}
 	return earliest
 }
+
+// tlsReloads counts reloads of TLS files by cert (mtls, https) and outcome (ok, error). A
+// failed reload keeps the old certificate in use while the file on disk, and so the expiry
+// metric, already shows the new one; GitDBTLSReloadFailing alerts on it (M4.X1).
+func tlsReloads(reg prometheus.Registerer) *prometheus.CounterVec {
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "gitdb_tls_reloads_total",
+		Help: "Reloads of TLS certificate, key and CA files after they changed, by cert and outcome (ok, error).",
+	}, []string{"cert", "outcome"})
+	if err := reg.Register(c); err != nil {
+		var dup prometheus.AlreadyRegisteredError
+		if errors.As(err, &dup) {
+			if prev, ok := dup.ExistingCollector.(*prometheus.CounterVec); ok {
+				return prev
+			}
+		}
+	}
+	return c
+}

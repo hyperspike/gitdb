@@ -121,3 +121,36 @@ tests:
               summary: Routers are refusing pushes for lack of tee buffer
               description: tee_buffer_budget is exhausted for longer than admission_wait; slow replicas or a push surge (design §5.2).
               runbook: docs/ops/runbooks.md#gitdbadmissionerrors
+  - interval: 1m
+    input_series:
+      - series: gitdb_tls_reloads_total{instance="n1", cert="mtls", outcome="ok"}
+        values: 0 1 1 1 1
+      - series: gitdb_tls_reloads_total{instance="n1", cert="mtls", outcome="error"}
+        values: 0 0 0 1 1
+      - series: gitdb_grpc_server_calls_total{instance="n2", method="/gitdb.node.v1.ControlService/DeleteRepo", class="control", code="OK"}
+        values: 0 1 2 3 4
+      - series: gitdb_grpc_server_calls_total{instance="n2", method="/gitdb.node.v1.ControlService/Apply", class="control", code="PermissionDenied"}
+        values: 0 0 0 2 2
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: GitDBTLSReloadFailing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GitDBTLSReloadFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: n1, cert: mtls}
+            exp_annotations:
+              summary: n1 can't load its rewritten mtls certificate files
+              description: It keeps the previous certificate, which the expiry alerts don't see, since they read the files (M4.X1).
+              runbook: docs/ops/runbooks.md#gitdbtlsreloadfailing
+      - eval_time: 2m
+        alertname: GitDBRPCRefused
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GitDBRPCRefused
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: n2, method: /gitdb.node.v1.ControlService/Apply}
+            exp_annotations:
+              summary: n2 refused /gitdb.node.v1.ControlService/Apply from a caller whose role may not call it
+              description: A misissued certificate, or a compromised service calling RPCs its role doesn't need (M4.X1).
+              runbook: docs/ops/runbooks.md#gitdbrpcrefused

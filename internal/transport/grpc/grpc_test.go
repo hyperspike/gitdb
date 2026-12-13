@@ -3,24 +3,23 @@ package grpc_test
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"io"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/hyperspike/gitdb/internal/certs"
+	"github.com/hyperspike/gitdb/internal/certs/certstest"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/transport"
 	tgrpc "github.com/hyperspike/gitdb/internal/transport/grpc"
@@ -28,51 +27,35 @@ import (
 
 // --- test certificates -------------------------------------------------------------------
 
-func writePEM(t *testing.T, path, typ string, der []byte) {
+// genCerts writes a CA and one certificate per identity, each "role/name" (e.g. "node/n1"),
+// and returns their files keyed by that string.
+func genCerts(t *testing.T, ids ...string) map[string]tgrpc.TLSFiles {
 	t.Helper()
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}), 0o600); err != nil {
-		t.Fatal(err)
+	ca, dir := newCA(t)
+	out := map[string]tgrpc.TLSFiles{}
+	for _, s := range ids {
+		role, name, _ := strings.Cut(s, "/")
+		out[s] = issue(t, ca, dir, certstest.Cert{ID: certs.Identity{Role: certs.Role(role), Name: name}})
 	}
+	return out
 }
 
-// genCerts writes a CA and one certificate per name (server and client auth, SAN 127.0.0.1).
-func genCerts(t *testing.T, names ...string) map[string]tgrpc.TLSFiles {
+func newCA(t *testing.T) (*certstest.CA, string) {
 	t.Helper()
-	dir := t.TempDir()
-	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	caTmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CA"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	ca, err := certstest.NewCA("test CA")
 	if err != nil {
 		t.Fatal(err)
 	}
-	caCert, _ := x509.ParseCertificate(caDER)
-	caFile := filepath.Join(dir, "ca.pem")
-	writePEM(t, caFile, "CERTIFICATE", caDER)
+	return ca, t.TempDir()
+}
 
-	out := map[string]tgrpc.TLSFiles{}
-	for i, n := range names {
-		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		tmpl := &x509.Certificate{
-			SerialNumber: big.NewInt(int64(i + 2)), Subject: pkix.Name{CommonName: n},
-			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-			DNSNames: []string{n}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
-			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		kder, _ := x509.MarshalECPrivateKey(key)
-		f := tgrpc.TLSFiles{CAFile: caFile, CertFile: filepath.Join(dir, n+".pem"), KeyFile: filepath.Join(dir, n+"-key.pem")}
-		writePEM(t, f.CertFile, "CERTIFICATE", der)
-		writePEM(t, f.KeyFile, "EC PRIVATE KEY", kder)
-		out[n] = f
+func issue(t *testing.T, ca *certstest.CA, dir string, c certstest.Cert) tgrpc.TLSFiles {
+	t.Helper()
+	f, err := ca.Write(dir, c)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out
+	return tgrpc.TLSFiles{CAFile: f.CAFile, CertFile: f.CertFile, KeyFile: f.KeyFile}
 }
 
 // --- a node on two loopback listeners ------------------------------------------------------
@@ -138,9 +121,12 @@ func ctx(t *testing.T) context.Context {
 
 // Every RPC round-trips over mTLS, and the stub records it.
 func TestRoundTripEveryRPC(t *testing.T) {
-	certs := genCerts(t, "n1", "router")
+	files := genCerts(t, "node/n1", "node/n2", "router/r1", "reconciler/rc1")
 	stub := node.NewStub("n1")
-	c := dial(t, startNode(t, "n1", stub, certs["n1"]), certs["router"], 2*time.Second)
+	n := startNode(t, "n1", stub, files["node/n1"])
+	c := dial(t, n, files["router/r1"], 2*time.Second)
+	rc := dial(t, n, files["reconciler/rc1"], 2*time.Second)
+	peer := dial(t, n, files["node/n2"], 2*time.Second)
 	cx := ctx(t)
 	tx := transport.TxID{1, 2, 3}
 
@@ -179,7 +165,7 @@ func TestRoundTripEveryRPC(t *testing.T) {
 	if err := c.CreateRepo(cx, 8, "sha256", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.RunMaintenance(cx, 8, transport.MaintGeometricRepack, 0); err != nil {
+	if err := rc.RunMaintenance(cx, 8, transport.MaintGeometricRepack, 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, open := range []func() (io.ReadWriteCloser, error){
@@ -187,7 +173,7 @@ func TestRoundTripEveryRPC(t *testing.T) {
 			return c.UploadPack(cx, transport.UploadPackHeader{Repo: 7, GitProtocol: "version=2"})
 		},
 		func() (io.ReadWriteCloser, error) {
-			return c.InternalFetch(cx, transport.InternalFetchHeader{Repo: 7, Requester: "n2"})
+			return peer.InternalFetch(cx, transport.InternalFetchHeader{Repo: 7, Requester: "n2"})
 		},
 	} {
 		rw, err := open()
@@ -224,10 +210,10 @@ func TestRoundTripEveryRPC(t *testing.T) {
 
 // A client without a certificate from the CA is refused.
 func TestMTLSRequired(t *testing.T) {
-	certs := genCerts(t, "node")
-	other := genCerts(t, "router") // signed by a different CA
-	n := startNode(t, "n1", node.NewStub("n1"), certs["node"])
-	c := dial(t, n, other["router"], time.Second)
+	files := genCerts(t, "node/n1")
+	other := genCerts(t, "router/r1") // signed by a different CA
+	n := startNode(t, "n1", node.NewStub("n1"), files["node/n1"])
+	c := dial(t, n, other["router/r1"], time.Second)
 	if _, err := c.Apply(ctx(t), 1, 1); err == nil {
 		t.Fatal("apply succeeded with a certificate from another CA")
 	}
@@ -294,9 +280,9 @@ func TestLargeWrites(t *testing.T) {
 // A node serving another node's certificate is refused: the router checks the node ID, not
 // the address it dialed.
 func TestNodeIdentityChecked(t *testing.T) {
-	certs := genCerts(t, "n1", "n2", "router")
-	n := startNode(t, "n1", node.NewStub("n1"), certs["n2"])
-	c := dial(t, n, certs["router"], time.Second)
+	files := genCerts(t, "node/n1", "node/n2", "router/r1")
+	n := startNode(t, "n1", node.NewStub("n1"), files["node/n2"])
+	c := dial(t, n, files["router/r1"], time.Second)
 	if _, err := c.Apply(ctx(t), 1, 1); err == nil {
 		t.Fatal("apply succeeded against a node presenting n2's certificate as n1")
 	}
@@ -521,5 +507,172 @@ func TestRegistry(t *testing.T) {
 	}
 	if err := reg.Close(); err != nil || len(reg.IDs()) != 0 {
 		t.Fatalf("close: %v", err)
+	}
+}
+
+// Each role may call only its own RPCs (M4.X1): a node can't apply or delete on another node,
+// a router can't take backups, gitdb-admin can only read.
+func TestRolesPerRPC(t *testing.T) {
+	files := genCerts(t, "node/n1", "node/n2", "router/r1", "reconciler/rc1", "admin/ops")
+	n := startNode(t, "n1", node.NewStub("n1"), files["node/n1"])
+	cx := ctx(t)
+	denied := func(t *testing.T, what string, err error) {
+		t.Helper()
+		if status.Code(errors.Unwrap(err)) != codes.PermissionDenied && status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%s: err = %v, want PermissionDenied", what, err)
+		}
+	}
+	allowed := func(t *testing.T, what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	stream := func(c transport.NodeClient, fetch bool, requester transport.NodeID) error {
+		var rw io.ReadWriteCloser
+		var err error
+		if fetch {
+			rw, err = c.InternalFetch(cx, transport.InternalFetchHeader{Repo: 7, Requester: requester})
+		} else {
+			rw, err = c.UploadPack(cx, transport.UploadPackHeader{Repo: 7, GitProtocol: "version=2"})
+		}
+		if err != nil {
+			return err
+		}
+		_ = rw.Close()
+		_, err = io.ReadAll(rw)
+		return err
+	}
+
+	router := dial(t, n, files["router/r1"], time.Second)
+	allowed(t, "router apply", func() error { _, err := router.Apply(cx, 1, 1); return err }())
+	allowed(t, "router upload-pack", stream(router, false, ""))
+	denied(t, "router maintenance", router.RunMaintenance(cx, 1, transport.MaintGeometricRepack, 0))
+	_, err := router.Backup(cx, transport.BackupRequest{Repo: 1})
+	denied(t, "router backup", err)
+	denied(t, "router internal fetch", stream(router, true, "r1"))
+
+	rec := dial(t, n, files["reconciler/rc1"], time.Second)
+	allowed(t, "reconciler maintenance", rec.RunMaintenance(cx, 1, transport.MaintGeometricRepack, 0))
+	_, err = rec.RunHooks(cx, transport.HookRequest{Repo: 1, Tx: transport.TxID{1}})
+	denied(t, "reconciler hooks", err)
+	denied(t, "reconciler upload-pack", stream(rec, false, ""))
+
+	peer := dial(t, n, files["node/n2"], time.Second)
+	allowed(t, "node internal fetch as itself", stream(peer, true, "n2"))
+	denied(t, "node internal fetch as another node", stream(peer, true, "n3"))
+	_, err = peer.Apply(cx, 1, 1)
+	denied(t, "node apply", err)
+	denied(t, "node delete", peer.DeleteRepo(cx, 1))
+	denied(t, "node promote", peer.Promote(cx, 1, transport.TxID{1}))
+
+	admin := dial(t, n, files["admin/ops"], time.Second)
+	allowed(t, "admin upload-pack", stream(admin, false, ""))
+	denied(t, "admin delete", admin.DeleteRepo(cx, 1))
+}
+
+// A client certificate from the CA without a gitdb identity is refused at the handshake.
+func TestIdentityRequired(t *testing.T) {
+	ca, dir := newCA(t)
+	n := startNode(t, "n1", node.NewStub("n1"), issue(t, ca, dir, certstest.Cert{ID: certs.Identity{Role: certs.RoleNode, Name: "n1"}}))
+	c := dial(t, n, issue(t, ca, dir, certstest.Cert{DNSNames: []string{"router"}}), time.Second)
+	if _, err := c.Apply(ctx(t), 1, 1); err == nil {
+		t.Fatal("apply succeeded with a certificate that names no identity")
+	}
+}
+
+// Certificates and the CA bundle rotate without a restart (M4.X1): the three-pass CA rotation
+// of docs/ops/keys-and-certificates.md, run against one node and one client whose credentials
+// are built once. Each pass rewrites files only; new connections pick them up.
+func TestRotationWithoutRestart(t *testing.T) {
+	oldCA, dir := newCA(t)
+	nodeFiles := issue(t, oldCA, dir, certstest.Cert{ID: certs.Identity{Role: certs.RoleNode, Name: "n1"}})
+	routerFiles := issue(t, oldCA, dir, certstest.Cert{ID: certs.Identity{Role: certs.RoleRouter, Name: "r1"}})
+	// Separate bundle files, so each side's pass is visible on its own.
+	nodeFiles.CAFile, routerFiles.CAFile = filepath.Join(dir, "node-ca.pem"), filepath.Join(dir, "router-ca.pem")
+	writeFile(t, nodeFiles.CAFile, oldCA.PEM)
+	writeFile(t, routerFiles.CAFile, oldCA.PEM)
+	nodeFiles.CheckEvery, routerFiles.CheckEvery = time.Millisecond, time.Millisecond
+	reloads := 0
+	routerFiles.OnReload = func() { reloads++ }
+
+	n := startNode(t, "n1", node.NewStub("n1"), nodeFiles)
+	creds, err := tgrpc.ClientTLS(routerFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(t *testing.T) error {
+		t.Helper()
+		c, err := tgrpc.Dial(n.addr, tgrpc.ClientOptions{TLS: creds, ControlTimeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		time.Sleep(5 * time.Millisecond) // past CheckEvery
+		_, err = c.Apply(ctx(t), 1, 1)
+		return err
+	}
+	if err := apply(t); err != nil {
+		t.Fatal(err)
+	}
+
+	newCA, err := certstest.NewCA("new CA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reissue := func(t *testing.T, ca *certstest.CA, f tgrpc.TLSFiles, id certs.Identity) {
+		t.Helper()
+		cp, kp, err := ca.Issue(certstest.Cert{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, f.CertFile, cp)
+		writeFile(t, f.KeyFile, kp)
+	}
+	// A node certificate from the new CA isn't trusted before pass 1.
+	reissue(t, newCA, nodeFiles, certs.Identity{Role: certs.RoleNode, Name: "n1"})
+	if err := apply(t); err == nil {
+		t.Fatal("router trusted a node certificate from a CA not yet in its bundle")
+	}
+	reissue(t, oldCA, nodeFiles, certs.Identity{Role: certs.RoleNode, Name: "n1"})
+
+	// Pass 1: both bundles hold both CAs.
+	both := append(append([]byte(nil), oldCA.PEM...), newCA.PEM...)
+	writeFile(t, nodeFiles.CAFile, both)
+	writeFile(t, routerFiles.CAFile, both)
+	if err := apply(t); err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	// Pass 2: every certificate is reissued by the new CA.
+	reissue(t, newCA, nodeFiles, certs.Identity{Role: certs.RoleNode, Name: "n1"})
+	reissue(t, newCA, routerFiles, certs.Identity{Role: certs.RoleRouter, Name: "r1"})
+	if err := apply(t); err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	// Pass 3: the old CA leaves the bundles.
+	writeFile(t, nodeFiles.CAFile, newCA.PEM)
+	writeFile(t, routerFiles.CAFile, newCA.PEM)
+	if err := apply(t); err != nil {
+		t.Fatalf("pass 3: %v", err)
+	}
+	if reloads < 3 {
+		t.Errorf("router reloaded %d times, want at least 3", reloads)
+	}
+	// And a certificate from the old CA is no longer accepted.
+	reissue(t, oldCA, routerFiles, certs.Identity{Role: certs.RoleRouter, Name: "r1"})
+	if err := apply(t); err == nil {
+		t.Fatal("node accepted a router certificate from the retired CA")
+	}
+}
+
+func writeFile(t *testing.T, path string, b []byte) {
+	t.Helper()
+	// Write and rename, as cert-manager and agents do, so a reader never sees half a file.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
 	}
 }

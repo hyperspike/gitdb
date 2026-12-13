@@ -140,8 +140,33 @@ func openStore(ctx context.Context, c config.Common, log *slog.Logger) (*pgxpool
 	return pool, nil
 }
 
-func tlsFiles(c config.TLS) tgrpc.TLSFiles {
-	return tgrpc.TLSFiles{CAFile: c.CAFile, CertFile: c.CertFile, KeyFile: c.KeyFile}
+// tlsFiles are a service's mTLS files, reloaded when they change (M4.X1).
+// The files are checked until ctx ends, so a renewal is logged and counted even when no new
+// connection asks for it.
+func tlsFiles(ctx context.Context, c config.TLS, log *slog.Logger, reg prometheus.Registerer) tgrpc.TLSFiles {
+	reloads := tlsReloads(reg)
+	return tgrpc.TLSFiles{CAFile: c.CAFile, CertFile: c.CertFile, KeyFile: c.KeyFile, TrustDomain: c.TrustDomain, Watch: ctx,
+		OnError: func(err error) {
+			reloads.WithLabelValues("mtls", "error").Inc()
+			log.Error("mTLS files changed but could not be loaded; keeping the previous certificate", "err", err)
+		},
+		OnReload: func() {
+			reloads.WithLabelValues("mtls", "ok").Inc()
+			log.Info("mTLS certificate reloaded", "cert_file", c.CertFile)
+		},
+	}
+}
+
+// checkSecrets refuses secret files other users can read, before anything starts (M4.X1),
+// and warns about a PostgreSQL password written into the DSN.
+func checkSecrets(cfg any, c config.Common, log *slog.Logger) error {
+	if err := config.CheckSecretFiles(cfg); err != nil {
+		return fmt.Errorf("secret files: %w", err)
+	}
+	if config.DSNHasPassword(c.PG.DSN) {
+		log.Warn("pg.dsn carries a password; use a client certificate (sslcert, sslkey) or a passfile from the secret store")
+	}
+	return nil
 }
 
 // common starts what every service runs beside its own work: tracing, HTTP and pprof.

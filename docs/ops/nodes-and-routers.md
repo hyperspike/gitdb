@@ -7,7 +7,7 @@ These are the procedures for changing the cluster's shape, and for a reconciler 
 A node needs four things, all named after its id (say `n4`):
 
 1. **A PostgreSQL login.** Create `node_n4` in role `gitdb_node`: `CREATE ROLE node_n4 LOGIN IN ROLE gitdb_node`. Production authenticates it with a client certificate whose CN is `node_n4` (pg_hba `cert`). The per-node row-level security policies key on this login. If the login doesn't match `node_id`, the node refuses to start (M2.L4). A row written under another node's login is refused and alerts (F35, GitDBNodeIdentityViolation).
-2. **An mTLS certificate** from the cluster CA, with `serverAuth` and `clientAuth` and a DNS SAN equal to the node id. Routers and the reconciler check the SAN against the id they dial.
+2. **An mTLS certificate** from the cluster CA, with `serverAuth` and `clientAuth` and the URI SAN `spiffe://gitdb/node/<node id>` ([service identities](keys-and-certificates.md#service-identities)). Routers, the reconciler and other nodes check it against the id they dial.
 3. **Object store credentials:** the nodes' write-only user, which can only put under `repos/` and `pools/` (design §9.1). See [Backup and restore](backup-restore.md).
 4. **Settings:** `node_id`, `data_dir` on its own disk, `control_advertise` and `bulk_advertise` (the addresses peers dial), and the common `tls.*`, `pg.dsn` and `object_store.*`.
 
@@ -40,7 +40,7 @@ A dead node can't come back under its id. To reuse the machine, wipe `data_dir` 
 Routers are stateless. A new one needs:
 
 - the `gitdb_router` PostgreSQL login;
-- an mTLS certificate (for dialling nodes);
+- an mTLS certificate with `spiffe://gitdb/router/<instance>` (for dialling nodes);
 - the HTTPS certificate and the SSH host keys every router shares (see [Keys and certificates](keys-and-certificates.md));
 - the platform KEK settings that unwrap `router_keys`.
 

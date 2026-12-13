@@ -13,6 +13,7 @@ The procedures they point to:
 | PostgreSQL failover (F12) and point-in-time recovery | [PostgreSQL PITR](pg-pitr.md) |
 | Restoring a repo, a bad force-push or deletion (F24) | [Backup and restore](backup-restore.md) |
 | Rotating host keys, the CA, mTLS and HTTPS certificates, KEKs | [Keys and certificates](keys-and-certificates.md) |
+| A service refuses to start: secret files readable by others | [Keys and certificates](keys-and-certificates.md#secret-files) |
 | Tenant and principal erasure | [Erasure](erasure.md) |
 | A leaked secret: rotate, revoke, rewrite history, purge | [Secret scanning](secret-scanning.md#responding-to-a-leaked-secret) |
 | Maintenance falling behind | [Repository maintenance](maintenance.md) |
@@ -138,7 +139,19 @@ The procedures they point to:
 
 **Meaning.** A certificate a service loads (its mTLS certificate, the CA bundle, or the router's HTTPS certificate) expires soon. GitDBCertExpired covers one that expires within two days, has already expired, or can't be read.
 
-**Act.** Issue a new certificate and replace the file, then restart the service. The metric reads the file on every scrape, so the alert clears as soon as the file changes. When rotating the CA, deploy a bundle holding both the old and new CA first.
+**Act.** The issuer (an OpenBao agent, cert-manager) should have renewed it: check that it is running and can reach the CA. Otherwise issue a new certificate and replace the files. Services reload them within seconds, without a restart (M4.X1); the metric reads the files on every scrape, so the alert clears as soon as they change. If it doesn't clear, see GitDBTLSReloadFailing. When rotating the CA, follow [the three passes](keys-and-certificates.md#the-cluster-ca).
+
+## GitDBTLSReloadFailing
+
+**Meaning.** A service noticed that its certificate, key or CA bundle changed on disk but couldn't load the new files: a certificate without its matching key, a bad PEM block, a file it can't read. It keeps the previous certificate. The expiry alerts read the files, not what the service holds, so they won't warn when that old certificate runs out.
+
+**Act.** The service logs `could not be loaded; keeping the previous certificate` with the error. Fix the files (cert and key from the same issuance; for a combined file, certificate then key). The next change is picked up within 5 seconds and `gitdb_tls_reloads_total{outcome="ok"}` counts it. A restart also loads the files, but fails to start if they're still bad.
+
+## GitDBRPCRefused
+
+**Meaning.** A node refused calls because the caller's certificate names a role that may not make them (`PermissionDenied`), or names no GitDB identity (`Unauthenticated`). Routers may call only the push, read and admin-API RPCs, the reconciler the maintenance, backup and erasure ones, nodes only `InternalFetch` for themselves ([design §10.2](../design.md#102-transport)). Healthy services never trigger it.
+
+**Act.** Treat it as a security incident until shown otherwise. The alert names the node and the method. Find the caller in that node's log (`may not call`, with the caller's identity) and check the certificate it presents: a certificate issued with the wrong `spiffe://` URI is a misconfiguration; a correct identity calling an RPC its role doesn't use means the service is compromised or running unexpected code. Revoke its certificate (remove it from the issuer, or rotate the CA if the issuer can't revoke) and rotate its other credentials.
 
 ## GitDBOpenSecretFindings
 

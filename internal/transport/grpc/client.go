@@ -290,11 +290,13 @@ func (c *Client) Prepare(ctx context.Context, hdr transport.PrepareHeader) (tran
 		return nil, c.wrap("prepare", err)
 	}
 	first := &nodev1.PrepareRequest{Frame: &nodev1.PrepareRequest_Header{Header: prepareHeaderToPB(hdr)}}
+	w := &packWriter{c: c, stream: stream, cancel: cancel}
 	if err := stream.SendMsg(first); err != nil {
+		err = w.sendErr(err)
 		cancel()
-		return nil, c.wrap("prepare", err)
+		return nil, err
 	}
-	return &packWriter{c: c, stream: stream, cancel: cancel}, nil
+	return w, nil
 }
 
 type packWriter struct {
@@ -354,8 +356,9 @@ func (c *Client) UploadPack(ctx context.Context, hdr transport.UploadPackHeader)
 			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, MinGeneration: int64(hdr.MinGeneration), AdvertiseRefs: hdr.AdvertiseRefs, Stateful: hdr.Stateful}}})
 	}
 	if err != nil {
+		err = c.wrap("upload-pack", headerErr(s, err))
 		cancel()
-		return nil, c.wrap("upload-pack", err)
+		return nil, err
 	}
 	return &pipe{c: c, op: "upload-pack", s: s, cancel: cancel}, nil
 }
@@ -369,10 +372,27 @@ func (c *Client) InternalFetch(ctx context.Context, hdr transport.InternalFetchH
 			RepoId: int64(hdr.Repo), GitProtocol: hdr.GitProtocol, Requester: string(hdr.Requester)}}})
 	}
 	if err != nil {
+		err = c.wrap("internal-fetch", headerErr(s, err))
 		cancel()
-		return nil, c.wrap("internal-fetch", err)
+		return nil, err
 	}
 	return &pipe{c: c, op: "internal-fetch", s: s, cancel: cancel}, nil
+}
+
+// headerErr returns why a stream's header couldn't be sent. SendMsg reports io.EOF when the
+// node already ended the stream (it refused the caller, or failed at once); the status comes
+// from RecvMsg.
+func headerErr(s grpc.ClientStream, err error) error {
+	if s == nil || !errors.Is(err, io.EOF) {
+		return err
+	}
+	f := inFrame{field: 1}
+	rerr := s.RecvMsg(&f)
+	f.free()
+	if rerr != nil && !errors.Is(rerr, io.EOF) {
+		return rerr
+	}
+	return err
 }
 
 // pipe adapts a bidirectional bulk stream to io.ReadWriteCloser. Close ends the sending side;

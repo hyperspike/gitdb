@@ -35,6 +35,8 @@ In compose, `docker compose -f deploy/compose/docker-compose.yml --profile monit
 | GitDBPGWALArchiveFailing | `archive_command` failed in the last 15m, for 15m | warning |
 | GitDBCertExpiringSoon | an mTLS, CA or HTTPS certificate expires within 14 days | warning |
 | GitDBCertExpired | a certificate expires within 2 days, has expired, or can't be read | critical |
+| GitDBTLSReloadFailing | a service couldn't load rewritten TLS files in the last 15m and kept its old certificate | warning |
+| GitDBRPCRefused | a node refused an RPC because of the caller's role or identity in the last 10m (M4.X1) | critical |
 | GitDBOpenSecretFindings | secret findings have been open or bypassed for a day | info |
 
 SSH host keys don't expire (design §10.3), so there's no alert for them. Rotate them as the [runbooks](runbooks.md) describe.
@@ -63,7 +65,8 @@ Here are the key metrics of design §13 and the names they export under. All car
 | Heartbeats | `gitdb_node_heartbeat_age_seconds{node_id}`, `gitdb_nodes{state}` | reconciler |
 | PostgreSQL replication | `gitdb_pg_standbys`, `gitdb_pg_replication_lag_seconds{standby}`, `gitdb_pg_replication_lag_bytes{standby}` | reconciler |
 | WAL archiving (PITR) | `gitdb_pg_wal_archive_age_seconds`, `gitdb_pg_wal_archive_failed_count` | reconciler |
-| Certificates | `gitdb_tls_cert_expiry_timestamp_seconds{cert}` | every service |
+| Certificates | `gitdb_tls_cert_expiry_timestamp_seconds{cert}`, `gitdb_tls_reloads_total{cert,outcome}` | every service |
+| Refused RPCs | `gitdb_grpc_server_calls_total{code="PermissionDenied"}` (and `Unauthenticated`), by `method` | node |
 | Auth cache | `gitdb_authn_cache_{hits,misses}_total`, `gitdb_authz_cache_{hits,misses}_total` | router |
 | Rehydrations | not yet: archiving and rehydration aren't built | |
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hyperspike/gitdb/internal/certs"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -115,7 +116,7 @@ func TestPruneGuard(t *testing.T) {
 	if a, gen := applied(t, c, "n3"), generation(t, c); a >= gen {
 		t.Fatalf("n3 at %d of %d: not lagging", a, gen)
 	}
-	err := c.Client(0, "n3").RunMaintenance(tctx(t), repo, transport.MaintPrune, 0)
+	err := c.ClientAs(certs.RoleReconciler, "n3").RunMaintenance(tctx(t), repo, transport.MaintPrune, 0)
 	if !errors.Is(err, transport.ErrConflict) {
 		t.Fatalf("prune on a lagging replica: %v, want ErrConflict", err)
 	}
@@ -124,7 +125,7 @@ func TestPruneGuard(t *testing.T) {
 		c.Clock().Advance(time.Minute)
 		return applied(t, c, "n3") == generation(t, c)
 	})
-	if err := c.Client(0, "n3").RunMaintenance(tctx(t), repo, transport.MaintPrune, 0); err != nil {
+	if err := c.ClientAs(certs.RoleReconciler, "n3").RunMaintenance(tctx(t), repo, transport.MaintPrune, 0); err != nil {
 		t.Fatalf("prune on a current replica: %v", err)
 	}
 	c.Check(t)
@@ -149,7 +150,8 @@ func TestF15PruneRacesPush(t *testing.T) {
 	eventually(t, "every replica to apply the first push", allApplied) // else the guard refuses
 	c.Failpoints(rule(t, "n1", failpoint.NodeMaintBeforePrune, "delay(2s)"))
 	done := make(chan error, 1)
-	go func() { done <- c.Client(0, "n1").RunMaintenance(tctx(t), repo, transport.MaintPrune, 0) }()
+	rc := c.ClientAs(certs.RoleReconciler, "n1")
+	go func() { done <- rc.RunMaintenance(tctx(t), repo, transport.MaintPrune, 0) }()
 	time.Sleep(500 * time.Millisecond) // into the delay, holding the repo lock
 	for i := range 3 {
 		g.commit(src, "c", string(rune('a'+i)))

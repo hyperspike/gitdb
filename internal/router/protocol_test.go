@@ -66,9 +66,58 @@ func TestReadPushRequest(t *testing.T) {
 	}
 }
 
+// The receive-pack command parser (M4.X2): an accepted request has well-formed object ids, and
+// every ref name the ref-name check lets through is one git would accept.
 func FuzzReadPushRequest(f *testing.F) {
 	f.Add([]byte(pkt(strings.Repeat("a", 40)+" "+strings.Repeat("b", 40)+" refs/heads/main\x00atomic\n") + "0000"))
-	f.Fuzz(func(_ *testing.T, b []byte) {
-		_, _ = readPushRequest(strings.NewReader(string(b)), "sha1")
+	f.Add([]byte(pkt(strings.Repeat("0", 40)+" "+strings.Repeat("b", 40)+" refs/heads/x\x00push-options\n") + "0000" + pkt("ci.skip") + "0000PACK"))
+	f.Add([]byte(pkt("shallow "+strings.Repeat("c", 40)) + pkt(strings.Repeat("a", 40)+" "+strings.Repeat("b", 40)+" refs/../x\n") + "0000"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		for _, format := range []string{"sha1", "sha256"} {
+			req, err := readPushRequest(strings.NewReader(string(b)), format)
+			if err != nil {
+				continue
+			}
+			want := 20
+			if format == "sha256" {
+				want = 32
+			}
+			for _, c := range req.Commands {
+				if len(c.Old) != want || len(c.New) != want {
+					t.Fatalf("%s: ids of %d and %d bytes", format, len(c.Old), len(c.New))
+				}
+				if checkRefName(c.Name) == nil {
+					checkGitRefName(t, c.Name)
+				}
+			}
+		}
+	})
+}
+
+// checkGitRefName restates git check-ref-format's rules independently of checkRefName.
+func checkGitRefName(t *testing.T, name string) {
+	t.Helper()
+	bad := !strings.HasPrefix(name, "refs/") || strings.Contains(name, "..") || strings.Contains(name, "@{") ||
+		strings.ContainsAny(name, " ~^:?*[\\\x7f") || strings.HasSuffix(name, ".") || strings.HasSuffix(name, "/")
+	for _, c := range []byte(name) {
+		bad = bad || c < 0x20
+	}
+	for _, comp := range strings.Split(name, "/") {
+		bad = bad || comp == "" || comp[0] == '.' || strings.HasSuffix(comp, ".lock")
+	}
+	if bad {
+		t.Fatalf("ref name %q accepted", name)
+	}
+}
+
+func FuzzCheckRefName(f *testing.F) {
+	for _, s := range []string{"refs/heads/main", "refs/heads/../x", "refs/heads/a.lock", "HEAD", "refs/heads/.x", "refs/heads/a@{1}",
+		"refs//x", "refs/heads/x/", "refs/tags/v1.0", "refs/heads/\x00", "refs/heads/caf\xc3\xa9"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		if checkRefName(name) == nil {
+			checkGitRefName(t, name)
+		}
 	})
 }

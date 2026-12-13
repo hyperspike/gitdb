@@ -194,3 +194,19 @@ groups:
         annotations:
           summary: "{{ $value }} secret findings have been open for a day"
           runbook: docs/ops/runbooks.md#gitdbopensecretfindings
+
+      - alert: GitDBTLSReloadFailing
+        expr: sum by (instance, cert) (increase(gitdb_tls_reloads_total{outcome="error"}[15m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} can't load its rewritten {{ $labels.cert }} certificate files"
+          description: It keeps the previous certificate, which the expiry alerts don't see, since they read the files (M4.X1).
+          runbook: docs/ops/runbooks.md#gitdbtlsreloadfailing
+
+      - alert: GitDBRPCRefused
+        expr: sum by (instance, method) (increase(gitdb_grpc_server_calls_total{code=~"PermissionDenied|Unauthenticated"}[10m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} refused {{ $labels.method }} from a caller whose role may not call it"
+          description: A misissued certificate, or a compromised service calling RPCs its role doesn't need (M4.X1).
+          runbook: docs/ops/runbooks.md#gitdbrpcrefused

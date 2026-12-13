@@ -56,7 +56,8 @@ x-node: &node
     bootstrap: {condition: service_completed_successfully}
     toxiproxy: {condition: service_started}
     s3-init: {condition: service_completed_successfully}
-  volumes: ["./certs:/certs:ro"]
+    secrets: {condition: service_completed_successfully}
+  volumes: ["secrets:/certs:ro"]
   healthcheck: *health
   restart: unless-stopped
 
@@ -91,6 +92,14 @@ services:
       PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg2:5432
     volumes: ["./certs:/certs:ro", "pg2-data:/var/lib/postgresql/data"]
     ports: ["127.0.0.1:5433:5432", "127.0.0.1:8009:8008"]
+
+  # The services' keys as a secret store would mount them (M4.X1): owned by their uid, mode
+  # 0400, in the "secrets" volume. GitDB services refuse key files other users can read, which
+  # the ./certs bind mount can't avoid. Rerun it to rotate: services reload without a restart.
+  secrets:
+    image: alpine:3.24
+    command: ["sh", "/secrets.sh"]
+    volumes: ["./certs:/src:ro", "./secrets.sh:/secrets.sh:ro", "secrets:/certs"]
 
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
@@ -138,7 +147,7 @@ services:
       GITDB_BULK_ADVERTISE: toxiproxy:17102
       GITDB_TLS_CERT_FILE: /certs/node1.pem
       GITDB_TLS_KEY_FILE: /certs/node1-key.pem
-    volumes: ["./certs:/certs:ro", "node1-data:/var/lib/gitdb/data"]
+    volumes: ["secrets:/certs:ro", "node1-data:/var/lib/gitdb/data"]
     ports: ["127.0.0.1:19101:9090"]
 
   node2:
@@ -154,7 +163,7 @@ services:
       GITDB_BULK_ADVERTISE: toxiproxy:17202
       GITDB_TLS_CERT_FILE: /certs/node2.pem
       GITDB_TLS_KEY_FILE: /certs/node2-key.pem
-    volumes: ["./certs:/certs:ro", "node2-data:/var/lib/gitdb/data"]
+    volumes: ["secrets:/certs:ro", "node2-data:/var/lib/gitdb/data"]
     ports: ["127.0.0.1:19102:9090"]
 
   node3:
@@ -170,7 +179,7 @@ services:
       GITDB_BULK_ADVERTISE: toxiproxy:17302
       GITDB_TLS_CERT_FILE: /certs/node3.pem
       GITDB_TLS_KEY_FILE: /certs/node3-key.pem
-    volumes: ["./certs:/certs:ro", "node3-data:/var/lib/gitdb/data"]
+    volumes: ["secrets:/certs:ro", "node3-data:/var/lib/gitdb/data"]
     ports: ["127.0.0.1:19103:9090"]
 
   router:
@@ -180,7 +189,7 @@ services:
       <<: *common-env
       GITDB_INSTANCE: router1
       GITDB_PLATFORM_KEK_FILE: /certs/platform.kek
-      GITDB_PG_DSN: postgres://gitdb_router:dev@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem
+      GITDB_PG_DSN: postgres://gitdb_router@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem&passfile=/certs/pgpass
       GITDB_TLS_CERT_FILE: /certs/router.pem
       GITDB_TLS_KEY_FILE: /certs/router-key.pem
       GITDB_HTTPS_CERT_FILE: /certs/router.pem
@@ -191,13 +200,14 @@ services:
       GITDB_DRAIN_DELAY: 2s
       GITDB_DRAIN_TIMEOUT: 30s
     stop_grace_period: 40s
-    volumes: ["./certs:/certs:ro"]
+    volumes: ["secrets:/certs:ro"]
     ports: ["127.0.0.1:19090:9090", "127.0.0.1:2222:2222", "127.0.0.1:8443:8443"]
     healthcheck: *health
     restart: unless-stopped
     depends_on:
       bootstrap: {condition: service_completed_successfully}
       toxiproxy: {condition: service_started}
+      secrets: {condition: service_completed_successfully}
 
   reconciler:
     image: gitdb-reconciler:dev
@@ -207,10 +217,10 @@ services:
       GITDB_INSTANCE: reconciler1
       GITDB_PLATFORM_KEK_FILE: /certs/platform.kek
       GITDB_KEK_STORE: file:/var/lib/gitdb/keks
-      GITDB_PG_DSN: postgres://gitdb_reconciler:dev@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem
+      GITDB_PG_DSN: postgres://gitdb_reconciler@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem&passfile=/certs/pgpass
       GITDB_TLS_CERT_FILE: /certs/reconciler.pem
       GITDB_TLS_KEY_FILE: /certs/reconciler-key.pem
-    volumes: ["./certs:/certs:ro", "reconciler-keks:/var/lib/gitdb/keks"]
+    volumes: ["secrets:/certs:ro", "reconciler-keks:/var/lib/gitdb/keks"]
     ports: ["127.0.0.1:19091:9090"]
     healthcheck: *health
     restart: unless-stopped
@@ -218,6 +228,7 @@ services:
       s3-init: {condition: service_completed_successfully}
       bootstrap: {condition: service_completed_successfully}
       toxiproxy: {condition: service_started}
+      secrets: {condition: service_completed_successfully}
 
   # e2e clients (profile "e2e"; `make test-e2e` runs them): the e2e tests under three git
   # versions, JGit and libgit2, against the router by its in-network name over HTTPS and SSH.
@@ -342,3 +353,4 @@ volumes:
   node3-data:
   s3-data:
   reconciler-keks:
+  secrets:

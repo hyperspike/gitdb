@@ -21,6 +21,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/certs"
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/keys"
@@ -77,12 +78,12 @@ func openAccessLog(dest string) (io.Writer, func() error, error) {
 }
 
 // RouterDialer is the production dialer for a router or reconciler.
-func RouterDialer(c config.Common, controlTimeout, reconnectMax time.Duration, stream, conn config.Size, rpc *telemetry.RPCMetrics) (transport.Dialer, error) {
+func RouterDialer(ctx context.Context, c config.Common, controlTimeout, reconnectMax time.Duration, stream, conn config.Size, rpc *telemetry.RPCMetrics, log *slog.Logger, reg prometheus.Registerer) (transport.Dialer, error) {
 	o := tgrpc.ClientOptions{
 		ControlTimeout: controlTimeout, ReconnectMax: reconnectMax, BulkStreamWindow: int32Size(stream), BulkConnWindow: int32Size(conn),
 		DialOptions: rpc.DialOptions(),
 	}
-	if files := tlsFiles(c.TLS); !files.Empty() {
+	if files := tlsFiles(ctx, c.TLS, log, reg); !files.Empty() {
 		creds, err := tgrpc.ClientTLS(files)
 		if err != nil {
 			return nil, err
@@ -123,6 +124,9 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	instance := instanceName(cfg.Common, "router")
 	d.defaults("gitdb-router", instance, cfg.Common)
 	log := d.Log
+	if err := checkSecrets(&cfg, cfg.Common, log); err != nil {
+		return err
+	}
 
 	pool, err := openStore(ctx, cfg.Common, log)
 	if err != nil {
@@ -131,7 +135,7 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	defer pool.Close()
 	if d.Dialer == nil {
 		rpc := telemetry.NewRPCMetrics(d.Registry, "client")
-		if d.Dialer, err = RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc); err != nil {
+		if d.Dialer, err = RouterDialer(ctx, cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc, log, d.Registry); err != nil {
 			return err
 		}
 	}
@@ -192,12 +196,25 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	gitSrv := &http.Server{Handler: rt.handler, ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	if cfg.HTTPSCertFile != "" {
 		registerCertExpiry(d.Registry, map[string]string{"https": cfg.HTTPSCertFile})
-		cert, err := tls.LoadX509KeyPair(cfg.HTTPSCertFile, cfg.HTTPSKeyFile)
+		// The HTTPS certificate reloads when its files change (design §10.3: routers reload
+		// on change without restarting).
+		reloads := tlsReloads(d.Registry)
+		src, err := certs.Load(certs.Files{CertFile: cfg.HTTPSCertFile, KeyFile: cfg.HTTPSKeyFile}, certs.Options{Watch: ctx,
+			OnError: func(err error) {
+				reloads.WithLabelValues("https", "error").Inc()
+				log.Error("HTTPS certificate files changed but could not be loaded; keeping the previous certificate", "err", err)
+			},
+			OnReload: func() {
+				reloads.WithLabelValues("https", "ok").Inc()
+				log.Info("HTTPS certificate reloaded", "cert_file", cfg.HTTPSCertFile)
+			},
+		})
 		if err != nil {
 			closeListeners(gitLis, sshLis)
 			return fmt.Errorf("git TLS: %w", err)
 		}
-		gitSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+		gitSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12,
+			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return src.Certificate(), nil }}
 		gitLis = tls.NewListener(gitLis, gitSrv.TLSConfig)
 	} else {
 		log.WarnContext(ctx, "https_cert_file is not set: serving git over plain HTTP (development only)")

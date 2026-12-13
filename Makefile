@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e dev soak maint-load pg-pitr-test failover monitoring-check tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover monitoring-check tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -32,6 +32,16 @@ test:
 ## test-integration: tests that need Docker (PostgreSQL via testcontainers) and failpoints
 test-integration:
 	@go test -race -tags 'integration failpoints' ./...
+
+## fuzz: every fuzz target for FUZZTIME each (default 1m): pkt-line, receive-pack commands, ref
+## names, repo paths, SSH commands, tokens and JWTs (M4.X2)
+fuzz:
+	@scripts/fuzz.sh
+
+## audit: govulncheck, plus licences of the shipped binaries checked and compared with
+## docs/security/licences.csv (UPDATE=1 rewrites it) (M4.X2)
+audit:
+	@scripts/audit.sh
 
 ## test-e2e: the e2e suite under git 2.30, the node image's git and the latest git, plus go-git,
 ## against the compose cluster (needs `make dev`). GITDB_E2E_LARGE sets the large push (bytes).

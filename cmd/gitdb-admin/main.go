@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -236,8 +237,10 @@ func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant
 	if err := config.Load("gitdb-admin", &cfg, config.Options{Environ: append(os.Environ(), "GITDB_PG_DSN="+dsn)}); err != nil {
 		return nil, nil, err
 	}
-	rpc := telemetry.NewRPCMetrics(prometheus.NewRegistry(), "client")
-	dialer, err := app.RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), 0, 0, rpc)
+	promReg := prometheus.NewRegistry()
+	rpc := telemetry.NewRPCMetrics(promReg, "client")
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	dialer, err := app.RouterDialer(ctx, cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), 0, 0, rpc, log, promReg)
 	if err != nil {
 		return nil, nil, err
 	}

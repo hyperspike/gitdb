@@ -63,6 +63,15 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	instance := instanceName(cfg.Common, cfg.NodeID)
 	d.defaults("gitdb-node", instance, cfg.Common)
 	log := d.Log
+	if err := checkSecrets(&cfg, cfg.Common, log); err != nil {
+		if d.Control != nil {
+			_ = d.Control.Close()
+		}
+		if d.Bulk != nil {
+			_ = d.Bulk.Close()
+		}
+		return err
+	}
 	ctl, bulk := d.Control, d.Bulk
 	var err error
 	if ctl == nil {
@@ -103,7 +112,8 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		BulkStreamWindow: int32Size(cfg.BulkStreamWindow), BulkConnWindow: int32Size(cfg.BulkConnWindow),
 		Options: rpc.ServerOptions(),
 	}
-	if files := tlsFiles(cfg.TLS); !files.Empty() {
+	if files := tlsFiles(ctx, cfg.TLS, log, d.Registry); !files.Empty() {
+		opts.TrustDomain = cfg.TLS.TrustDomain
 		if opts.TLS, err = tgrpc.ServerTLS(files); err != nil {
 			_, _ = ctl.Close(), bulk.Close()
 			return err
@@ -111,7 +121,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	}
 	if d.Dialer == nil {
 		rpc := telemetry.NewRPCMetrics(d.Registry, "peer")
-		if d.Dialer, err = RouterDialer(cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc); err != nil {
+		if d.Dialer, err = RouterDialer(ctx, cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), cfg.BulkStreamWindow, cfg.BulkConnWindow, rpc, log, d.Registry); err != nil {
 			_, _ = ctl.Close(), bulk.Close()
 			return err
 		}

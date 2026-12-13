@@ -104,3 +104,17 @@ func FuzzReader(f *testing.F) {
 		}
 	})
 }
+
+// Capability lists (M4.X2) parse without panicking, and each parsed name came from the input.
+func FuzzParseCapabilities(f *testing.F) {
+	for _, s := range []string{"report-status side-band-64k agent=git/2.45", "object-format=sha256 push-options", "", " ", "a=b=c", "=\x00"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		for k, v := range ParseCapabilities(s) {
+			if strings.ContainsAny(k, " \t\n") || !strings.Contains(s, k+"="+v) && (v != "" || !strings.Contains(s, k)) {
+				t.Fatalf("%q gave capability %q=%q", s, k, v)
+			}
+		}
+	})
+}

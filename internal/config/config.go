@@ -88,11 +88,15 @@ type Telemetry struct {
 	TraceSampleRatio float64 `key:"trace_sample_ratio" default:"0.1" help:"share of root traces sampled, 0 to 1"`
 }
 
-// TLS holds mTLS files for internal gRPC (design §10.2). M4 automates issuance.
+// TLS holds mTLS files for internal gRPC (design §10.2). The files reload when they change,
+// so an issuer (cert-manager, an OpenBao agent) renews them without a restart (M4.X1).
 type TLS struct {
 	CAFile   string `key:"ca_file" help:"CA bundle for verifying peers"`
 	CertFile string `key:"cert_file" help:"this service's certificate"`
-	KeyFile  string `key:"key_file" secret:"true" help:"this service's private key"`
+	KeyFile  string `key:"key_file" secret:"true" secretfile:"one" help:"this service's private key"`
+	// TrustDomain is the host of the spiffe://<trust domain>/<role>/<name> URI SAN that names
+	// each service in its certificate.
+	TrustDomain string `key:"trust_domain" default:"gitdb" help:"trust domain of the services' spiffe:// identities"`
 }
 
 // ObjectStore is the S3-compatible bucket for backups (design §9.1). Nodes get credentials
@@ -102,7 +106,7 @@ type ObjectStore struct {
 	Region        string `key:"region" default:"us-east-1" help:"S3 region"`
 	Bucket        string `key:"bucket" help:"bucket; empty turns object storage off"`
 	AccessKey     string `key:"access_key" help:"access key id; empty uses the AWS credential chain"`
-	SecretKeyFile string `key:"secret_key_file" secret:"true" help:"file holding the secret access key"`
+	SecretKeyFile string `key:"secret_key_file" secret:"true" secretfile:"one" help:"file holding the secret access key"`
 }
 
 // Common is shared by every service.
@@ -121,14 +125,14 @@ type Router struct {
 	SSHListen string `key:"ssh_listen" default:":2222"`
 	// Host keys shared by every router (design §10.3), comma-separated. Without any, the
 	// router serves no SSH.
-	SSHHostKeyFiles string `key:"ssh_host_key_files" help:"SSH host private keys, comma-separated (ed25519, ECDSA)"`
+	SSHHostKeyFiles string `key:"ssh_host_key_files" secretfile:"list" help:"SSH host private keys, comma-separated (ed25519, ECDSA)"`
 	// Keys announced through hostkeys-00@openssh.com ahead of a rotation, not yet used to sign.
-	SSHAnnounceKeyFiles string `key:"ssh_announce_key_files" help:"upcoming SSH host private keys to announce, comma-separated"`
+	SSHAnnounceKeyFiles string `key:"ssh_announce_key_files" secretfile:"list" help:"upcoming SSH host private keys to announce, comma-separated"`
 	HTTPSListen         string `key:"https_listen" default:":8443"`
 	// The git front door's certificate. Without one the router serves plain HTTP, which is
 	// only for development and tests.
 	HTTPSCertFile string `key:"https_cert_file" help:"TLS certificate for git over HTTPS"`
-	HTTPSKeyFile  string `key:"https_key_file" secret:"true" help:"TLS key for git over HTTPS"`
+	HTTPSKeyFile  string `key:"https_key_file" secret:"true" secretfile:"one" help:"TLS key for git over HTTPS"`
 	// AccessLog is where read access records go (M4.O3). They are Confidential (design
 	// §11.6) where the service log is Internal, so they get their own stream.
 	AccessLog string `key:"access_log" default:"stdout" help:"read access log: stdout, stderr, a file path (appended, mode 0600) or off"`
@@ -162,7 +166,7 @@ type Router struct {
 
 	SessionTokenTTL Duration `key:"session_token_ttl" design:"session_token_ttl"`
 	// PlatformKEKFile unwraps router_keys (design §11.8); unset, the router has no session keys.
-	PlatformKEKFile      string   `key:"platform_kek_file" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
+	PlatformKEKFile      string   `key:"platform_kek_file" secretfile:"one" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
 	AuthzCacheTTL        Duration `key:"authz_cache_ttl" design:"authz_cache_ttl"`
 	AuthFailureBurst     int      `key:"auth_failure_burst" design:"auth_failure_burst"`
 	AuthFailureRefill    Duration `key:"auth_failure_refill" design:"auth_failure_refill"`
@@ -205,7 +209,7 @@ type Node struct {
 
 	// SecretFindingKeyFile holds the secret that keys finding fingerprints (design §11.9), a
 	// Restricted platform key. Every node needs the same one, or fingerprints don't match.
-	SecretFindingKeyFile string `key:"secret_finding_key_file" secret:"true" help:"key file for secret-finding fingerprints (HMAC); unset uses a random per-process key"`
+	SecretFindingKeyFile string `key:"secret_finding_key_file" secret:"true" secretfile:"one" help:"key file for secret-finding fingerprints (HMAC); unset uses a random per-process key"`
 	SecretScanDisabled   bool   `key:"secret_scan_disabled" help:"turn the built-in secret scan off"`
 
 	SecretScanBudget   Duration `key:"secret_scan_budget" design:"secret_scan_budget"`
@@ -221,7 +225,7 @@ type Reconciler struct {
 	// KEKStore holds the per-org KEKs (design §11.8): file:<dir>, transit:<url>[#<mount>] or
 	// kms:<region>[#<alias prefix>]; empty turns backups off.
 	KEKStore     string `key:"kek_store" help:"per-org KEK store for backups: file:<dir>, transit:<url>[#mount] or kms:<region>[#alias-prefix]; empty turns backups off"`
-	KEKTokenFile string `key:"kek_token_file" secret:"true" help:"OpenBao/Vault token file for a transit: kek_store"`
+	KEKTokenFile string `key:"kek_token_file" secret:"true" secretfile:"one" help:"OpenBao/Vault token file for a transit: kek_store"`
 
 	ReplicationFactor  int      `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum        int      `key:"write_quorum" design:"write_quorum"`
@@ -236,7 +240,7 @@ type Reconciler struct {
 	ReconnectMax       Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	SessionKeyRotation Duration `key:"session_key_rotation" design:"session_key_rotation"`
 	// PlatformKEKFile wraps router_keys (design §11.8); unset, keys are not rotated.
-	PlatformKEKFile    string   `key:"platform_kek_file" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
+	PlatformKEKFile    string   `key:"platform_kek_file" secretfile:"one" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
 	HostkeyOverlap     Duration `key:"hostkey_overlap" design:"hostkey_overlap"`
 	KEKRotation        Duration `key:"kek_rotation" design:"kek_rotation"`
 	BackupInterval     Duration `key:"backup_interval" design:"backup_interval"`

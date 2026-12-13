@@ -12,14 +12,19 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
+	"github.com/hyperspike/gitdb/internal/certs"
 	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
 // ServerOptions configures a node's two gRPC servers.
 type ServerOptions struct {
-	// TLS is the node's mTLS server credentials; nil serves without TLS (tests only).
+	// TLS is the node's mTLS server credentials (ServerTLS); nil serves without TLS and
+	// without checking callers (tests only).
 	TLS credentials.TransportCredentials
+	// TrustDomain of the callers' identities, which decide the RPCs they may call
+	// (methodRoles); empty means certs.DefaultTrustDomain.
+	TrustDomain string
 	// Flow-control windows of the bulk server.
 	BulkStreamWindow, BulkConnWindow int32
 	// Extra options for both servers, e.g. telemetry interceptors.
@@ -38,7 +43,12 @@ type Server struct {
 func NewServer(h transport.NodeServer, o ServerOptions) *Server {
 	base := append([]grpc.ServerOption(nil), o.Options...)
 	if o.TLS != nil {
-		base = append(base, grpc.Creds(o.TLS))
+		td := o.TrustDomain
+		if td == "" {
+			td = certs.DefaultTrustDomain
+		}
+		// After o.Options, so the telemetry interceptors count refused calls too.
+		base = append(append(base, grpc.Creds(o.TLS)), authzOptions(td)...)
 	}
 	ctrl := grpc.NewServer(base...)
 	nodev1.RegisterControlServiceServer(ctrl, &controlServer{h: h})
@@ -387,6 +397,12 @@ func (s *bulkServer) InternalFetch(stream grpc.BidiStreamingServer[nodev1.Intern
 	if in.isData || h == nil {
 		in.free()
 		return status.Error(codes.InvalidArgument, errHeaderExpected.Error())
+	}
+	// A node fetches for itself only: the requester it names (whose replica the serving node
+	// checks) must be the node its certificate says it is.
+	if id, ok := peerIdentity(stream.Context()); ok && id.Name != h.GetRequester() {
+		in.free()
+		return status.Errorf(codes.PermissionDenied, "%s may not fetch as node %q", id, h.GetRequester())
 	}
 	body := &frameReader{s: stream}
 	defer body.close()

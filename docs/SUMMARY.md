@@ -25,6 +25,11 @@
 - [Monitoring](ops/monitoring.md)
 - [Runbooks](ops/runbooks.md)
 
+# Security
+
+- [Threat model](security/threat-model.md)
+- [Fuzzing and dependency audit](security/audit.md)
+
 # Research
 
 - [Data protection](research/data-protection/report.md)
