@@ -50,8 +50,17 @@ The plan lists every ref it will create, update or delete. Refs created after th
 
 Restores land on backup points only. Pushes after the last backup are not in any bundle, though `ref_log` still says which refs they moved.
 
+**Restoring a repo whose replicas are all lost.** When every replica of a repo is gone (its directory missing on every node that holds it, or the I1 checker reporting objects no replica has), add `--rebuild`:
+
+```sh
+gitdb-admin check --full                                     # I1 names the repo
+gitdb-admin restore acme/api --rebuild --prune-newer-refs    # the latest backup
+```
+
+The reconciler stages the chain into a fresh repo on each of the repo's replicas, and promoting it there also sets the replica's refs to the backup's. The commit is a forward generation that names every ref of the backup, so each rebuilt replica applies it, and one that missed the rebuild is healed from the others. The pushes after the backup are lost: `ref_log` names them, and their pushers can push again from their clones (design §9.2, RPO). Refs created after the backup name objects nothing holds, so `--prune-newer-refs` is needed whenever there are any. A replica that still has other refs isn't lost; it refuses the rebuild and should be healed instead. Measured RTO in the game-day rehearsal: [gameday-2026-12-13.md](../gameday-2026-12-13.md).
+
 **Crypto-shredding.** Destroying an org's KEK makes every bundle of that org unreadable for good: restores and restore tests of its repos fail with a KEK error, and other orgs are untouched. Org erasure (`gitdb-admin org erase`, [erasure.md](erasure.md)) does this. Never destroy a KEK by hand for any other reason.
 
 PostgreSQL's own backups and point-in-time recovery are in [pg-pitr.md](pg-pitr.md).
 
-**Not yet.** Restoring a repo whose replicas are all lost (rebuilding replicas from the chain) and restoring a deleted repo into a new row are still open. The production object-store provider is open question 5; compose runs versitygw set up by `bucket init`.
+**Not yet.** Restoring a deleted repo into a new row is still open. The production object-store provider is open question 5; compose runs versitygw set up by `bucket init`.

@@ -1,0 +1,59 @@
+# The game-day rehearsal (M4.G1, scripts/gameday.sh), layered on docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gameday.yml up -d
+#
+# - Two spare nodes, node4 and node5. A node that is killed or loses its disk is marked dead
+#   and can't come back under its id, so the two scenarios that lose one need somewhere to
+#   re-replicate to.
+# - Timers scaled down so the run fits in an hour: dead_after 2m (default 15m) and
+#   backup_interval 2m (default 1h). The write-up scales the measured times back.
+# - GITDB_TAG picks the GitDB images, so the rolling upgrade can start the cluster on the
+#   previous build (gitdb-*:prev) and roll it to this one (gitdb-*:dev).
+name: gitdb
+
+services:
+  migrate:
+    image: gitdb-admin:${GITDB_TAG:-dev}
+  node1:
+    image: gitdb-node:${GITDB_TAG:-dev}
+  node2:
+    image: gitdb-node:${GITDB_TAG:-dev}
+  node3:
+    image: gitdb-node:${GITDB_TAG:-dev}
+  node4:
+    extends: {file: docker-compose.yml, service: node3}
+    image: gitdb-node:${GITDB_TAG:-dev}
+    hostname: node4
+    environment:
+      GITDB_NODE_ID: node4
+      GITDB_PG_DSN: postgres://node_node4@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem&sslcert=/certs/pg-node_node4.pem&sslkey=/certs/pg-node_node4-key.pem
+      GITDB_CONTROL_ADVERTISE: toxiproxy:17401
+      GITDB_BULK_ADVERTISE: toxiproxy:17402
+      GITDB_TLS_CERT_FILE: /certs/node4.pem
+      GITDB_TLS_KEY_FILE: /certs/node4-key.pem
+    volumes: ["secrets:/certs:ro", "node4-data:/var/lib/gitdb/data"]
+    ports: !override ["127.0.0.1:19104:9090"]
+  node5:
+    extends: {file: docker-compose.yml, service: node3}
+    image: gitdb-node:${GITDB_TAG:-dev}
+    hostname: node5
+    environment:
+      GITDB_NODE_ID: node5
+      GITDB_PG_DSN: postgres://node_node5@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem&sslcert=/certs/pg-node_node5.pem&sslkey=/certs/pg-node_node5-key.pem
+      GITDB_CONTROL_ADVERTISE: toxiproxy:17501
+      GITDB_BULK_ADVERTISE: toxiproxy:17502
+      GITDB_TLS_CERT_FILE: /certs/node5.pem
+      GITDB_TLS_KEY_FILE: /certs/node5-key.pem
+    volumes: ["secrets:/certs:ro", "node5-data:/var/lib/gitdb/data"]
+    ports: !override ["127.0.0.1:19105:9090"]
+  router:
+    image: gitdb-router:${GITDB_TAG:-dev}
+  reconciler:
+    image: gitdb-reconciler:${GITDB_TAG:-dev}
+    environment:
+      GITDB_DEAD_AFTER: 2m
+      GITDB_BACKUP_INTERVAL: 2m
+
+volumes:
+  node4-data:
+  node5-data:

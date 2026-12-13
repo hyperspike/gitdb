@@ -33,7 +33,7 @@ gitdb-admin node dead n2
 
 A dead node can't come back under its id. To reuse the machine, wipe `data_dir` and add it as a new node. `gitdb-admin node undrain n2` cancels a drain that hasn't finished.
 
-**A node that is down and won't come back.** Mark it dead at once with `gitdb-admin node dead <id>`, rather than waiting `dead_after` (15m). Its repos are re-replicated, under-replicated ones first, at most `replace_concurrency` seeds per target node at a time. Watch GitDBReposBelowQuorum clear.
+**A node that is down and won't come back.** Mark it dead at once with `gitdb-admin node dead <id>`, rather than waiting for `heartbeat_ttl` + `dead_after` (30s + 15m) without a heartbeat. Its repos are re-replicated, under-replicated ones first, at most `replace_concurrency` seeds per target node at a time. Watch GitDBReposBelowQuorum clear.
 
 ## Adding a router
 
@@ -73,3 +73,14 @@ SELECT pid, application_name, backend_start FROM pg_locks JOIN pg_stat_activity 
  WHERE locktype = 'advisory' AND ((classid::bigint << 32) | objid::bigint) = x'67697464625f7263'::bigint;
 SELECT pg_terminate_backend(<pid>);
 ```
+
+## Upgrading
+
+A release is rolled one process at a time, under load, with no downtime beyond clients retrying (M4 exit criteria):
+
+1. **Migrate first:** `gitdb-admin migrate up`. Migrations are forward-only and never break the previous release's binaries (plan §8). Each records `min_binary` in `gitdb.schema_version`, the oldest build that still runs against it. Running processes don't notice. One of the previous release that restarts mid-rollout starts too, because its version meets `min_binary`. A build older than `min_binary` refuses to start with "database schema version N is newer than this build knows".
+2. **The reconciler.** Only one runs its loops at a time (it holds the reconciler lock), so restarting it pauses healing, backups and the rest for a few seconds and nothing else. Roll the standby first, then the active one.
+3. **Nodes, one at a time.** Wait for each to pass `/readyz` and for `gitdb_repos_below_quorum` to return to 0 before the next. A node restarting is a short F6: pushes still reach a quorum on the other two replicas, and the node is healed when it comes back.
+4. **Routers last,** each drained as in [Draining a router](#draining-a-router). Routers are the callers of every node RPC, so any new field they send reaches nodes that already understand it. The reconciler is a caller too: a release whose reconciler starts using new node behaviour (as `restore --rebuild` does) says so, and that feature waits until every node runs the release.
+
+The game-day rehearsal runs this order under load: [gameday-2026-12-13.md](../gameday-2026-12-13.md).

@@ -288,6 +288,8 @@ type txRecord struct {
 	Packs []string `json:"packs,omitempty"`
 	// Restore is a restore txn's refs, from its last bundle.
 	Restore []transport.BundleRef `json:"restore,omitempty"`
+	// Rebuild is a restore into a lost replica: Promote also sets the refs to Restore's.
+	Rebuild bool `json:"rebuild,omitempty"`
 }
 
 func (n *Node) readTx(tx transport.TxID) (*txRecord, error) {
@@ -462,6 +464,11 @@ func (n *Node) Promote(ctx context.Context, repo transport.RepoID, tx transport.
 		}
 		if err := syncDir(dst); err != nil {
 			return 0, err
+		}
+	}
+	if rec.Rebuild {
+		if err := n.setRebuiltRefs(ctx, repoDir, rec.Restore); err != nil {
+			return 0, fmt.Errorf("node: promote %s: %w", tx, err)
 		}
 	}
 	rec.State = transport.TxnPromoted

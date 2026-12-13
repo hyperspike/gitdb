@@ -233,7 +233,7 @@ func (s *controlServer) Restore(ctx context.Context, r *nodev1.RestoreRequest) (
 		return nil, badTxID()
 	}
 	req := transport.RestoreRequest{Repo: transport.RepoID(r.GetRepoId()), Tx: tx,
-		ObjectFormat: objectFormatFromPB(r.GetObjectFormat()), Verify: r.GetVerify()}
+		ObjectFormat: objectFormatFromPB(r.GetObjectFormat()), Verify: r.GetVerify(), Rebuild: r.GetRebuild()}
 	for _, b := range r.GetBundles() {
 		req.Bundles = append(req.Bundles, transport.RestoreBundle{URL: b.GetUrl(), DEK: b.GetDek(), AAD: b.GetAad()})
 	}

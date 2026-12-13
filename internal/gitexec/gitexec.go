@@ -307,6 +307,15 @@ func (r *Runner) Run(ctx context.Context, c Cmd) error {
 	select {
 	case <-copied:
 	case <-ctx.Done():
+		// The copier may still be reading stdin, so the caller must not: never report
+		// success here, even when git exited 0 (a race TestLinearizableNemesis found).
+		select {
+		case <-copied:
+		default:
+			if err == nil {
+				return &Error{Args: c.Args, ExitCode: -1, Stderr: stderr.String(), Err: ctx.Err()}
+			}
+		}
 	}
 	if err != nil {
 		code := -1

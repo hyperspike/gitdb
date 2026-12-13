@@ -166,8 +166,8 @@ func (s ReconcilerStore) ClaimRestore(ctx context.Context, now time.Time, lease 
 		   SELECT id FROM restore_jobs
 		    WHERE state = 'pending' OR (state = 'running' AND started_at <= $1::timestamptz - $2::bigint * interval '1 microsecond')
 		    ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING j.id, j.repo_id, j.org_id, r.object_format, j.backup_generation, j.prune_newer_refs, j.requested_by, j.attempts`,
-		now, lease.Microseconds()).Scan(&j.ID, &repo, &j.Org, &j.ObjectFormat, &gen, &j.PruneNewerRefs, &j.RequestedBy, &attempts32)
+		RETURNING j.id, j.repo_id, j.org_id, r.object_format, j.backup_generation, j.prune_newer_refs, j.rebuild, j.requested_by, j.attempts`,
+		now, lease.Microseconds()).Scan(&j.ID, &repo, &j.Org, &j.ObjectFormat, &gen, &j.PruneNewerRefs, &j.Rebuild, &j.RequestedBy, &attempts32)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -397,11 +397,12 @@ func (s ReconcilerStore) PlanRestore(ctx context.Context, repo transport.RepoID,
 // ErrRestorePending means the repo already has a restore pending or running.
 var ErrRestorePending = errors.New("a restore of this repo is already pending")
 
-// RequestRestore queues the restore for the reconciler and returns the job id.
-func (s ReconcilerStore) RequestRestore(ctx context.Context, p RestorePlan, prune bool, by string) (int64, error) {
+// RequestRestore queues the restore for the reconciler and returns the job id. rebuild
+// restores a repo whose replicas are all lost.
+func (s ReconcilerStore) RequestRestore(ctx context.Context, p RestorePlan, prune, rebuild bool, by string) (int64, error) {
 	var id int64
-	err := s.Pool.QueryRow(ctx, `INSERT INTO restore_jobs (repo_id, org_id, backup_generation, prune_newer_refs, requested_by)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`, int64(p.Repo), p.Org, int64(p.BackupGeneration), prune, by).Scan(&id)
+	err := s.Pool.QueryRow(ctx, `INSERT INTO restore_jobs (repo_id, org_id, backup_generation, prune_newer_refs, rebuild, requested_by)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, int64(p.Repo), p.Org, int64(p.BackupGeneration), prune, rebuild, by).Scan(&id)
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return 0, ErrRestorePending

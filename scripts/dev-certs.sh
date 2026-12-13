@@ -42,13 +42,13 @@ issue() {
 issue router router spiffe://gitdb/router/router1 router
 issue reconciler reconciler spiffe://gitdb/reconciler/reconciler1 reconciler
 issue admin admin spiffe://gitdb/admin/admin admin
-for n in node1 node2 node3; do
+for n in node1 node2 node3 node4 node5; do
 	issue "$n" "$n" "spiffe://gitdb/node/$n" "$n"
 done
 # PostgreSQL (M2.L4): the members' server certificate, reached directly or through toxiproxy,
 # and each node's client certificate, whose CN is its login role (pg_hba "cert").
 issue postgres postgres "" pg1 pg2 toxiproxy
-for n in node1 node2 node3; do
+for n in node1 node2 node3 node4 node5; do
 	issue "pg-node_$n" "node_$n" ""
 done
 # The platform KEK that wraps router_keys (design §11.8, M2.C5). A key file is for development

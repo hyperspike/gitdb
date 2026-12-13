@@ -43,6 +43,7 @@ type BackupJob struct {
 	Failures  int32
 	RetryAt   pgtype.Timestamptz
 	LastError *string
+	Sweep     bool
 }
 
 type Credential struct {
@@ -63,6 +64,7 @@ type GitdbSchemaVersion struct {
 	Singleton bool
 	Version   int32
 	AppliedAt pgtype.Timestamptz
+	MinBinary int32
 }
 
 type Grant struct {
@@ -229,6 +231,7 @@ type RestoreJob struct {
 	Error            *string
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	Rebuild          bool
 }
 
 type RouterKey struct {

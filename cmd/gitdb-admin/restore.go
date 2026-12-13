@@ -21,6 +21,7 @@ func restore(ctx context.Context, args []string, out io.Writer) error {
 	gen := fs.Int64("generation", 0, "restore the latest backup at or before this generation")
 	at := fs.String("time", "", "restore the latest backup at or before this time (RFC 3339)")
 	prune := fs.Bool("prune-newer-refs", false, "also delete refs created after the backup")
+	rebuild := fs.Bool("rebuild", false, "every replica is lost: rebuild them from the backup chain")
 	dry := fs.Bool("dry-run", false, "only show the plan")
 	noWait := fs.Bool("no-wait", false, "queue the restore and exit")
 	timeout := fs.Duration("timeout", time.Hour, "how long to wait for the result")
@@ -98,14 +99,17 @@ func restore(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("the restore would delete %d ref(s) created after the backup; rerun with --prune-newer-refs to go ahead",
 			len(p.Newer))
 	}
-	if len(p.Changes) == 0 {
+	if *rebuild {
+		w.printf("rebuilding the replicas from the backup chain; pushes after generation %d are lost (ref_log names them)\n",
+			p.BackupGeneration)
+	} else if len(p.Changes) == 0 {
 		w.printf("nothing to do: the refs are those of the backup\n")
 		return w.err
 	}
 	if *dry {
 		return nil
 	}
-	id, err := rs.RequestRestore(ctx, p, *prune, *by)
+	id, err := rs.RequestRestore(ctx, p, *prune, *rebuild, *by)
 	if err != nil {
 		return err
 	}

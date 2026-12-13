@@ -16,7 +16,7 @@ import (
 
 // SchemaVersion is the schema version this build knows: the number of the newest migration.
 // A test checks it against the embedded migrations.
-const SchemaVersion = 19
+const SchemaVersion = 20
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
@@ -123,17 +123,26 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// CheckSchema refuses a schema newer than SchemaVersion and warns about an older one, as each
-// service does at startup (plan M0.4). An older schema is allowed so that a rolling upgrade can
-// start new binaries before the migration runs.
+// CheckSchema refuses a schema newer than this build can run against and warns about an older
+// one, as each service does at startup (plan M0.4). A newer schema is fine when its
+// min_binary (migration 0020) is at most SchemaVersion: upgrades migrate before the rollout
+// (plan §8), so the previous release must keep starting against the new schema. An older
+// schema is allowed too, so a binary may also start before the migration runs.
 func CheckSchema(ctx context.Context, q Querier, log *slog.Logger) (int, error) {
-	var v int
-	if err := q.QueryRow(ctx, "SELECT version FROM gitdb.schema_version").Scan(&v); err != nil {
+	var (
+		v      int
+		minBin *int
+	)
+	// to_jsonb so the read works before migration 0020 adds min_binary.
+	if err := q.QueryRow(ctx, "SELECT version, (to_jsonb(s) ->> 'min_binary')::int FROM gitdb.schema_version s").Scan(&v, &minBin); err != nil {
 		return 0, fmt.Errorf("read schema version (has `gitdb-admin migrate up` run?): %w", err)
 	}
 	switch {
-	case v > SchemaVersion:
+	case v > SchemaVersion && (minBin == nil || *minBin > SchemaVersion):
 		return v, &ErrSchemaTooNew{DB: v, Known: SchemaVersion}
+	case v > SchemaVersion:
+		log.InfoContext(ctx, "database schema is newer than this build and compatible with it; finish the rollout",
+			"schema_version", v, "known_version", SchemaVersion, "min_binary", *minBin)
 	case v < SchemaVersion:
 		log.WarnContext(ctx, "database schema is older than this build; run `gitdb-admin migrate up`",
 			"schema_version", v, "known_version", SchemaVersion)

@@ -275,6 +275,9 @@ message RestoreRequest {
   ObjectFormat object_format = 3;
   repeated RestoreBundle bundles = 4;
   bool verify = 5;
+  // Rebuild a replica that was lost: stage into a fresh repo, and set its refs to the
+  // chain's at promote (M4.G1).
+  bool rebuild = 6;
 }
 
 message BundleRef {

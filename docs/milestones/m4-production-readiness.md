@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); D1, D2 and K1 wait on open question 6; G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1, D2 and K1 wait on open question 6 · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -69,7 +69,7 @@ Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose ver
   - `gitdb-admin restore` was run against compose (plan, nothing to do, `--time` before any push, unknown repo).
 - **Also fixed:** the I2 checker re-reads a mismatch twice, 250ms apart, before reporting it. A node moves its refs before recording `applied_generation`, which gave a false violation under load. `TestInvariantsOverRPC` now waits for every replica to apply.
 - **Open:**
-  - restoring a repo whose replicas are all lost (the game-day RTO);
+  - ~~restoring a repo whose replicas are all lost~~: done in G1 (`--rebuild`);
   - restoring a deleted repo into a new row;
   - a restore that lands between backup points (it restores the backup point at or before the target).
 - Runbook: [docs/ops/backup-restore.md](../ops/backup-restore.md).
@@ -196,7 +196,7 @@ F27 and F28.
 - Disk encryption in host provisioning: LUKS2 with the settings in design §13 for node and PG volumes, unlocked with Clevis (Tang and/or TPM2).
 - **Kubernetes:** a Helm chart (router Deployment, reconciler Deployment with 2 replicas, node StatefulSet on local PVs, PodDisruptionBudgets, NetworkPolicies). An operator only if node lifecycle work (drain, replace, rebalance) proves too manual. That decision is made here, not assumed.
 - **Bare metal:** systemd units with hardening (`ProtectSystem`, `NoNewPrivileges`, cgroup delegation for the node), an `/etc/gitdb/` layout, and a package (deb and rpm).
-- **Upgrades:** run `gitdb-admin migrate` before the rollout. Binaries work with the schema one version back (plan §8). The order is reconciler, nodes, then routers, and the runbook says why.
+- **Upgrades:** run `gitdb-admin migrate` before the rollout. Binaries start against a newer schema whose `min_binary` they meet (migration 0020, G1), and migrations don't break the previous release (plan §8). The order is reconciler, nodes, then routers, and the runbook says why.
 
 ### Operations
 
@@ -366,6 +366,40 @@ On production-shaped hardware, under the M2 load mix:
 6. A rolling upgrade from the previous build.
 
 The write-up goes in `docs/gameday-<date>.md`. Any surprise becomes a test or a runbook change before M4 closes.
+
+*As built (G1, rehearsal):* **No production-shaped hardware yet, so the game day was rehearsed on compose.** The harness will run unchanged on the hardware. Write-up: [gameday-2026-12-13.md](../gameday-2026-12-13.md); raw output: [results/gameday-2026-12-13-compose.md](../results/gameday-2026-12-13-compose.md).
+- **Harness.**
+  - `make gameday` (`scripts/gameday.sh [scenario...]`) runs upgrade, node-kill, router-kill, pg-failover, disk-wipe and restore. Each runs under `TestGameDayLoad` (test/e2e: pushers on their own branches plus cloners, with the F12 acknowledged-push check and fsck). Each measures its recovery from PostgreSQL and the health endpoints, then runs the invariant checker.
+  - `deploy/compose/docker-compose.gameday.yml` adds spare nodes node4 and node5 (certs, PG roles and toxiproxy routes for them are in the base setup). It also scales `dead_after` and `backup_interval` to 2m, and takes `GITDB_TAG` for the images.
+  - The upgrade builds `gitdb-*:prev` from `GAMEDAY_PREV` in a worktree, recreates the cluster on it, migrates under load, and then rolls the services in the runbook's order.
+- **Restore with every replica lost** (B2 open item): `gitdb-admin restore --rebuild`.
+  - Migration 0020 adds `restore_jobs.rebuild`. `RestoreRequest.rebuild` is proto field 6.
+  - The node stages the chain into a fresh repo (created if missing). Promote then sets the refs to the chain's. A replica holding other refs refuses (ErrConflict) and is healed instead.
+  - The reconciler targets every healthy replica on a live node, whatever its applied generation. The commit names every ref of the backup (unchanged ones with old = new), so Apply finds the rebuilt refs already in place.
+  - Tests: `TestRestoreRebuild` (testcluster) and `TestBackup` (node).
+- **Schema compatibility.** Migration 0020 also adds `schema_version.min_binary`. `CheckSchema` accepts a newer schema whose `min_binary` is at most the binary's `SchemaVersion`, so the previous release can restart after `migrate up`.
+- **Fixed from the rehearsal:**
+  - the router's node registry refreshes on a miss (a repo placed on a node that had just joined got 503);
+  - reads during a PostgreSQL outage answer 503 "temporarily unavailable, retry" instead of 500 (`internal/pgerr`).
+- **Also fixed:** a data race found by `TestLinearizableNemesis`. When ctx ended just as git exited 0, `gitexec.Run` abandoned its stdin copier yet reported success, so `Prepare` read the stream concurrently. Run now returns the ctx error then (`TestRunAbandonedStdinIsAnError`).
+- **Runbooks:**
+  - an Upgrading section in nodes-and-routers.md (order, catch-up between nodes, `min_binary`);
+  - dead means `heartbeat_ttl` + `dead_after`;
+  - a node that lost its disk stays `dead`;
+  - `--rebuild` in backup-restore.md and disk-loss.md.
+- **Measured (compose, scaled timers):**
+  - no acknowledged push lost in any scenario;
+  - node death to RF=3 in 222s (161s of that is detection);
+  - router back in 7s;
+  - PG failover 20s;
+  - disk wipe to RF=3 in 221s;
+  - restore RPO 45s (226 pushes) with RTO 3s (8s to three replicas) on a small repo;
+  - rolling upgrade with 11 retried pushes and no gap over 2s.
+- **Open:**
+  - the run on hardware with production timers, real repo sizes and the 2 GiB push;
+  - router kill behind a front door (D1);
+  - an alert when every replica of one repo is gone (only `check --full` finds it now);
+  - purging `removing` replica rows on dead nodes (B5).
 
 ---
 

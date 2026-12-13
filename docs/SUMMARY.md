@@ -8,6 +8,7 @@
   - [M2 — Failure handling](milestones/m2-failure-handling.md)
   - [M3 — Protocol, identity and maintenance](milestones/m3-protocol-identity-maintenance.md)
   - [M4 — Production readiness](milestones/m4-production-readiness.md)
+    - [Game day rehearsal, 2026-12-13](gameday-2026-12-13.md)
 - [Implementation language](language-evaluation.md)
 - [Spike: router tee, Go vs Rust](spike-router-tee.md)
 

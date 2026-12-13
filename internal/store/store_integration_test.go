@@ -87,7 +87,15 @@ func TestMigrateSupportedVersions(t *testing.T) {
 
 func TestCheckSchemaRefusesNewer(t *testing.T) {
 	db := srv.NewDB(t)
+	// One migration ahead, still runnable by this build (min_binary): accepted, as during a
+	// rolling upgrade after `migrate up` (plan §8).
 	if _, err := db.Super.Exec(ctx(t), "UPDATE gitdb.schema_version SET version = $1", store.SchemaVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := store.CheckSchema(ctx(t), db.Super, nullLog); err != nil || v != store.SchemaVersion+1 {
+		t.Fatalf("CheckSchema = %d, %v; want a compatible newer schema accepted", v, err)
+	}
+	if _, err := db.Super.Exec(ctx(t), "UPDATE gitdb.schema_version SET min_binary = $1", store.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
 	_, err := store.CheckSchema(ctx(t), db.Super, nullLog)

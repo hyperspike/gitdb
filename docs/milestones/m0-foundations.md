@@ -55,7 +55,7 @@ Items are numbered for reference. **Deps** lists what has to land first.
 - The data-protection schema (design §11.6–§11.9): `org_id` on `refs`, `ref_log`, `txns`, `backups`, `ref_rules`, `audit_log` and `secret_findings`, with composite FKs to `repos(id, org_id)`; `repos.protection_level` and its `public_read` CHECK; `orgs.kek_ref`, `erased_at`; `backups.wrapped_dek`; `router_keys.secret_wrapped`.
 - **Roles and row-level security** in the same migration (design §11.7): `gitdb_owner` (NOLOGIN, owns everything), `gitdb_migrator`, `gitdb_router`, `gitdb_node`, `gitdb_reconciler`, `gitdb_backup`. `ENABLE` and `FORCE ROW LEVEL SECURITY` plus the `org_fence` policy on every tenant table. `gitdb.current_org()` (raises when unset). `SECURITY DEFINER` effective-role and credential-lookup functions with a pinned `search_path`. The per-node `replicas` policy is defined here, and per-node logins arrive in M2.
 - CI checks: `relrowsecurity` and `relforcerowsecurity` on every tenant table, and `pg_policies` compared against a committed snapshot.
-- A `schema_version` row. Each service refuses to start against a schema newer than it knows, and logs a warning against an older one.
+- A `schema_version` row. Each service refuses to start against a schema newer than it knows, and logs a warning against an older one. (Since M4.G1 a newer schema is accepted when its `min_binary` is at most the binary's version, so the previous release keeps starting after `migrate up`.)
 - `sqlc.yaml` with pgx/v5 output. M0 writes the queries M0 needs (nodes, heartbeats). Later milestones add theirs.
 - `gitdb-admin migrate up|status`.
 

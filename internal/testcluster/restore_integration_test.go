@@ -4,11 +4,13 @@ package testcluster
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/store"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -66,7 +68,7 @@ func TestRestore(t *testing.T) {
 		t.Fatalf("plan: %+v", p)
 	}
 	// Without prune, the reconciler refuses too (the admin tool refuses first).
-	id, err := rs.RequestRestore(tctx(t), p, false, "test")
+	id, err := rs.RequestRestore(tctx(t), p, false, false, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,10 +79,10 @@ func TestRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, err = rs.RequestRestore(tctx(t), p, true, "test"); err != nil {
+	if id, err = rs.RequestRestore(tctx(t), p, true, false, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rs.RequestRestore(tctx(t), p, true, "test"); !errors.Is(err, store.ErrRestorePending) {
+	if _, err := rs.RequestRestore(tctx(t), p, true, false, "test"); !errors.Is(err, store.ErrRestorePending) {
 		t.Fatalf("a second restore while one is pending: %v", err)
 	}
 	st := wait(id)
@@ -135,7 +137,7 @@ func TestRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, err = rs.RequestRestore(tctx(t), p, true, "test"); err != nil {
+	if id, err = rs.RequestRestore(tctx(t), p, true, false, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if st := wait(id); st.State != "failed" || !strings.Contains(st.Error, "KEK") {
@@ -150,7 +152,7 @@ func TestRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, err = rs.RequestRestore(tctx(t), p, false, "test"); err != nil {
+	if id, err = rs.RequestRestore(tctx(t), p, false, false, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if st := wait(id); st.State != "done" {
@@ -159,4 +161,71 @@ func TestRestore(t *testing.T) {
 	if got := strings.Fields(g.run(bsrc, "ls-remote", bu, "refs/heads/main"))[0]; got != b1 {
 		t.Fatalf("beta main %s, want %s", got, b1)
 	}
+}
+
+// M4.G1 (design §9.2): every replica of a repo is lost. The backup chain is rebuilt into
+// fresh repos on the replicas and committed as a forward generation naming every ref of the
+// backup; the push made after the backup is lost, and the branch it created is pruned.
+// Clients then clone the backup's refs, and the invariant checker is clean.
+func TestRestoreRebuild(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Backups: true, Env: reconcilerEnv})
+	rs := store.ReconcilerStore{Pool: c.DB.Super}
+	g, u, src := pushSetup(t, c)
+	g.run(src, "push", "-q", u, "main")
+	g.run(src, "tag", "v1")
+	g.run(src, "push", "-q", u, "v1")
+	head := g.run(src, "rev-parse", "HEAD")
+	repo, err := rs.FindRepo(tctx(t), "acme/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick(t, c, time.Minute, "the backup", func() bool {
+		return c.count(t, `SELECT count(*) FROM backups WHERE repo_id = $1 AND generation = 2`, int64(repo)) == 1
+	})
+	// A push after the backup, then every replica lost.
+	g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main", "main:refs/heads/late")
+	for _, id := range c.Nodes() {
+		if err := os.RemoveAll(node.RepoPath(c.DataDir(id), repo)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p, err := rs.PlanRestore(tctx(t), repo, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.BackupGeneration != 2 || len(p.Newer) != 1 || p.Newer[0] != "refs/heads/late" {
+		t.Fatalf("plan: %+v", p)
+	}
+	id, err := rs.RequestRestore(tctx(t), p, true, true, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st store.RestoreStatus
+	tick(t, c, 5*time.Second, "the rebuild", func() bool {
+		if st, err = rs.RestoreJobStatus(tctx(t), id); err != nil {
+			t.Fatal(err)
+		}
+		return st.State == "done" || st.State == "failed"
+	})
+	if st.State != "done" || st.Generation != 4 {
+		t.Fatalf("rebuild: %+v", st)
+	}
+	tick(t, c, time.Second, "every replica at the rebuild's generation", func() bool {
+		return c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1 AND applied_generation = 4`, int64(repo)) == 3
+	})
+	dst := filepath.Join(t.TempDir(), "r")
+	g.run(t.TempDir(), "clone", "-q", u, dst)
+	if got := g.run(dst, "ls-remote", "origin"); !strings.Contains(got, head+"\trefs/heads/main") ||
+		!strings.Contains(got, head+"\trefs/tags/v1") || strings.Contains(got, "late") {
+		t.Fatalf("refs after the rebuild:\n%s", got)
+	}
+	g.run(dst, "fsck", "--strict")
+	// Writable again.
+	g.run(src, "fetch", "-q", u, "main")
+	g.run(src, "reset", "-q", "--hard", "FETCH_HEAD")
+	g.commit(src, "c", "3")
+	g.run(src, "push", "-q", u, "main")
+	c.Check(t)
 }

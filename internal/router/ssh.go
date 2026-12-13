@@ -65,13 +65,13 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 	}
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "ssh: resolve repo", "err", err)
-		return fatal("gitdb: internal error\n")
+		return fatal(internalMsg(err))
 	}
 	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaSSH, p)
 	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "ssh: authorize", "err", err)
-		return fatal("gitdb: internal error\n")
+		return fatal(internalMsg(err))
 	}
 	need := auth.Read
 	if service == "git-receive-pack" {
@@ -181,7 +181,7 @@ func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principa
 	_, refs, err := r.cfg.Store.Refs(ctx, repo)
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "ssh advertise: read refs", "err", err)
-		_, _ = io.WriteString(stderr, "gitdb: internal error\n")
+		_, _ = io.WriteString(stderr, internalMsg(err))
 		return exitFatal
 	}
 	if err := writeReceivePackAdvertisement(pw, refs, repo.ObjectFormat); err != nil {

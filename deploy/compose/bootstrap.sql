@@ -7,7 +7,7 @@ GRANT pg_read_all_stats TO gitdb_reconciler;
 DO $$
 DECLARE n text;
 BEGIN
-  FOREACH n IN ARRAY ARRAY['node1', 'node2', 'node3'] LOOP
+  FOREACH n IN ARRAY ARRAY['node1', 'node2', 'node3', 'node4', 'node5'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'node_' || n) THEN
       EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L IN ROLE gitdb_node', 'node_' || n, 'dev');
     END IF;

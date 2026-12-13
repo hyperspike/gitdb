@@ -83,7 +83,7 @@ The procedures they point to:
 
 **Meaning.** A node hasn't written a heartbeat for over `heartbeat_ttl`. Routers and the reconciler treat it as down, so it counts toward neither quorum nor reads.
 
-**Act.** Check that the process is running, its PostgreSQL connectivity, and its logs. If it stays down for `dead_after`, the reconciler marks it dead and re-replicates.
+**Act.** Check that the process is running, its PostgreSQL connectivity, and its logs. Once its last heartbeat is older than `heartbeat_ttl` + `dead_after` (about 15.5m by default), the reconciler marks it dead and re-replicates.
 
 ## GitDBNodeDead
 

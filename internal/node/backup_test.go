@@ -229,4 +229,30 @@ func TestBackup(t *testing.T) {
 		t.Fatalf("refs after the restore: %+v", refs)
 	}
 	g(n.RepoDir(7), "fsck", "--connectivity-only")
+
+	// A rebuild (M4.G1) is refused on a replica whose refs differ from the backup's: it isn't
+	// lost, so it heals instead.
+	push("", "", reflog.Update{Name: "refs/heads/main", Old: c2, New: c1})
+	if _, err := n.Restore(ctx, transport.RestoreRequest{Repo: 7, Tx: transport.TxID{0xa3}, ObjectFormat: "sha1", Bundles: chain,
+		Rebuild: true}); !errors.Is(err, transport.ErrConflict) {
+		t.Fatalf("rebuild over other refs: %v", err)
+	}
+	// With the replica gone, the chain goes into a fresh repo and Promote sets its refs.
+	if err := os.RemoveAll(n.RepoDir(7)); err != nil {
+		t.Fatal(err)
+	}
+	tx = transport.TxID{0xa4}
+	if _, err := n.Restore(ctx, transport.RestoreRequest{Repo: 7, Tx: tx, ObjectFormat: "sha1", Bundles: chain, Rebuild: true}); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if _, err := n.Promote(ctx, 7, tx); err != nil {
+		t.Fatal(err)
+	}
+	if refs, err = n.cfg.Git.ForEachRef(ctx, n.RepoDir(7)); err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0] != (gitexec.Ref{Name: "refs/heads/main", OID: c2}) || refs[1] != (gitexec.Ref{Name: "refs/tags/v1", OID: c1}) {
+		t.Fatalf("refs after the rebuild: %+v", refs)
+	}
+	g(n.RepoDir(7), "fsck", "--connectivity-only")
 }

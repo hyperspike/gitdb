@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // NodeAddr is where to reach a node: its two listeners (design §10.1).
@@ -31,7 +32,13 @@ type Registry struct {
 	mu      sync.RWMutex
 	clients map[NodeID]NodeClient
 	addrs   map[NodeID]NodeAddr
+
+	missMu   sync.Mutex
+	lastMiss time.Time // the last refresh a miss caused
 }
+
+// missRefreshEvery limits the refreshes that misses cause.
+const missRefreshEvery = time.Second
 
 // NewRegistry returns an empty registry. Call Refresh to populate it.
 func NewRegistry(source Source, dial Dialer) *Registry {
@@ -76,15 +83,33 @@ func (r *Registry) Refresh(ctx context.Context) error {
 	return errors.Join(append(errs, closeErrs...)...)
 }
 
-// Get returns the client for a node.
+// Get returns the client for a node. A node it doesn't know may have registered since the
+// last refresh (placement reads the nodes table directly), so a miss refreshes once, at most
+// every missRefreshEvery, before giving up (found in the M4.G1 rehearsal: a repo created just
+// after a node joined failed with "unknown node").
 func (r *Registry) Get(id NodeID) (NodeClient, error) {
+	if c, ok := r.lookup(id); ok {
+		return c, nil
+	}
+	r.missMu.Lock()
+	if time.Since(r.lastMiss) >= missRefreshEvery {
+		r.lastMiss = time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = r.Refresh(ctx) // a node that fails to dial stays unknown, below
+		cancel()
+	}
+	r.missMu.Unlock()
+	if c, ok := r.lookup(id); ok {
+		return c, nil
+	}
+	return nil, fmt.Errorf("%w %s", ErrUnknownNode, id)
+}
+
+func (r *Registry) lookup(id NodeID) (NodeClient, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	c, ok := r.clients[id]
-	if !ok {
-		return nil, fmt.Errorf("%w %s", ErrUnknownNode, id)
-	}
-	return c, nil
+	return c, ok
 }
 
 // IDs returns the known node ids, sorted.

@@ -32,8 +32,11 @@ type RestoreJob struct {
 	ObjectFormat     string
 	BackupGeneration transport.Generation
 	PruneNewerRefs   bool
-	RequestedBy      string
-	Attempts         int
+	// Rebuild restores a repo whose replicas are all lost (M4.G1): the chain is staged into
+	// fresh repos on its replicas, and the commit names every ref of the backup.
+	Rebuild     bool
+	RequestedBy string
+	Attempts    int
 }
 
 // RefChange is one ref a restore moves; an empty Old creates, an empty New deletes.
@@ -147,6 +150,22 @@ func (r *Reconciler) Restores(ctx context.Context) error {
 	return nil
 }
 
+// RebuildChanges adds to changes every ref of want they leave alone, as old = new: a rebuild's
+// commit names every ref of the backup.
+func RebuildChanges(want map[string]string, changes []RefChange) []RefChange {
+	moved := make(map[string]bool, len(changes))
+	for _, c := range changes {
+		moved[c.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if !moved[name] {
+			changes = append(changes, RefChange{Name: name, Old: want[name], New: want[name]})
+		}
+	}
+	slices.SortFunc(changes, func(a, b RefChange) int { return strings.Compare(a.Name, b.Name) })
+	return changes
+}
+
 var errNoQuorum = errors.New("fewer current replicas than the write quorum")
 
 // chainBundles unwraps each link's DEK through the org's KEK (with the row's wrapping, which
@@ -205,10 +224,17 @@ func (r *Reconciler) restore(ctx context.Context, job *RestoreJob) (transport.Ge
 	if len(newer) > 0 && !job.PruneNewerRefs {
 		return 0, fmt.Errorf("%w: %s", ErrNewerRefs, strings.Join(newer, ", "))
 	}
-	if len(changes) == 0 {
+	replicasAt := base
+	if job.Rebuild {
+		// The replicas are empty whatever PostgreSQL says they applied. The commit names every
+		// ref of the backup, the unchanged ones with old = new, so a rebuilt replica, whose refs
+		// Promote set to the backup's, applies it as already there.
+		changes = RebuildChanges(want, changes)
+		replicasAt = -1
+	} else if len(changes) == 0 {
 		return base, nil // already at the backup's refs
 	}
-	nodes, q, err := r.cfg.Store.CurrentReplicas(ctx, job.Repo, base, r.cfg.HeartbeatTTL)
+	nodes, q, err := r.cfg.Store.CurrentReplicas(ctx, job.Repo, replicasAt, r.cfg.HeartbeatTTL)
 	if err != nil {
 		return 0, err
 	}
@@ -255,7 +281,8 @@ func (r *Reconciler) restore(ctx context.Context, job *RestoreJob) (transport.Ge
 			if err != nil {
 				return
 			}
-			res, err := cl.Restore(ctx, transport.RestoreRequest{Repo: job.Repo, Tx: tx, ObjectFormat: job.ObjectFormat, Bundles: bundles})
+			res, err := cl.Restore(ctx, transport.RestoreRequest{Repo: job.Repo, Tx: tx, ObjectFormat: job.ObjectFormat, Bundles: bundles,
+				Rebuild: job.Rebuild})
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

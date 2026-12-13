@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/pgerr"
 	"github.com/hyperspike/gitdb/internal/pktline"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 )
@@ -220,7 +221,26 @@ func challenge(w http.ResponseWriter) {
 	http.Error(w, "authentication required", http.StatusUnauthorized)
 }
 
+// internal answers a failure the client can't fix. PostgreSQL being unreachable, as during a
+// failover (F12), is 503 with wording that says to retry (plan §8; found in the M4.G1
+// rehearsal, where ref advertisements answered 500 "internal error" for the failover's 20s).
 func (r *Router) internal(w http.ResponseWriter, req *http.Request, what string, err error) {
+	if pgerr.Unavailable(err) {
+		r.cfg.Log.WarnContext(req.Context(), what, "err", err)
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, msgUnavailable, http.StatusServiceUnavailable)
+		return
+	}
 	r.cfg.Log.ErrorContext(req.Context(), what, "err", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+const msgUnavailable = "gitdb: temporarily unavailable, retry"
+
+// internalMsg is the SSH counterpart of internal's answer: the line for stderr.
+func internalMsg(err error) string {
+	if pgerr.Unavailable(err) {
+		return msgUnavailable + "\n"
+	}
+	return "gitdb: internal error\n"
 }

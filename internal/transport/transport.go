@@ -160,6 +160,10 @@ type RestoreRequest struct {
 	ObjectFormat string
 	Bundles      []RestoreBundle
 	Verify       bool
+	// Rebuild stages into a fresh repo (created if missing, refused if it has refs), and
+	// Promote then sets the repo's refs to the chain's, so the commit's Apply finds them in
+	// place: a replica lost with every other one (M4.G1).
+	Rebuild bool
 }
 
 // BundleRef is a ref in a bundle header.

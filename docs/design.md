@@ -444,6 +444,8 @@ Three replicas protect against losing a disk. They do not protect against a bad 
   4. Run a ref CAS transaction that sets refs to the bundle's refs.
 
   The generation therefore moves forward (`N+1`), never back, which keeps I4 intact, and the `ref_log` records it under the `system:restore` service principal with `auth_method = 'restore'`. Restoring a deleted repo is the same, into a new `repos` row.
+
+  When every replica is lost, step 2 fetches into fresh repos on the repo's replicas instead, and promoting there also sets each replica's refs to the bundle's. The commit in step 4 names every ref of the backup (unchanged ones with old = new), so each rebuilt replica applies it as already in place, and the heal loop catches up any replica that missed the rebuild (`gitdb-admin restore --rebuild`).
 - **Verification.** A daily job restores a random sample (1% of repos, at least 20) into a scratch area, runs `git bundle verify` and `git fsck --connectivity-only`, compares refs with `backups.generation`, and stamps `verified_at`. An unverified backup does not count for I6.
 - **RPO and RTO.** Losing all three replicas loses at most `backup_interval` of pushes for that repo, and the PG WAL still records which refs were lost. RTO for a single repo is bundle download time plus `index-pack`.
 

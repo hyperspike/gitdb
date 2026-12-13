@@ -241,3 +241,18 @@ func snapshot(t *testing.T, dir string) string {
 	})
 	return b.String()
 }
+
+// git exits 0 without reading stdin, which never ends; ctx ends while the copier is still
+// blocked reading it. Run must not report success, since the caller would then read stdin
+// concurrently with the abandoned copier.
+func TestRunAbandonedStdinIsAnError(t *testing.T) {
+	r := runner(t)
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	err := r.Run(ctx, Cmd{Dir: t.TempDir(), Args: []string{"version"}, Stdin: pr})
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run = %v, want an error carrying the deadline", err)
+	}
+}

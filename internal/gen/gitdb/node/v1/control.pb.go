@@ -1846,12 +1846,15 @@ func (x *RestoreBundle) GetAad() []byte {
 }
 
 type RestoreRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RepoId        int64                  `protobuf:"varint,1,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
-	Txid          []byte                 `protobuf:"bytes,2,opt,name=txid,proto3" json:"txid,omitempty"`
-	ObjectFormat  ObjectFormat           `protobuf:"varint,3,opt,name=object_format,json=objectFormat,proto3,enum=gitdb.node.v1.ObjectFormat" json:"object_format,omitempty"`
-	Bundles       []*RestoreBundle       `protobuf:"bytes,4,rep,name=bundles,proto3" json:"bundles,omitempty"`
-	Verify        bool                   `protobuf:"varint,5,opt,name=verify,proto3" json:"verify,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RepoId       int64                  `protobuf:"varint,1,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
+	Txid         []byte                 `protobuf:"bytes,2,opt,name=txid,proto3" json:"txid,omitempty"`
+	ObjectFormat ObjectFormat           `protobuf:"varint,3,opt,name=object_format,json=objectFormat,proto3,enum=gitdb.node.v1.ObjectFormat" json:"object_format,omitempty"`
+	Bundles      []*RestoreBundle       `protobuf:"bytes,4,rep,name=bundles,proto3" json:"bundles,omitempty"`
+	Verify       bool                   `protobuf:"varint,5,opt,name=verify,proto3" json:"verify,omitempty"`
+	// Rebuild a replica that was lost: stage into a fresh repo, and set its refs to the
+	// chain's at promote (M4.G1).
+	Rebuild       bool `protobuf:"varint,6,opt,name=rebuild,proto3" json:"rebuild,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1917,6 +1920,13 @@ func (x *RestoreRequest) GetBundles() []*RestoreBundle {
 func (x *RestoreRequest) GetVerify() bool {
 	if x != nil {
 		return x.Verify
+	}
+	return false
+}
+
+func (x *RestoreRequest) GetRebuild() bool {
+	if x != nil {
+		return x.Rebuild
 	}
 	return false
 }
@@ -2143,13 +2153,14 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\rRestoreBundle\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x10\n" +
 	"\x03dek\x18\x02 \x01(\fR\x03dek\x12\x10\n" +
-	"\x03aad\x18\x03 \x01(\fR\x03aad\"\xcf\x01\n" +
+	"\x03aad\x18\x03 \x01(\fR\x03aad\"\xe9\x01\n" +
 	"\x0eRestoreRequest\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x12\n" +
 	"\x04txid\x18\x02 \x01(\fR\x04txid\x12@\n" +
 	"\robject_format\x18\x03 \x01(\x0e2\x1b.gitdb.node.v1.ObjectFormatR\fobjectFormat\x126\n" +
 	"\abundles\x18\x04 \x03(\v2\x1c.gitdb.node.v1.RestoreBundleR\abundles\x12\x16\n" +
-	"\x06verify\x18\x05 \x01(\bR\x06verify\"7\n" +
+	"\x06verify\x18\x05 \x01(\bR\x06verify\x12\x18\n" +
+	"\arebuild\x18\x06 \x01(\bR\arebuild\"7\n" +
 	"\tBundleRef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\"?\n" +

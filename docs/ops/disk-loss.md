@@ -6,7 +6,7 @@
 node: data directory lost: PostgreSQL has 812 replicas on node n3 and none is in /var/lib/gitdb/repos; leave the node down until it is marked dead and its replicas move (F13)
 ```
 
-Leave it down. After `dead_after` without heartbeats the reconciler marks it `dead` and re-replicates its repos onto other nodes, under-replicated repos first, at most `replace_concurrency` seeds per target node at a time. Once its replicas are retired, the node starts again, empty, and takes new replicas. If only some repos are missing, the node starts and logs an error; the invariant checker (`gitdb-admin check --full`) lists them.
+Leave it down. Once its last heartbeat is older than `heartbeat_ttl` + `dead_after` (30s + 15m by default) the reconciler marks it `dead` and re-replicates its repos onto other nodes, under-replicated repos first, at most `replace_concurrency` seeds per target node at a time. `gitdb-admin node dead <id>` skips the wait. Once it is dead the node starts again, but it stays `dead` and takes no replicas: a dead node never comes back under its id. To reuse the machine, add it as a new node with a new id ([Nodes and routers](nodes-and-routers.md#adding-a-node)). The game-day rehearsal measured this path: [gameday-2026-12-13.md](../gameday-2026-12-13.md). If only some repos are missing, the node starts and logs an error; the invariant checker (`gitdb-admin check --full`) lists them.
 
 A node that served empty replicas instead would be worse than a dead one. PostgreSQL would still call them current, so the heal loop, which only heals replicas that are behind, would never repair them.
 
@@ -39,7 +39,7 @@ SELECT l.generation, l.committed_at, p.name AS pusher, l.updates
 
 Then bring the repo back to a state that exists:
 
-1. **Restore it** from its newest backup ([Backup and restore](backup-restore.md)) with `gitdb-admin restore <id>`. The restore commits a forward generation, so the repo is consistent again.
+1. **Restore it** from its newest backup ([Backup and restore](backup-restore.md)) with `gitdb-admin restore <id>`. The restore commits a forward generation, so the repo is consistent again. If no replica of the repo survived at all, add `--rebuild`, which recreates the replicas from the backup chain.
 2. **Tell the pushers** what was lost. Each listed push's `updates` give the refs and the commits they moved to. The pushers still have those commits locally and can push again.
 
 The backup may predate the surviving replica's newest generation. In that case, also compare the restored refs with what that replica held.

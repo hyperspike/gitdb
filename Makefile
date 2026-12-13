@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover monitoring-check tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday monitoring-check tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -76,6 +76,13 @@ maint-load:
 ## throwaway container; the cluster is left alone
 pg-pitr-test:
 	scripts/pg-pitr-test.sh
+
+## gameday: the game-day rehearsal (M4.G1) on compose with two spare nodes: a rolling upgrade
+## from GAMEDAY_PREV (default HEAD~1), then node kill, router kill, PG failover, disk wipe and
+## a restore from backups alone, each under GAMEDAY_LOAD (default 4m) of load. Recreates the
+## dev cluster. SCENARIOS picks some; the report goes to GAMEDAY_REPORT (gameday-report.md)
+gameday:
+	@scripts/gameday.sh $(SCENARIOS)
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

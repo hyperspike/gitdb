@@ -266,7 +266,7 @@ func (c *Client) Backup(ctx context.Context, req transport.BackupRequest) (trans
 
 // Restore implements transport.NodeClient. No default deadline: the chain may be large.
 func (c *Client) Restore(ctx context.Context, req transport.RestoreRequest) (transport.RestoreResult, error) {
-	pb := &nodev1.RestoreRequest{RepoId: int64(req.Repo), Txid: req.Tx[:], ObjectFormat: objectFormatToPB(req.ObjectFormat), Verify: req.Verify}
+	pb := &nodev1.RestoreRequest{RepoId: int64(req.Repo), Txid: req.Tx[:], ObjectFormat: objectFormatToPB(req.ObjectFormat), Verify: req.Verify, Rebuild: req.Rebuild}
 	for _, b := range req.Bundles {
 		pb.Bundles = append(pb.Bundles, &nodev1.RestoreBundle{Url: b.URL, Dek: b.DEK, Aad: b.AAD})
 	}

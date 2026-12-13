@@ -46,7 +46,12 @@ func (n *Node) Restore(ctx context.Context, req transport.RestoreRequest) (trans
 		return n.verifyChain(ctx, req)
 	}
 
-	repoDir, err := n.repoExists(req.Repo)
+	var repoDir string
+	if req.Rebuild {
+		repoDir, err = n.rebuildTarget(ctx, req.Repo, req.ObjectFormat)
+	} else {
+		repoDir, err = n.repoExists(req.Repo)
+	}
 	if err != nil {
 		return transport.RestoreResult{}, err
 	}
@@ -69,7 +74,7 @@ func (n *Node) Restore(ctx context.Context, req transport.RestoreRequest) (trans
 		}
 	}()
 	q := n.quarantine(repoDir, req.Tx)
-	rec := &txRecord{Repo: req.Repo, State: transport.TxnPrepared}
+	rec := &txRecord{Repo: req.Repo, State: transport.TxnPrepared, Rebuild: req.Rebuild}
 	refs, err := n.eachBundle(ctx, req.Bundles, func(in io.Reader) error {
 		hash, err := n.cfg.Git.IndexPack(ctx, repoDir, q, in, 0)
 		if err != nil {
@@ -84,6 +89,11 @@ func (n *Node) Restore(ctx context.Context, req transport.RestoreRequest) (trans
 	})
 	if err != nil {
 		return transport.RestoreResult{}, err
+	}
+	if req.Rebuild {
+		if _, _, err := n.rebuildUpdates(ctx, repoDir, refs); err != nil {
+			return transport.RestoreResult{}, err
+		}
 	}
 	tips := make([]string, 0, len(refs))
 	for _, r := range refs {
@@ -104,6 +114,56 @@ func (n *Node) Restore(ctx context.Context, req transport.RestoreRequest) (trans
 	}
 	ok = true
 	return transport.RestoreResult{Refs: refs}, nil
+}
+
+// rebuildTarget returns the directory of a lost replica to rebuild into, creating an empty
+// repo if it is missing. Promote then refuses unless the repo's refs are none or already the
+// chain's (a repeat): a replica with other refs isn't lost, and healing is how it catches up.
+func (n *Node) rebuildTarget(ctx context.Context, repo transport.RepoID, objectFormat string) (string, error) {
+	unlock := n.locks.lock(repo)
+	defer unlock()
+	return n.ensureRepo(ctx, repo, objectFormat)
+}
+
+// setRebuiltRefs makes a rebuilt replica's refs exactly want, at promote.
+func (n *Node) setRebuiltRefs(ctx context.Context, repoDir string, want []transport.BundleRef) error {
+	ups, zero, err := n.rebuildUpdates(ctx, repoDir, want)
+	if err != nil || len(ups) == 0 {
+		return err
+	}
+	return n.updateRefs(ctx, repoDir, ups, zero)
+}
+
+// rebuildUpdates returns the ref creations that make repoDir's refs exactly want. The replica
+// must hold no refs, or (a repeat) only want's; anything else is refused, since a replica with
+// other refs isn't lost and healing is how it catches up.
+func (n *Node) rebuildUpdates(ctx context.Context, repoDir string, want []transport.BundleRef) ([]gitexec.RefUpdate, string, error) {
+	local, err := n.cfg.Git.ForEachRef(ctx, repoDir)
+	if err != nil {
+		return nil, "", err
+	}
+	have := make(map[string]string, len(local))
+	for _, r := range local {
+		have[r.Name] = r.OID
+	}
+	ups := make([]gitexec.RefUpdate, 0, len(want))
+	zero := ""
+	for _, r := range want {
+		zero = strings.Repeat("0", len(r.Target))
+		switch cur, ok := have[r.Name]; {
+		case ok && cur == r.Target:
+			delete(have, r.Name)
+		case ok:
+			return nil, "", fmt.Errorf("%w: rebuild: %s is at %s here, not the backup's %s; heal this replica instead",
+				transport.ErrConflict, r.Name, cur, r.Target)
+		default:
+			ups = append(ups, gitexec.RefUpdate{Name: r.Name, New: r.Target})
+		}
+	}
+	if len(have) > 0 {
+		return nil, "", fmt.Errorf("%w: rebuild: the replica has %d ref(s) the backup doesn't; heal it instead", transport.ErrConflict, len(have))
+	}
+	return ups, zero, nil
 }
 
 // verifyChain is the restore test: the chain into a scratch repo, the refs set, fsck.
