@@ -166,7 +166,7 @@ func TestClusterStatus(t *testing.T) {
 			t.Errorf("node %s heartbeat age %v", n.ID, n.HeartbeatAge)
 		}
 	}
-	if len(s.Standbys) != 0 {
-		t.Errorf("standbys on a lone test PostgreSQL: %+v", s.Standbys)
+	if len(s.Standbys) != 0 || s.Archive != nil {
+		t.Errorf("standbys or archiving on a lone test PostgreSQL: %+v, %+v", s.Standbys, s.Archive)
 	}
 }

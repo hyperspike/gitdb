@@ -31,6 +31,8 @@ In compose, `docker compose -f deploy/compose/docker-compose.yml --profile monit
 | GitDBReconcilerLoopStale | a reconciler loop hasn't succeeded in 3h | warning |
 | GitDBPGReplicationLag | a PostgreSQL standby's replay lag is over 30s, for 5m | warning |
 | GitDBPGNoStandby | the primary has no streaming standby, for 5m | critical |
+| GitDBPGWALArchiveStale | PostgreSQL hasn't archived a WAL segment for 15m, for 5m | critical |
+| GitDBPGWALArchiveFailing | `archive_command` failed in the last 15m, for 15m | warning |
 | GitDBCertExpiringSoon | an mTLS, CA or HTTPS certificate expires within 14 days | warning |
 | GitDBCertExpired | a certificate expires within 2 days, has expired, or can't be read | critical |
 | GitDBOpenSecretFindings | secret findings have been open or bypassed for a day | info |
@@ -60,6 +62,7 @@ Here are the key metrics of design §13 and the names they export under. All car
 | KEK wrap/unwrap errors | `gitdb_kek_errors_total{op}` | reconciler |
 | Heartbeats | `gitdb_node_heartbeat_age_seconds{node_id}`, `gitdb_nodes{state}` | reconciler |
 | PostgreSQL replication | `gitdb_pg_standbys`, `gitdb_pg_replication_lag_seconds{standby}`, `gitdb_pg_replication_lag_bytes{standby}` | reconciler |
+| WAL archiving (PITR) | `gitdb_pg_wal_archive_age_seconds`, `gitdb_pg_wal_archive_failed_count` | reconciler |
 | Certificates | `gitdb_tls_cert_expiry_timestamp_seconds{cert}` | every service |
 | Auth cache | `gitdb_authn_cache_{hits,misses}_total`, `gitdb_authz_cache_{hits,misses}_total` | router |
 | Rehydrations | not yet: archiving and rehydration aren't built | |

@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -165,20 +168,33 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		log.WarnContext(ctx, "https_cert_file is not set: serving git over plain HTTP (development only)")
 	}
 
+	// Everything but the front doors runs on runCtx, which outlives ctx by the drain: metrics,
+	// /readyz, PostgreSQL and the caches keep working for the connections still finishing.
+	runCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopRun()
 	h := &health{}
-	g, gctx := errgroup.WithContext(ctx)
+	dr := &drain{pool: pool, grace: cfg.ReadyPGGrace.D()}
+	h.check = dr.ready
+	g, gctx := errgroup.WithContext(runCtx)
 	if err := common(gctx, g, "gitdb-router", instance, cfg.Common, d.Deps, h); err != nil {
 		closeListeners(gitLis, sshLis)
 		return err
 	}
+	g.Go(func() error { dr.pingPG(gctx); return nil })
 	g.Go(func() error {
-		return serveUntil(gctx, func() error { return gitSrv.Serve(gitLis) }, func(c context.Context) error { return gitSrv.Shutdown(c) })
+		if err := gitSrv.Serve(gitLis); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
 	})
 	if sshSrv != nil {
-		g.Go(func() error {
-			return serveUntil(gctx, func() error { return sshSrv.Serve(sshLis) }, sshSrv.Shutdown)
-		})
+		g.Go(func() error { return sshSrv.Serve(sshLis) })
 	}
+	g.Go(func() error {
+		defer stopRun()
+		dr.run(ctx, gctx, log, cfg.DrainDelay.D(), cfg.DrainTimeout.D(), gitSrv, sshSrv)
+		return nil
+	})
 	g.Go(func() error {
 		t := d.Clock.NewTicker(registryRefresh(cfg.HeartbeatTTL.D()))
 		defer t.Stop()
@@ -249,6 +265,82 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		return nil
 	}
 	return err
+}
+
+// drain is the router's readiness and graceful stop (design §10.3).
+type drain struct {
+	pool     *pgxpool.Pool
+	grace    time.Duration
+	draining atomic.Bool
+	lastPG   atomic.Int64 // unix nanos of the last successful ping
+}
+
+// ready is /readyz's extra check: not draining, and PostgreSQL reached within ready_pg_grace,
+// so a short blip or a Patroni failover doesn't pull every router at once.
+func (d *drain) ready() bool {
+	return !d.draining.Load() && time.Since(time.Unix(0, d.lastPG.Load())) <= d.grace
+}
+
+// pingPG keeps lastPG fresh. It uses the real clock: readiness is for the front door.
+func (d *drain) pingPG(ctx context.Context) {
+	t := time.NewTicker(max(d.grace/5, 100*time.Millisecond))
+	defer t.Stop()
+	for {
+		pctx, cancel := context.WithTimeout(ctx, d.grace)
+		if d.pool.Ping(pctx) == nil {
+			d.lastPG.Store(time.Now().UnixNano())
+		}
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// run waits for ctx (a stop) or gctx (a failure elsewhere). A stop drains: /readyz fails, the
+// listeners stay open for delay while the front door notices, then HTTP finishes its current
+// requests (closing their connections) and SSH its running commands, for up to timeout; what
+// is left is closed. A kill (ErrKilled) or a failure closes everything at once.
+func (d *drain) run(ctx, gctx context.Context, log *slog.Logger, delay, timeout time.Duration, git *http.Server, ssh *sshserver.Server) {
+	closeNow := func() {
+		_ = git.Close()
+		if ssh != nil {
+			sctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_ = ssh.Shutdown(sctx)
+		}
+	}
+	select {
+	case <-gctx.Done():
+		closeNow()
+		return
+	case <-ctx.Done():
+	}
+	if errors.Is(context.Cause(ctx), ErrKilled) {
+		closeNow()
+		return
+	}
+	d.draining.Store(true)
+	log.Info("draining", "drain_delay", delay, "drain_timeout", timeout)
+	select {
+	case <-time.After(delay):
+	case <-gctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = git.Shutdown(sctx) })
+	if ssh != nil {
+		wg.Go(func() { _ = ssh.Shutdown(sctx) })
+	}
+	wg.Wait()
+	if sctx.Err() != nil {
+		log.Warn("drain_timeout reached; closing the connections left (F28)")
+	}
+	closeNow()
+	log.Info("drained")
 }
 
 // frontDoor is what the router serves: handler is the HTTPS front door (the admin API under

@@ -5,12 +5,21 @@
 Checks:
 
 - `wal-g backup-list` lists the base backups.
-- In `pg_stat_archiver`, `failed_count` must stay flat and `last_archived_time` must stay recent. Alert when a WAL segment is older than a few minutes unarchived.
+- In `pg_stat_archiver`, `failed_count` must stay flat and `last_archived_time` must stay recent. The reconciler exports both (`gitdb_pg_wal_archive_failed_count`, `gitdb_pg_wal_archive_age_seconds`), and GitDBPGWALArchiveStale and GitDBPGWALArchiveFailing alert on them ([Monitoring](monitoring.md)).
 - `TestPGBackupsEncrypted` (test/e2e) reads a WAL segment and a base-backup partition back from the bucket. It checks that neither is a compressed stream, a tar or a WAL page, and that both have about 8 bits of entropy per byte.
 
 **When to recover to a point in time.** Only when PostgreSQL itself is wrong: a bad migration, a mistaken bulk change, or corruption that replicated to the standby. A lost member is Patroni's job (F12). A bad push to one repo is a repo restore (`gitdb-admin restore`, [backup-restore.md](backup-restore.md)), which keeps the rest of the cluster's history.
 
 **The drill.** `make pg-pitr-test` runs the recovery below against the compose cluster, but into a throwaway container, so the cluster keeps running. It writes probe row 1, notes the time T and writes probe row 2. It then fetches the latest base backup and replays WAL to T, and checks that the recovered database has row 1 and not row 2.
+
+## Failover (F12)
+
+Patroni runs PostgreSQL with a synchronous standby (`synchronous_mode: true`, `synchronous_commit: on`), so an acknowledged commit is on both members. When the primary dies, Patroni promotes the standby. Every service reaches PostgreSQL through a multi-host DSN with `target_session_attrs=read-write`, and reconnects to the new primary by itself.
+
+- **During it**, pushes in their commit step fail or wait. A router whose COMMIT failed reads the txn back and either carries on (it committed) or fences it to `aborted` (F5, F6, F7). Reads keep working from the replicas. Routers stay ready through blips shorter than `ready_pg_grace`. Past that, every router reports unready, which is correct: without PostgreSQL a router can't resolve repos.
+- **Planned switchover**: run `patronictl switchover`, preferably outside peak push hours. It is the same event, shorter.
+- **Afterwards**, reinitialise the old primary as a standby if Patroni hasn't (`patronictl reinit`). Until a standby is streaming, GitDBPGNoStandby fires and commits can't be acknowledged by two members. Run `gitdb-admin check` to confirm the invariants.
+- **Drill**: `make failover` kills the primary under a push workload, then checks that no acknowledged push was lost.
 
 ## Runbook
 

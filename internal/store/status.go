@@ -73,6 +73,23 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 	if err != nil {
 		return st, err
 	}
+	var (
+		archiving bool
+		failed    int64
+		ageSecs   float64
+	)
+	err = s.Pool.QueryRow(ctx, `SELECT current_setting('archive_mode') <> 'off', failed_count,
+		  coalesce(extract(epoch FROM now() - last_archived_time), -1)::float8
+		FROM pg_stat_archiver`).Scan(&archiving, &failed, &ageSecs)
+	if err != nil {
+		return st, err
+	}
+	if archiving {
+		st.Archive = &reconciler.WALArchive{Failed: failed, Age: time.Duration(ageSecs * float64(time.Second))}
+		if ageSecs < 0 {
+			st.Archive.Age = -1
+		}
+	}
 	// replay_lag is NULL once a standby has caught up and gone idle: that is no lag. The
 	// LSN columns are NULL to a login without pg_read_all_stats.
 	rows, err = s.Pool.Query(ctx, `SELECT coalesce(application_name, client_addr::text, pid::text),

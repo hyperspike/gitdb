@@ -1,0 +1,75 @@
+# Nodes, routers and the reconciler
+
+These are the procedures for changing the cluster's shape, and for a reconciler that has stopped making progress. For a lost disk, see [Disk loss](disk-loss.md).
+
+## Adding a node
+
+A node needs four things, all named after its id (say `n4`):
+
+1. **A PostgreSQL login.** Create `node_n4` in role `gitdb_node`: `CREATE ROLE node_n4 LOGIN IN ROLE gitdb_node`. Production authenticates it with a client certificate whose CN is `node_n4` (pg_hba `cert`). The per-node row-level security policies key on this login. If the login doesn't match `node_id`, the node refuses to start (M2.L4). A row written under another node's login is refused and alerts (F35, GitDBNodeIdentityViolation).
+2. **An mTLS certificate** from the cluster CA, with `serverAuth` and `clientAuth` and a DNS SAN equal to the node id. Routers and the reconciler check the SAN against the id they dial.
+3. **Object store credentials:** the nodes' write-only user, which can only put under `repos/` and `pools/` (design §9.1). See [Backup and restore](backup-restore.md).
+4. **Settings:** `node_id`, `data_dir` on its own disk, `control_advertise` and `bulk_advertise` (the addresses peers dial), and the common `tls.*`, `pg.dsn` and `object_store.*`.
+
+Start it. It registers on its first heartbeat and is `active` at once. New repos and replacement replicas can land on it. Existing replicas don't move: there is no rebalancing, so a new node fills as repos are created and as other nodes are drained or replaced.
+
+## Draining and removing a node
+
+```sh
+gitdb-admin node drain n2     # stop placing on n2 and move its replicas away
+```
+
+While a node is `draining`, the reconciler adds a replacement replica elsewhere for each of its repos and seeds it from a current sibling. Only then is the draining replica retired. The node keeps serving reads and taking pushes until its replicas are moved, so quorum never drops. Watch `gitdb_reconciler_replicas_placed_total` until the node holds no replicas:
+
+```sql
+SELECT count(*) FROM replicas WHERE node_id = 'n2';
+```
+
+Then stop the process and mark it dead, so nothing waits for it:
+
+```sh
+gitdb-admin node dead n2
+```
+
+A dead node can't come back under its id. To reuse the machine, wipe `data_dir` and add it as a new node. `gitdb-admin node undrain n2` cancels a drain that hasn't finished.
+
+**A node that is down and won't come back.** Mark it dead at once with `gitdb-admin node dead <id>`, rather than waiting `dead_after` (15m). Its repos are re-replicated, under-replicated ones first, at most `replace_concurrency` seeds per target node at a time. Watch GitDBReposBelowQuorum clear.
+
+## Adding a router
+
+Routers are stateless. A new one needs:
+
+- the `gitdb_router` PostgreSQL login;
+- an mTLS certificate (for dialling nodes);
+- the HTTPS certificate and the SSH host keys every router shares (see [Keys and certificates](keys-and-certificates.md));
+- the platform KEK settings that unwrap `router_keys`.
+
+Start it, wait for `/readyz`, and add it to the front door's backend set. Health checks decide when it gets traffic. Keep at least `min_routers` (3) ready, spread across failure domains.
+
+## Draining a router
+
+Send SIGTERM. The router drains (design §10.3):
+
+1. `/readyz` fails at once, so the front door stops sending it new connections. Its listeners stay open for `drain_delay` (10s), so connections sent before the front door notices still land.
+2. It closes its listeners. HTTP requests in flight finish, and their connections close after the response. A protocol v2 fetch continues on another router, because session tokens verify on every router. SSH commands in flight finish, and no new channels open.
+3. After `drain_timeout` (5m) it closes whatever is left. A push cut off before its commit leaves nothing committed (F1, F4, F5). One cut off after it is durable, but the client sees an error (F6, F7).
+
+The orchestrator's grace period must cover the whole drain. Set `terminationGracePeriodSeconds`, or compose's `stop_grace_period`, to more than `drain_delay` + `drain_timeout`, or the drain is cut off. With HAProxy, put the server in `drain` state before the SIGTERM. Roll routers one at a time.
+
+## A stuck reconciler
+
+Every reconciler instance polls for the advisory lock `0x67697464625f7263` ("gitdb_rc"). The one holding it runs the loops. If several run, the others are hot spares (F16).
+
+**No leader (GitDBNoReconcilerLeader).** No instance holds the lock. Check that at least one is running and can reach PostgreSQL.
+
+**A leader that isn't making progress (GitDBReconcilerLoopStale).** The Reconciler dashboard shows which loops have stopped succeeding, and the logs carry each loop's error.
+
+- If one loop fails, fix its cause: object store, KEK store, a node it can't dial.
+- If every loop has stopped, the leader is wedged. Restart it, and another instance takes the lock.
+- If the process is gone but its PostgreSQL session holds the lock, terminate that session. All loops are idempotent, so a new leader picks up where the old one stopped.
+
+```sql
+SELECT pid, application_name, backend_start FROM pg_locks JOIN pg_stat_activity USING (pid)
+ WHERE locktype = 'advisory' AND ((classid::bigint << 32) | objid::bigint) = x'67697464625f7263'::bigint;
+SELECT pg_terminate_backend(<pid>);
+```

@@ -20,3 +20,26 @@ gitdb repo quorum acme/ledger default  # back to the cluster's write_quorum
 ```
 
 With a quorum of 3, a push is refused while any replica can't take it, so the repo trades write availability for durability. A repo can raise the cluster's quorum but never lower it, and the quorum can't exceed the repo's replica count.
+
+**Finding the pushes F14 lost.** The invariant checker shows which repos are affected:
+
+```sh
+gitdb-admin check --full    # I1: refs in PostgreSQL that name objects no quorum holds
+```
+
+For each repo it lists, find the newest generation any surviving replica applied. The pushes after it are the ones lost. `ref_log` names each one, who made it, and when:
+
+```sql
+SELECT l.generation, l.committed_at, p.name AS pusher, l.updates
+  FROM ref_log l JOIN principals p ON p.id = l.principal_id
+ WHERE l.repo_id = <id>
+   AND l.generation > (SELECT max(applied_generation) FROM replicas WHERE repo_id = <id>)
+ ORDER BY l.generation;
+```
+
+Then bring the repo back to a state that exists:
+
+1. **Restore it** from its newest backup ([Backup and restore](backup-restore.md)) with `gitdb-admin restore <id>`. The restore commits a forward generation, so the repo is consistent again.
+2. **Tell the pushers** what was lost. Each listed push's `updates` give the refs and the commits they moved to. The pushers still have those commits locally and can push again.
+
+The backup may predate the surviving replica's newest generation. In that case, also compare the restored refs with what that replica held.

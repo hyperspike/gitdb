@@ -1,6 +1,21 @@
 # Runbooks
 
-There is one entry per alert in `deploy/monitoring/alerts.yml` ([Monitoring](monitoring.md)). Each says what the alert means, what to look at first, and what to do. The procedures they point to are in the other operating pages.
+There is one entry per alert in `deploy/monitoring/alerts.yml` ([Monitoring](monitoring.md)). Each says what the alert means, what to look at first, and what to do.
+
+The procedures they point to:
+
+| Situation | Procedure |
+|---|---|
+| A node lost, a disk replaced (F13) | [Disk loss](disk-loss.md) |
+| Pushes lost to two disk losses (F14) | [Disk loss](disk-loss.md): finding the pushes F14 lost |
+| Adding, draining or removing nodes and routers | [Nodes, routers and the reconciler](nodes-and-routers.md) |
+| A stuck reconciler | [Nodes, routers and the reconciler](nodes-and-routers.md#a-stuck-reconciler) |
+| PostgreSQL failover (F12) and point-in-time recovery | [PostgreSQL PITR](pg-pitr.md) |
+| Restoring a repo, a bad force-push or deletion (F24) | [Backup and restore](backup-restore.md) |
+| Rotating host keys, the CA, mTLS and HTTPS certificates, KEKs | [Keys and certificates](keys-and-certificates.md) |
+| Tenant and principal erasure | [Erasure](erasure.md) |
+| A leaked secret: rotate, revoke, rewrite history, purge | [Secret scanning](secret-scanning.md#responding-to-a-leaked-secret) |
+| Maintenance falling behind | [Repository maintenance](maintenance.md) |
 
 ## GitDBReposBelowQuorum
 
@@ -110,6 +125,14 @@ There is one entry per alert in `deploy/monitoring/alerts.yml` ([Monitoring](mon
 **Meaning.** The primary has no streaming standby, so losing it loses PostgreSQL until a restore.
 
 **Act.** Bring a standby back (with Patroni, reinitialise it). Until then the backups and WAL archive are the only copy. See [PostgreSQL PITR](pg-pitr.md).
+
+## GitDBPGWALArchiveStale
+
+**Meaning.** PostgreSQL hasn't archived a WAL segment for over 15 minutes, or its `archive_command` is failing (GitDBPGWALArchiveFailing). A point-in-time recovery could only reach the last archived segment.
+
+**Look at.** `pg_stat_archiver` on the primary (`last_failed_wal`, `last_failed_time`), and the PostgreSQL log for WAL-G's error. Also check the object store and the WAL-G key.
+
+**Act.** Fix the archive target. PostgreSQL retries and catches up by itself, keeping unarchived WAL until then, so watch the primary's disk. Make sure `archive_timeout` is well under 15m, or a quiet cluster fires this alert. See [PostgreSQL PITR](pg-pitr.md).
 
 ## GitDBCertExpiringSoon
 

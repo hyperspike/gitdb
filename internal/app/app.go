@@ -62,7 +62,14 @@ func (d *Deps) defaults(service, instance string, c config.Common) {
 }
 
 // health is a service's /livez and /readyz state.
-type health struct{ ready atomic.Bool }
+type health struct {
+	ready atomic.Bool
+	// check, when set, must also pass for /readyz: the router's draining and PostgreSQL
+	// checks (design §10.3).
+	check func() bool
+}
+
+func (h *health) isReady() bool { return h.ready.Load() && (h.check == nil || h.check()) }
 
 // serveHTTP serves metrics and health until ctx ends.
 func serveHTTP(ctx context.Context, d Deps, addr string, h *health) error {
@@ -70,7 +77,7 @@ func serveHTTP(ctx context.Context, d Deps, addr string, h *health) error {
 	mux.Handle("/metrics", telemetry.MetricsHandler(d.Registry))
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !h.ready.Load() {
+		if !h.isReady() {
 			http.Error(w, "not ready", http.StatusServiceUnavailable)
 			return
 		}

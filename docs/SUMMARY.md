@@ -20,6 +20,8 @@
 - [Backup and restore](ops/backup-restore.md)
 - [PostgreSQL PITR](ops/pg-pitr.md)
 - [Erasure](ops/erasure.md)
+- [Nodes, routers and the reconciler](ops/nodes-and-routers.md)
+- [Keys and certificates](ops/keys-and-certificates.md)
 - [Monitoring](ops/monitoring.md)
 - [Runbooks](ops/runbooks.md)
 

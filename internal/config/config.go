@@ -31,6 +31,7 @@ var Defaults = map[string]string{
 	"tee_buffer_budget":          "1 GiB",
 	"admission_wait":             "10s",
 	"min_routers":                "3",
+	"drain_delay":                "10s",
 	"drain_timeout":              "5m",
 	"ready_pg_grace":             "5s",
 	"session_token_ttl":          "10m",
@@ -147,6 +148,7 @@ type Router struct {
 	BulkConnWindow   Size     `key:"bulk_conn_window" design:"bulk_conn_window"`
 
 	MinRouters   int      `key:"min_routers" design:"min_routers"`
+	DrainDelay   Duration `key:"drain_delay" design:"drain_delay"`
 	DrainTimeout Duration `key:"drain_timeout" design:"drain_timeout"`
 	ReadyPGGrace Duration `key:"ready_pg_grace" design:"ready_pg_grace"`
 

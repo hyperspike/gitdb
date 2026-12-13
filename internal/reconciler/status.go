@@ -26,6 +26,14 @@ type ClusterStatus struct {
 	// Standbys are the primary's streaming replicas. Lag is unknown (Visible false) unless
 	// the reconciler's login is in pg_read_all_stats.
 	Standbys []Standby
+	// Archive is WAL archiving's state, from pg_stat_archiver; nil with archive_mode off.
+	Archive *WALArchive
+}
+
+// WALArchive is the PITR input's health (M4.B3).
+type WALArchive struct {
+	Failed int64         // archive_command failures since the stats were reset
+	Age    time.Duration // since the last segment was archived; -1 if none ever was
 }
 
 // Standby is one row of pg_stat_replication.
@@ -52,6 +60,7 @@ type statusMetrics struct {
 	belowQuorum, behindAge, maintDue *prometheus.GaugeVec
 	heartbeat, nodes, findings       *prometheus.GaugeVec
 	standbys, pgLag, pgLagBytes      *prometheus.GaugeVec
+	archiveAge, archiveFailed        *prometheus.GaugeVec
 }
 
 func newStatusMetrics() statusMetrics {
@@ -68,12 +77,15 @@ func newStatusMetrics() statusMetrics {
 		standbys:    g("gitdb_pg_standbys", "Streaming standbys attached to the PostgreSQL primary."),
 		pgLag:       g("gitdb_pg_replication_lag_seconds", "Replay lag of each standby (needs pg_read_all_stats).", "standby"),
 		pgLagBytes:  g("gitdb_pg_replication_lag_bytes", "WAL bytes each standby has yet to replay (needs pg_read_all_stats).", "standby"),
+		archiveAge: g("gitdb_pg_wal_archive_age_seconds",
+			"Seconds since PostgreSQL last archived a WAL segment (absent with archive_mode off): the PITR alert."),
+		archiveFailed: g("gitdb_pg_wal_archive_failed_count", "archive_command failures since PostgreSQL's stats were reset."),
 	}
 }
 
 func (s statusMetrics) collectors() []prometheus.Collector {
 	return []prometheus.Collector{s.belowQuorum, s.behindAge, s.maintDue, s.heartbeat, s.nodes, s.findings,
-		s.standbys, s.pgLag, s.pgLagBytes}
+		s.standbys, s.pgLag, s.pgLagBytes, s.archiveAge, s.archiveFailed}
 }
 
 // Status refreshes the cluster-health gauges from PostgreSQL.
@@ -105,6 +117,14 @@ func (r *Reconciler) Status(ctx context.Context) error {
 		m.findings.WithLabelValues(s).Set(float64(st.Findings[s]))
 	}
 	m.standbys.WithLabelValues().Set(float64(len(st.Standbys)))
+	m.archiveAge.Reset()
+	m.archiveFailed.Reset()
+	if a := st.Archive; a != nil {
+		m.archiveFailed.WithLabelValues().Set(float64(a.Failed))
+		if a.Age >= 0 {
+			m.archiveAge.WithLabelValues().Set(a.Age.Seconds())
+		}
+	}
 	m.pgLag.Reset()
 	m.pgLagBytes.Reset()
 	for _, sb := range st.Standbys {

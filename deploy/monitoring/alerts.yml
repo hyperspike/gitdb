@@ -152,6 +152,24 @@ groups:
           summary: The PostgreSQL primary has no streaming standby
           runbook: docs/ops/runbooks.md#gitdbpgnostandby
 
+      - alert: GitDBPGWALArchiveStale
+        # archive_timeout (60s in compose) closes quiet segments, so a healthy archive is never
+        # this old; the gap is what a point-in-time recovery would lose.
+        expr: max(gitdb_pg_wal_archive_age_seconds) > 900
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: PostgreSQL last archived a WAL segment {{ $value | humanizeDuration }} ago
+          runbook: docs/ops/runbooks.md#gitdbpgwalarchivestale
+
+      - alert: GitDBPGWALArchiveFailing
+        expr: max(increase(gitdb_pg_wal_archive_failed_count[15m])) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL's archive_command is failing
+          runbook: docs/ops/runbooks.md#gitdbpgwalarchivestale
+
   - name: gitdb-security
     rules:
       - alert: GitDBCertExpiringSoon

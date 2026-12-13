@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 code-complete 2026-12-12 (metrics, 19 alerts, six dashboards, compose monitoring profile); D1, D2 and K1 wait on open question 6; O2, O3, X1, X2 and G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); D1, D2 and K1 wait on open question 6; O3, X1, X2 and G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -248,6 +248,24 @@ F27 and F28.
 **Deps:** M4.O1
 
 - One runbook for each alert, and one for each failure mode an operator acts on. That covers node loss and disk replacement, PG failover and PITR, restoring a repo, rotating host keys, rotating the CA and mTLS certificates, draining and adding routers and nodes, a stuck reconciler, the F14 documented limit (how to find out which pushes were lost), tenant erasure, principal erasure, KEK rotation, and responding to a leaked secret (rotate, revoke, rewrite history, purge).
+
+*As built (O2):* [docs/ops/runbooks.md](../ops/runbooks.md) has one entry per alert: what it means, what to look at, and what to do. It opens with a table mapping each operator situation to its procedure.
+- **New pages:**
+  - [nodes-and-routers.md](../ops/nodes-and-routers.md): adding a node (login, mTLS SAN, object store user, settings), draining and removing a node, marking a lost one dead, adding and draining routers, and a stuck reconciler, including the `pg_locks` query that finds the advisory-lock holder.
+  - [keys-and-certificates.md](../ops/keys-and-certificates.md): mTLS renewal, the three-pass CA rotation, the HTTPS certificate, the announce, wait and switch rotation of SSH host keys through `ssh_announce_key_files`, session keys, org KEKs, and credential revocation.
+- **Additions to existing pages:**
+  - [disk-loss.md](../ops/disk-loss.md): how to find the pushes F14 lost. `check --full` shows the repos, a `ref_log` query lists the pushes past the newest applied generation with their pushers, then restore and tell the pushers.
+  - [pg-pitr.md](../ops/pg-pitr.md): a failover section (F12).
+  - [secret-scanning.md](../ops/secret-scanning.md): responding to a leaked secret.
+  - Restoring a repo, PITR and both erasures were already covered by the B2, B3 and B5 pages.
+- **Router drain, built because the router runbook needs it.** The router side of design §10.3 doesn't depend on open question 6, so it is done here rather than in D1:
+  - `/readyz` now also fails while the router is draining, or when PostgreSQL hasn't answered a ping within `ready_pg_grace`.
+  - On SIGTERM the router fails `/readyz` and keeps accepting for a new `drain_delay` (10s, added to design §10.3 and §13), so connections the front door sends before it notices still land. It then shuts HTTP down (requests in flight finish, their connections close) and SSH (commands in flight finish, no new channels) within `drain_timeout`, and closes the rest.
+  - Metrics, PostgreSQL and the background loops run until the drain ends. A kill (`ErrKilled`) or a failure elsewhere closes everything at once.
+  - Before this, shutdown closed the listeners at once and cut everything at 5s, and `drain_timeout` and `ready_pg_grace` were unused.
+  - Compose's router uses a 2s delay, a 30s timeout and `stop_grace_period: 40s`, and `docker compose stop router` drains in about 2s. `TestRouterDrain` holds an upload-pack request open across the stop. It checks that `/readyz` turns 503, that a new connection during `drain_delay` is served, that the listener closes afterwards, and that the request in flight completes with `Connection: close`. `TestDrainReady` covers the readiness rule.
+- **A gap closed:** the PITR page asked for an alert on stale WAL archiving that didn't exist. The status loop now reads `pg_stat_archiver` into `gitdb_pg_wal_archive_age_seconds` and `gitdb_pg_wal_archive_failed_count`, and the new alerts GitDBPGWALArchiveStale and GitDBPGWALArchiveFailing (21 rules now) use them. Compose shows the archive about 7s old.
+- **Still open:** the K1 and D1 parts of the router runbook (Kubernetes grace periods, the HAProxy `drain` hook) wait on open question 6.
 
 #### M4.O3 Tracing and logs
 

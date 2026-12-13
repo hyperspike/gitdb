@@ -630,7 +630,7 @@ Routers don't announce the VIP themselves (for example by embedding a BGP speake
 
 **Drain** (on SIGTERM, a rolling deploy, or scale-in):
 
-1. Mark the router draining. `/readyz` fails, so the front door stops sending it new connections. Existing connections continue.
+1. Mark the router draining. `/readyz` fails, so the front door stops sending it new connections. Existing connections continue. The router keeps accepting for `drain_delay` (default 10s, a few of the front door's health-check intervals) so connections the front door sends before it notices still land; then it closes its listeners.
 2. For HTTP, send `Connection: close` (HTTP/1.1) or `GOAWAY` (HTTP/2) after the current request. A protocol v2 fetch that continues on another router keeps working, because the session token verifies on every router.
 3. For SSH, refuse new channels on existing connections and let the running `git-upload-pack` or `git-receive-pack` finish.
 4. After `drain_timeout` (default 5m), close whatever is left. A push cut off before its PG commit leaves nothing committed (F1, F4, F5). A push cut off after it is F6/F7.
@@ -1084,7 +1084,7 @@ Replication factor is 3 and Q = 2.
 | `tee_replica_buffer` / `tee_drop_after` | 8 MiB / 5s |
 | `tee_buffer_budget` / `admission_wait` | 1 GiB per router / 10s |
 | Node listeners | separate control and bulk ports |
-| `min_routers` / `drain_timeout` | 3 / 5m |
+| `min_routers` / `drain_delay` / `drain_timeout` | 3 / 10s / 5m |
 | `ready_pg_grace` | 5s |
 | `session_token_ttl` / `session_key_rotation` | 10m / 24h (previous key stays valid for one period) |
 | `hostkey_overlap` | 30d |

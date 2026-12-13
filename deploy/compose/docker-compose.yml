@@ -181,6 +181,11 @@ services:
       GITDB_HTTPS_CERT_FILE: /certs/router.pem
       GITDB_HTTPS_KEY_FILE: /certs/router-key.pem
       GITDB_SSH_HOST_KEY_FILES: /certs/ssh_host_ed25519_key,/certs/ssh_host_ecdsa_key
+      # No front door to notice /readyz here, so a short delay; the stop grace period must
+      # exceed drain_delay + drain_timeout or the drain is cut off (design §10.3).
+      GITDB_DRAIN_DELAY: 2s
+      GITDB_DRAIN_TIMEOUT: 30s
+    stop_grace_period: 40s
     volumes: ["./certs:/certs:ro"]
     ports: ["127.0.0.1:19090:9090", "127.0.0.1:2222:2222", "127.0.0.1:8443:8443"]
     healthcheck: *health

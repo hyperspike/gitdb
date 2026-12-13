@@ -78,6 +78,8 @@ tests:
         values: 0x5
       - series: gitdb_tee_admission_rejections_total{instance="r1"}
         values: 0+3x15
+      - series: gitdb_pg_wal_archive_age_seconds{instance="rc1"}
+        values: 30 1000+60x10
     alert_rule_test:
       - eval_time: 3m
         alertname: GitDBNoReconcilerLeader
@@ -101,6 +103,16 @@ tests:
             exp_annotations:
               summary: The https certificate on r1 is expired, unreadable or expires within two days
               runbook: docs/ops/runbooks.md#gitdbcertexpiringsoon
+      - eval_time: 3m
+        alertname: GitDBPGWALArchiveStale
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: GitDBPGWALArchiveStale
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: PostgreSQL last archived a WAL segment 23m 40s ago
+              runbook: docs/ops/runbooks.md#gitdbpgwalarchivestale
       - eval_time: 12m
         alertname: GitDBAdmissionErrors
         exp_alerts:

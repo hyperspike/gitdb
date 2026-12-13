@@ -31,3 +31,14 @@ On `restricted` repos a bypass also needs a single-use approval from a repo admi
 **Rules.** The engine is Gitleaks (MIT) with its default rules, plus GitDB's: its own CRC-checked token format, labelled US SSNs and Luhn-checked card numbers (PII), and ITAR, EAR/ECCN, "export controlled" and CUI markings. When a release changes the rule set, the reconciler re-scans every repo's full history once; findings already recorded aren't recorded again.
 
 **Fingerprints.** A finding stores an HMAC-SHA256 of the secret, keyed by `secret_finding_key_file` on the nodes, so the same secret can be matched across repos and pushes without being stored. Every node must have the same key file; without one, a node uses a random key and its fingerprints match nothing else.
+
+## Responding to a leaked secret
+
+A secret that reached a repo is compromised from the moment it was pushed. Clones and forks may already hold it. Act in this order:
+
+1. **Rotate it at its source**: the cloud key, database password or API token. This is the step that removes the risk. The rest is clean-up.
+2. **Revoke GitDB credentials it exposes.** A leaked GitDB token found in a `public_read` repo is revoked automatically (`credential.revoke_leaked`). Otherwise use `gitdb token revoke <id>`, `gitdb ssh-key remove <id>` or `gitdb ssh-cert revoke`. Revocation reaches every router's cache at once through `NOTIFY gitdb_authz`, or within `authz_cache_ttl` if a notification is missed.
+3. **Record the finding** as `revoked` (`gitdb secret-finding resolve <org> <id> --as revoked`).
+4. **Rewrite history** only if the secret must not stay readable: regulated data, or a secret that can't be rotated. The repo's owners rewrite it (for example with `git filter-repo`) and force-push past the ref rules that block it. Everyone with a clone must re-clone.
+5. **Purge it.** After the force-push, nothing reaches the old objects. Maintenance removes them from the replicas after `prune_grace`, and the backup chain that holds them ages out. That takes about 44 days in all ([Erasure](erasure.md#history-inside-a-repo)). Forks in other orgs keep their own copies.
+
