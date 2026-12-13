@@ -196,7 +196,7 @@ F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 
   - *Load:* `TestFrontDoorDrain` runs in a client on FRR's side of the fabric. Four cloners alternate HTTPS and SSH, fetching a 64 MiB repo at a policed 40 Mbit/s, so each clone lasts about a minute. Four pushers push small commits.
   - *Disruptions:* a rolling restart, a pod deletion, a node drain, and a restart of every Cilium agent.
   - *Pass condition:* no clone or push may fail. A backend "retry" rejection counts separately, since the connection carried it.
-- **Results:** see [results/frontdoor-2026-12-13-minikube.md](../results/frontdoor-2026-12-13-minikube.md).
+- **Results:** see [results/frontdoor-2026-12-13-minikube.md](../results/frontdoor-2026-12-13-minikube.md). Run 6 repeated the test on the router image rebuilt from the D1 commit and passed: 0 of 44 clones failed, and 0 of 8280 pushes.
 - **Two router bugs found and fixed.** Neither is specific to Cilium; any front door would have shown them.
   - *Draining routers reset slow clones.* A router finished draining once git had handed its last byte to the kernel, then exited. With megabytes still in the send buffer, a close with unread input (an SSH window adjustment) reset the connection, and the pod's network namespace going away lost the rest. Four of the first run's failures matched a router's `drained` to the second.
 

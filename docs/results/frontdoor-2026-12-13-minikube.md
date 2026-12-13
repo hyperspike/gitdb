@@ -21,6 +21,7 @@ All on one laptop (Docker Desktop, 10 CPUs, 8 GiB), next to the compose cluster.
 | 3 | + lingering close | 0 / 1 | One SSH clone "closed by remote host" when its router finished draining: the SSH server closed before the client disconnected |
 | 4 | + SSH clients disconnect themselves | 0 / 0 | Pass, but the pod deletion hit a pod already terminating from the rollout |
 | 5 | same, script waits for old pods | 0 / 0 | Pass, below |
+| 6 | 7882ec3, rebuilt from the commit | 0 / 0 | Pass on the committed code, below: 22 / 22 clones, 8280 pushes ok, 14 rejected, 213 / 213 access records with the client address, no `drain_timeout` |
 
 ## Run 5
 
@@ -56,3 +57,41 @@ Router drains (UTC; a pod's last connection closed at `drained`):
 | gitdb-router-dcfcd75b8-z477g | 14:47:28 | 14:48:29 | 0 |
 
 The 32 rejected pushes were refusals from behind the routers ("1 of 3 replicas current, 2 needed": node RPCs timing out on the overloaded laptop), delivered over connections that held. Drains took 10s (no long connection on the router) to 65s (a clone finishing at the policed rate), all well within `drain_timeout`.
+
+## Run 6
+
+The same test with the router image rebuilt from 7882ec3.
+
+| t (UTC) | event |
+|---|---|
+| +30s (18:12:25) | rolling restart of the routers |
+| +36s (18:12:31) | new routers ready |
+| +74s (18:13:09) | old routers drained |
+| +94s (18:13:29) | delete pod gitdb-router-b59954778-ghq6f |
+| +105s (18:13:40) | pod drained, replacement ready |
+| +125s (18:14:00) | drain node gitdb-fd-m02 |
+| +149s (18:14:24) | node drained |
+| +214s (18:15:29) | uncordoned, routers spread again |
+| +234s (18:15:49) | restart the Cilium agents |
+| +247s (18:16:02) | Cilium agents back |
+
+Load: `{"clones_https_failed":0,"clones_https_max_s":73,"clones_https_ok":22,"clones_https_rejected":0,"clones_ssh_failed":0,"clones_ssh_max_s":75,"clones_ssh_ok":22,"clones_ssh_rejected":0,"failed":false,"pushes_failed":0,"pushes_max_s":5,"pushes_ok":8280,"pushes_rejected":14,"seconds":757,"size":67108864}` (exit 0)
+
+Client address: 213 of 213 read access records carry the client's own address (10.62.0.240).
+
+Router drains (from each pod's log):
+
+| pod | draining | drained | drain_timeout reached |
+|---|---|---|---|
+| gitdb-router-6b95db87dc-9mfqh | 18:12:27 | 18:13:04 | 0 |
+| gitdb-router-6b95db87dc-n2fls | 18:12:31 | 18:13:08 | 0 |
+| gitdb-router-6b95db87dc-ttpvp | 18:12:29 | 18:12:39 | 0 |
+| gitdb-router-7759968d67-bxkwb | 18:11:40 | 18:11:50 | 0 |
+| gitdb-router-7759968d67-dxx6f | 18:11:45 | 18:11:55 | 0 |
+| gitdb-router-7759968d67-jgzbp | 18:11:43 | 18:11:53 | 0 |
+| gitdb-router-b59954778-d5nqb | 18:14:30 | 18:15:27 | 0 |
+| gitdb-router-b59954778-ghq6f | 18:13:30 | 18:13:40 | 0 |
+| gitdb-router-b59954778-lf7n9 | 18:14:06 | 18:14:23 | 0 |
+| gitdb-router-b59954778-mm6jg | 18:14:26 | 18:14:36 | 0 |
+| gitdb-router-b59954778-tpw69 | 18:14:01 | 18:14:11 | 0 |
+| gitdb-router-b59954778-xqglk | 18:14:28 | 18:15:28 | 0 |
