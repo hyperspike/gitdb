@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/telemetry"
 )
 
 // Request is one git command a client asked to run.
@@ -73,7 +74,7 @@ type Server struct {
 	lis      map[net.Listener]struct{}
 	conns    map[*conn]struct{}
 	draining bool
-	sessions sync.WaitGroup
+	gone     chan struct{} // closed, and replaced, when a connection ends; guarded by mu
 
 	onProve func() // test hook: called after answering hostkeys-prove-00
 }
@@ -91,7 +92,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Clock == nil {
 		cfg.Clock = clockwork.NewRealClock()
 	}
-	s := &Server{cfg: cfg, lis: map[net.Listener]struct{}{}, conns: map[*conn]struct{}{}}
+	s := &Server{cfg: cfg, lis: map[net.Listener]struct{}{}, conns: map[*conn]struct{}{}, gone: make(chan struct{})}
 	s.m = metrics{
 		authFail: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_ssh_auth_failures_total",
 			Help: "SSH public key and certificate authentications refused, by reason."}, []string{"reason"}),
@@ -318,36 +319,36 @@ func (s *Server) Serve(lis net.Listener) error {
 	}
 }
 
-// Shutdown drains (design §10.3): it stops accepting connections, refuses new channels on
-// existing ones and waits for running commands to finish. When ctx ends first, it closes every
-// connection.
+// Shutdown drains (design §10.3): it stops accepting connections and refuses new channels on
+// existing ones. Running commands finish, and then, as with sshd, each client disconnects
+// itself: closing first would cut OpenSSH off while it still holds output for git, and the
+// clone fails with "closed by remote host" (found by the M4.D1 front-door test). When ctx ends
+// first, it closes every connection.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.draining = true
 	for l := range s.lis {
 		_ = l.Close()
 	}
-	for c := range s.conns {
-		if c.active == 0 {
-			_ = c.sc.Close()
+	s.mu.Unlock()
+	for {
+		s.mu.Lock()
+		left, gone := len(s.conns), s.gone
+		s.mu.Unlock()
+		if left == 0 {
+			return nil
+		}
+		select {
+		case <-gone:
+		case <-ctx.Done():
+			s.mu.Lock()
+			for c := range s.conns {
+				_ = c.sc.Close()
+			}
+			s.mu.Unlock()
+			return nil
 		}
 	}
-	s.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		s.sessions.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
-	s.mu.Lock()
-	for c := range s.conns {
-		_ = c.sc.Close()
-	}
-	s.mu.Unlock()
-	return nil
 }
 
 type conn struct {
@@ -380,6 +381,8 @@ func (s *Server) serveConn(nc net.Conn) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, c)
+		close(s.gone)
+		s.gone = make(chan struct{})
 		s.mu.Unlock()
 		_ = sc.Close()
 	}()
@@ -405,18 +408,12 @@ func (s *Server) serveConn(nc net.Conn) {
 			continue
 		}
 		c.active++
-		s.sessions.Add(1)
 		s.mu.Unlock()
 		go func() {
 			defer func() {
 				s.mu.Lock()
 				c.active--
-				idle := s.draining && c.active == 0
 				s.mu.Unlock()
-				s.sessions.Done()
-				if idle {
-					_ = sc.Close()
-				}
 			}()
 			s.session(ctx, c, nch)
 		}()
@@ -476,6 +473,7 @@ func (s *Server) exec(ctx context.Context, c *conn, ch ssh.Channel, command, git
 	s.m.sessions.Inc()
 	defer s.m.sessions.Dec()
 	p := *c.p
+	ctx = telemetry.WithClientAddr(ctx, c.sc.RemoteAddr().String())
 	status := s.cfg.Handler.ServeGit(ctx, Request{Service: service, Path: path, GitProtocol: gitProtocol, Principal: &p}, ch, ch.Stderr())
 	if status < 0 {
 		_ = c.sc.Close() // the handler wants the client to see the connection die

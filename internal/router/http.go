@@ -72,7 +72,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	ctx := req.Context()
+	ctx := telemetry.WithClientAddr(req.Context(), req.RemoteAddr)
 
 	// Authenticate, resolve, authorize. A repo the caller can't read is 404 rather than 403,
 	// so names don't leak (M1.I2); an anonymous caller is asked for credentials first.

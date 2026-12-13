@@ -40,7 +40,13 @@ func newGit(t *testing.T, e *env) *gitc {
 
 func (g *gitc) try(dir string, args ...string) (string, error) {
 	g.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	return g.tryWithin(30*time.Minute, dir, args...)
+}
+
+// tryWithin is try with a deadline of d.
+func (g *gitc) tryWithin(d time.Duration, dir string, args ...string) (string, error) {
+	g.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	var out strings.Builder
 	full := append([]string{"-c", "http.sslCAInfo=" + g.e.CA, "-c", "core.askPass=", "-c", "credential.helper=",

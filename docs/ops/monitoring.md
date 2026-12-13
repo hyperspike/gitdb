@@ -120,11 +120,12 @@ Each router writes one JSON record per read exchange, that is per upload-pack ad
 {"time":"…","level":"INFO","msg":"read","service":"gitdb-router","instance":"router1","log":"access",
  "transport":"http","op":"fetch","org_id":3,"node":"node2","generation":41,"bytes_in":312,"bytes_out":48211,
  "duration_ms":18.4,"outcome":"ok","principal_id":17,"principal_kind":"user","credential_id":52,
- "auth_method":"token","trace_id":"4bf9…","repo_id":9}
+ "auth_method":"token","client_addr":"203.0.113.7","trace_id":"4bf9…","repo_id":9}
 ```
 
 - `access_log` is `stdout` (the default), `stderr`, a file path, or `off`. The service log goes to stderr, so the default keeps the two apart. A file is opened for append with mode 0600, and the router refuses one readable by group or others. Rotate it with `copytruncate`.
 - Access logs are **Confidential** (design §11.6): they tie principals to the repos they read. The service log and metrics are Internal. Ship them to a separate index, keep them `access_log_retention` (90d by default, open question 7), and let the shipper delete older ones. GitDB doesn't prune them. Each record has `log: access` so a pipeline that merges stdout and stderr can still route them.
 - Principals and repos appear by id, never by name or path. An anonymous read of a `public_read` repo has `anonymous: true` and no principal fields. Erasing a principal (B5) therefore leaves only an id that no longer resolves.
+- `client_addr` is the client's address as the router saw it, without the port. It is only the client's own address when the front door keeps it (design §10.3, requirement 3: DSR on Kubernetes with Cilium). Behind a proxy that doesn't, it is the proxy's. A client address is personal data, which is one more reason these logs are Confidential.
 - `trace_id` is present when the read was sampled, to join the record to its trace.
 - Pushes aren't in the access log. They are in `ref_log` (principal, credential and auth method of every committed push) and in traces.

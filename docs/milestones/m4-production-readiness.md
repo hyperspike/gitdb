@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a deleted repo still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1, D2 and K1 wait on open question 6 · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a deleted repo still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1 built 2026-12-13 for Kubernetes with Cilium and rehearsed on minikube (drains under long clones lose nothing; two router drain bugs fixed); D2 and K1 still open · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -181,6 +181,39 @@ F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 
 - **Bare metal:** a reference keepalived + HAProxy config (TCP mode, `leastconn`, `send-proxy-v2`, health checks on `/readyz`, server `drain` hooked into the router's drain). Compose runs the keepalived pair for F27.
 - **Kubernetes:** a Service of type LoadBalancer through MetalLB in BGP mode, kube-proxy in nftables mode. Verify the open item from design §10.3: drain a router pod during long clones and check that in-flight connections survive. If they don't, ship HAProxy in front as the supported setup.
 - **Cloud:** NLB settings (deregistration delay = `drain_timeout`, PROXY v2, health check path).
+
+**As built** (Kubernetes with Cilium, chosen 2026-12-13 in place of MetalLB; open question 6's front door):
+
+- **Router manifests.** [deploy/kubernetes/router.yaml](../../deploy/kubernetes/router.yaml) has:
+  - a LoadBalancer Service with `externalTrafficPolicy: Cluster`, dual-stack preferred;
+  - a Deployment of 3, with `/readyz` as the readiness probe every 2s, rolling `maxSurge: 1, maxUnavailable: 0`, a grace period over `drain_delay` + `drain_timeout`, spread across nodes, non-root with a read-only root;
+  - a PodDisruptionBudget with `maxUnavailable: 1`.
+
+  An init container copies the Secret's files as `secrets.sh` does, because the services refuse keys other users can read. The rest of the chart is K1.
+- **Cilium** as kube-proxy replacement, with Maglev and DSR. LB IPAM assigns the VIP, and the BGP control plane announces it from every node (graceful restart on). Every node announces the VIP whether or not it runs a router, so a drain never withdraws a route. Design §10.3 has the reasoning.
+- **Rehearsal:** `scripts/frontdoor-k8s.sh up|test|down` (`make frontdoor`).
+  - *Setup:* minikube (2 nodes, cri-o, no kube-proxy) with Cilium 1.20.5, plus an FRR container as the fabric (ECMP on the 5-tuple). The routers run against the compose cluster.
+  - *Load:* `TestFrontDoorDrain` runs in a client on FRR's side of the fabric. Four cloners alternate HTTPS and SSH, fetching a 64 MiB repo at a policed 40 Mbit/s, so each clone lasts about a minute. Four pushers push small commits.
+  - *Disruptions:* a rolling restart, a pod deletion, a node drain, and a restart of every Cilium agent.
+  - *Pass condition:* no clone or push may fail. A backend "retry" rejection counts separately, since the connection carried it.
+- **Results:** see [results/frontdoor-2026-12-13-minikube.md](../results/frontdoor-2026-12-13-minikube.md).
+- **Two router bugs found and fixed.** Neither is specific to Cilium; any front door would have shown them.
+  - *Draining routers reset slow clones.* A router finished draining once git had handed its last byte to the kernel, then exited. With megabytes still in the send buffer, a close with unread input (an SSH window adjustment) reset the connection, and the pod's network namespace going away lost the rest. Four of the first run's failures matched a router's `drained` to the second.
+
+    **Fixed:** the router's listeners close lingeringly. They shut the write side, read until the client closes, and the drain waits for that within `drain_timeout` (`internal/app/linger.go`, `TestLingerDeliversUnsentData`).
+  - *SSH clones failed with "closed by remote host".* When draining, the SSH server closed each connection as soon as its last session ended. OpenSSH can still be handing output to git at that point. sshd lets the client disconnect.
+
+    **Fixed:** `Shutdown` refuses new channels and then waits for clients to disconnect (`TestDrain`).
+- **Client address:** read access records now carry `client_addr` (`TestReadAccessLog`). Every record in the rehearsal had the client's own address, through DSR.
+- **Setup notes for minikube:**
+  - Pods can't reach Docker Desktop's resolver, and without DNS the routers' gRPC dials to nodes outlasted `control_rpc_timeout`. The script points CoreDNS at public resolvers.
+  - LB IPAM hands out a pool's network address unless `allowFirstLastIPs: "No"`.
+- **Open:**
+  - `leastconn` (requirement 4): Maglev balances by hash. Measure on hardware whether admission control is enough, or whether an L4 proxy tier is needed.
+  - The PROXY v2 listener isn't built. DSR makes it unnecessary on this target.
+  - Bare metal (keepalived + HAProxy) and cloud NLB configs, if those targets are supported.
+  - F27 and F28 (D2).
+  - IPv6 through DSR, which the docker network here doesn't carry.
 
 #### M4.D2 Fault rows
 

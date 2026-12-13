@@ -173,6 +173,13 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	if sshSrv == nil && sshLis != nil {
 		_ = sshLis.Close()
 	}
+	// Connections close lingeringly, so a drained router exits only once its clients have every
+	// byte it sent them (lingerListener).
+	var lingers []*lingerListener
+	if sshLis != nil {
+		ll := newLingerListener(sshLis, cfg.DrainTimeout.D())
+		sshLis, lingers = ll, append(lingers, ll)
+	}
 	var ring *keys.Ring
 	var kek keys.KEK
 	if cfg.PlatformKEKFile != "" {
@@ -192,6 +199,10 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		if gitLis, err = net.Listen("tcp", cfg.HTTPSListen); err != nil {
 			return fmt.Errorf("listen git: %w", err)
 		}
+	}
+	{
+		ll := newLingerListener(gitLis, cfg.DrainTimeout.D())
+		gitLis, lingers = ll, append(lingers, ll)
 	}
 	gitSrv := &http.Server{Handler: rt.handler, ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	if cfg.HTTPSCertFile != "" {
@@ -244,7 +255,7 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	}
 	g.Go(func() error {
 		defer stopRun()
-		dr.run(ctx, gctx, log, cfg.DrainDelay.D(), cfg.DrainTimeout.D(), gitSrv, sshSrv)
+		dr.run(ctx, gctx, log, cfg.DrainDelay.D(), cfg.DrainTimeout.D(), gitSrv, sshSrv, lingers)
 		return nil
 	})
 	g.Go(func() error {
@@ -353,9 +364,10 @@ func (d *drain) pingPG(ctx context.Context) {
 
 // run waits for ctx (a stop) or gctx (a failure elsewhere). A stop drains: /readyz fails, the
 // listeners stay open for delay while the front door notices, then HTTP finishes its current
-// requests (closing their connections) and SSH its running commands, for up to timeout; what
-// is left is closed. A kill (ErrKilled) or a failure closes everything at once.
-func (d *drain) run(ctx, gctx context.Context, log *slog.Logger, delay, timeout time.Duration, git *http.Server, ssh *sshserver.Server) {
+// requests (closing their connections) and SSH its running commands, and the clients read the
+// last of what was sent, all within timeout; what is left is closed. A kill (ErrKilled) or a failure closes everything at once.
+func (d *drain) run(ctx, gctx context.Context, log *slog.Logger, delay, timeout time.Duration, git *http.Server, ssh *sshserver.Server,
+	lingers []*lingerListener) {
 	closeNow := func() {
 		_ = git.Close()
 		if ssh != nil {
@@ -392,6 +404,17 @@ func (d *drain) run(ctx, gctx context.Context, log *slog.Logger, delay, timeout 
 		log.Warn("drain_timeout reached; closing the connections left (F28)")
 	}
 	closeNow()
+	// The servers are done, but their last bytes may still be on their way to slow clients:
+	// wait, within drain_timeout, until each client has closed its side.
+	for _, l := range lingers {
+		if l.wait(sctx) != nil {
+			log.Warn("drain_timeout reached while clients were still reading; cutting them (F28)")
+			break
+		}
+	}
+	for _, l := range lingers {
+		_ = l.wait(sctx) // cut the rest at once if the deadline passed
+	}
 	log.Info("drained")
 }
 

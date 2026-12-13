@@ -272,6 +272,14 @@ func TestDrain(t *testing.T) {
 	if out := <-outc; out != "git-receive-pack acme/api \n" {
 		t.Fatalf("running command: %q", out)
 	}
+	// The command is over, but the client hasn't disconnected: it may still be handing output
+	// to git, so the connection stays until it does, as sshd keeps it.
+	select {
+	case err := <-done:
+		t.Fatalf("shutdown returned before the client disconnected: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	_ = cl.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

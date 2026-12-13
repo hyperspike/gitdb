@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"strings"
 )
 
@@ -98,4 +99,22 @@ func (h *ctxHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 func (h *ctxHandler) WithGroup(name string) slog.Handler {
 	return &ctxHandler{h.Handler.WithGroup(name)}
+}
+
+type clientAddrKey struct{}
+
+// WithClientAddr returns a context carrying the client's address as the front door saw it.
+// Only the access log records it (Confidential, design §11.6); it isn't added to every log
+// record as WithRepoID is.
+func WithClientAddr(ctx context.Context, addr string) context.Context {
+	return context.WithValue(ctx, clientAddrKey{}, addr)
+}
+
+// ClientAddr is the address WithClientAddr stored, without its port; "" if none.
+func ClientAddr(ctx context.Context) string {
+	a, _ := ctx.Value(clientAddrKey{}).(string)
+	if host, _, err := net.SplitHostPort(a); err == nil {
+		return host
+	}
+	return a
 }

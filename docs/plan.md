@@ -320,7 +320,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M3 | Open question 1: how custom hooks are packaged (plug-in RPCs or scripts) and sandboxed | **Settled** 2026-12-12: plug-in RPC (design §14, M3.H2) |
 | M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (versitygw in compose until then) |
 | M4 | Open question 7: retention defaults (audit 1y, access logs 90d, PG backups 30d) | Open |
-| M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Open |
+| M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Front door chosen 2026-12-13: Kubernetes with Cilium (M4.D1). Packaging (K1) still to decide: Helm chart or operator, and whether bare metal is supported too |
 | after v1 | Open questions 2 (ref advertisement from PG), 3 (scaling past 100k repos), 4 (SHA-256) | Deferred |
 
 ---

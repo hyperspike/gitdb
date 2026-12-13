@@ -51,10 +51,13 @@ Start it, wait for `/readyz`, and add it to the front door's backend set. Health
 Send SIGTERM. The router drains (design §10.3):
 
 1. `/readyz` fails at once, so the front door stops sending it new connections. Its listeners stay open for `drain_delay` (10s), so connections sent before the front door notices still land.
-2. It closes its listeners. HTTP requests in flight finish, and their connections close after the response. A protocol v2 fetch continues on another router, because session tokens verify on every router. SSH commands in flight finish, and no new channels open.
-3. After `drain_timeout` (5m) it closes whatever is left. A push cut off before its commit leaves nothing committed (F1, F4, F5). One cut off after it is durable, but the client sees an error (F6, F7).
+2. It closes its listeners. HTTP requests in flight finish, and their connections close after the response. A protocol v2 fetch continues on another router, because session tokens verify on every router. SSH commands in flight finish, and no new channels open; each SSH client then disconnects itself, as from sshd.
+3. It waits until every client has read the last of what it was sent and closed its side. With a slow client, megabytes of a clone can still be in the kernel's send buffer when git is done; exiting then would reset the clone. The log says `drained` when this is over.
+4. After `drain_timeout` (5m) it closes whatever is left. A push cut off before its commit leaves nothing committed (F1, F4, F5). One cut off after it is durable, but the client sees an error (F6, F7).
 
 The orchestrator's grace period must cover the whole drain. Set `terminationGracePeriodSeconds`, or compose's `stop_grace_period`, to more than `drain_delay` + `drain_timeout`, or the drain is cut off. With HAProxy, put the server in `drain` state before the SIGTERM. Roll routers one at a time.
+
+**On Kubernetes with Cilium** ([deploy/kubernetes/router.yaml](../../deploy/kubernetes/router.yaml)), `kubectl rollout restart deployment/gitdb-router`, `kubectl delete pod` and `kubectl drain` all drain this way. The pod's readiness probe on `/readyz` takes it out of the Service's endpoints, Cilium stops picking it for new connections, and its existing connections keep reaching it through Cilium's connection tracking from whichever node they enter by. The PodDisruptionBudget (`maxUnavailable: 1`) keeps a node drain from taking every router at once. Restarting the Cilium agents doesn't break connections either: the datapath keeps forwarding, and BGP graceful restart keeps the VIP announced. `scripts/frontdoor-k8s.sh test` checks all four under load.
 
 ## A stuck reconciler
 

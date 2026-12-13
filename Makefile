@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday monitoring-check tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor monitoring-check tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -83,6 +83,12 @@ pg-pitr-test:
 ## dev cluster. SCENARIOS picks some; the report goes to GAMEDAY_REPORT (gameday-report.md)
 gameday:
 	@scripts/gameday.sh $(SCENARIOS)
+
+## frontdoor: the Kubernetes front door (M4.D1) on minikube with Cilium and BGP to FRR, in front
+## of the dev cluster: drains and rolls the routers under long clones (needs `make dev`). Run
+## `scripts/frontdoor-k8s.sh up` once first and `down` after; the report goes to FRONTDOOR_REPORT
+frontdoor:
+	@scripts/frontdoor-k8s.sh test
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

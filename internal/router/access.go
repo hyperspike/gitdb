@@ -100,6 +100,10 @@ func (r *Router) endRead(op *readOp, node transport.NodeID, gen transport.Genera
 	} else {
 		attrs = append(attrs, slog.Bool("anonymous", true))
 	}
+	// The client's address: the front door must keep it (design §10.3, requirement 3).
+	if a := telemetry.ClientAddr(op.ctx); a != "" {
+		attrs = append(attrs, slog.String("client_addr", a))
+	}
 	if id := telemetry.TraceID(op.ctx); id != "" {
 		attrs = append(attrs, slog.String("trace_id", id))
 	}

@@ -145,6 +145,7 @@ func TestReadAccessLog(t *testing.T) {
 		BytesOut                                      int64    `json:"bytes_out"`
 		Duration                                      *float64 `json:"duration_ms"`
 		Generation                                    int64    `json:"generation"`
+		ClientAddr                                    string   `json:"client_addr"`
 	}
 	parse := func() []record {
 		var out []record
@@ -169,7 +170,8 @@ func TestReadAccessLog(t *testing.T) {
 			continue // the push's own advertisement is alice's
 		}
 		if r.Log != "access" || r.Service != "gitdb-router" || r.Transport != "http" || r.RepoID != int64(repo) ||
-			r.Node == "" || r.Outcome != "ok" || r.Duration == nil || r.Generation != 1 || r.AuthMethod != "token" {
+			r.Node == "" || r.Outcome != "ok" || r.Duration == nil || r.Generation != 1 || r.AuthMethod != "token" ||
+			r.ClientAddr != "127.0.0.1" {
 			t.Errorf("bad record %+v", r)
 		}
 		switch r.Op {
@@ -202,7 +204,7 @@ func TestReadAccessLog(t *testing.T) {
 		if r.PrincipalID != sam {
 			continue
 		}
-		if r.Transport != "ssh" || r.RepoID != int64(repo) || r.Node == "" || r.Outcome != "ok" || r.BytesOut == 0 {
+		if r.Transport != "ssh" || r.RepoID != int64(repo) || r.Node == "" || r.Outcome != "ok" || r.BytesOut == 0 || r.ClientAddr != "127.0.0.1" {
 			t.Errorf("bad SSH record %+v", r)
 		}
 		ops[r.Op]++
