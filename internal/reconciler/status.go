@@ -14,6 +14,9 @@ type ClusterStatus struct {
 	// BelowQuorum counts live repos with fewer healthy replicas on live active nodes than
 	// the write quorum: their next push fails.
 	BelowQuorum int
+	// Lost counts live repos with no healthy replica left that isn't stamped lost (missing
+	// from its node's disk) or on a dead node: only the backups hold them (restore --rebuild).
+	Lost int
 	// BehindMaxAge is how long the longest-lagging replica has been behind: the age of the
 	// first commit it hasn't applied.
 	BehindMaxAge time.Duration
@@ -57,10 +60,10 @@ type StatusStore interface {
 }
 
 type statusMetrics struct {
-	belowQuorum, behindAge, maintDue *prometheus.GaugeVec
-	heartbeat, nodes, findings       *prometheus.GaugeVec
-	standbys, pgLag, pgLagBytes      *prometheus.GaugeVec
-	archiveAge, archiveFailed        *prometheus.GaugeVec
+	belowQuorum, lost, behindAge, maintDue *prometheus.GaugeVec
+	heartbeat, nodes, findings             *prometheus.GaugeVec
+	standbys, pgLag, pgLagBytes            *prometheus.GaugeVec
+	archiveAge, archiveFailed              *prometheus.GaugeVec
 }
 
 func newStatusMetrics() statusMetrics {
@@ -69,6 +72,7 @@ func newStatusMetrics() statusMetrics {
 	}
 	return statusMetrics{
 		belowQuorum: g("gitdb_repos_below_quorum", "Repos with fewer healthy replicas on live nodes than the write quorum: pushes to them fail."),
+		lost:        g("gitdb_repos_lost", "Repos with no healthy replica left that is on disk and on a node that isn't dead: only backups hold them."),
 		behindAge:   g("gitdb_replicas_behind_max_age_seconds", "How long the longest-lagging replica has been behind (since the first commit it hasn't applied)."),
 		maintDue:    g("gitdb_maintenance_due_replicas", "Replicas whose weekly maintenance is overdue: the maintenance queue depth."),
 		heartbeat:   g("gitdb_node_heartbeat_age_seconds", "Seconds since each node's last heartbeat.", "node_id"),
@@ -84,7 +88,7 @@ func newStatusMetrics() statusMetrics {
 }
 
 func (s statusMetrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{s.belowQuorum, s.behindAge, s.maintDue, s.heartbeat, s.nodes, s.findings,
+	return []prometheus.Collector{s.belowQuorum, s.lost, s.behindAge, s.maintDue, s.heartbeat, s.nodes, s.findings,
 		s.standbys, s.pgLag, s.pgLagBytes, s.archiveAge, s.archiveFailed}
 }
 
@@ -100,6 +104,7 @@ func (r *Reconciler) Status(ctx context.Context) error {
 	}
 	m := r.m.status
 	m.belowQuorum.WithLabelValues().Set(float64(st.BelowQuorum))
+	m.lost.WithLabelValues().Set(float64(st.Lost))
 	m.behindAge.WithLabelValues().Set(st.BehindMaxAge.Seconds())
 	m.maintDue.WithLabelValues().Set(float64(st.MaintenanceDue))
 	m.heartbeat.Reset()

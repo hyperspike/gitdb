@@ -50,7 +50,7 @@ The plan lists every ref it will create, update or delete. Refs created after th
 
 Restores land on backup points only. Pushes after the last backup are not in any bundle, though `ref_log` still says which refs they moved.
 
-**Restoring a repo whose replicas are all lost.** When every replica of a repo is gone (its directory missing on every node that holds it, or the I1 checker reporting objects no replica has), add `--rebuild`:
+**Restoring a repo whose replicas are all lost.** When every replica of a repo is gone (alert GitDBRepoReplicasLost: its directory is missing on every node that holds it; or the I1 checker reporting objects no replica has), add `--rebuild`:
 
 ```sh
 gitdb-admin check --full                                     # I1 names the repo

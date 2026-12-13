@@ -1071,6 +1071,7 @@ Replication factor is 3 and Q = 2.
 | `replace_concurrency` | 4 replica seeds in flight per target node |
 | `txn_ttl` | 1h |
 | `incoming_sweep_interval` | 5m (each node deletes `incoming/<txid>` of txns no longer live) |
+| `replica_check_interval` | 1m (each node stamps replicas missing from its disk as lost; a repo with none left alerts) |
 | `heartbeat_interval` / `heartbeat_ttl` | 5s / 30s |
 | `dead_after` | 15m (after `heartbeat_ttl`) |
 | `breaker_failures` / `breaker_cooldown` | 5 / 10s |

@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1, D2 and K1 wait on open question 6 · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a deleted repo still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1, D2 and K1 wait on open question 6 · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -381,6 +381,14 @@ The write-up goes in `docs/gameday-<date>.md`. Any surprise becomes a test or a 
 - **Fixed from the rehearsal:**
   - the router's node registry refreshes on a miss (a repo placed on a node that had just joined got 503);
   - reads during a PostgreSQL outage answer 503 "temporarily unavailable, retry" instead of 500 (`internal/pgerr`).
+- **Alert for a repo with every replica lost** (follow-up).
+  - Migration 0021 adds `replicas.lost_at`, which a node may update on its own rows.
+  - Every `replica_check_interval` (1m), each node stamps `lost_at` on the replicas it should hold but doesn't have on disk, and clears the stamp on those that are back. It also exports `gitdb_node_replicas_missing`.
+  - The reconciler's status loop exports `gitdb_repos_lost`: live repos with no healthy replica that is unstamped and on a node that isn't dead.
+  - Alert GitDBRepoReplicasLost fires after 2m and points at `restore --rebuild`, whose commit clears the stamps.
+  - Tests: `TestCheckReplicas` (node), `TestClusterStatus`, `TestRestoreRebuild` (the gauge rises, then clears), and alerts_test.yml.
+  - The first rerun on compose never detected the loss: a heal with no sibling to fetch from left an empty repo directory where the lost one had been. Now a failed heal removes a directory it created, and the check counts an empty repo as lost when PostgreSQL has refs for it. The second rerun raised `gitdb_repos_lost` 14s after the loss.
+  - A single lost replica still isn't repaired by heal; the gauge and `check --full` show it.
 - **Also fixed:** a data race found by `TestLinearizableNemesis`. When ctx ended just as git exited 0, `gitexec.Run` abandoned its stdin copier yet reported success, so `Prepare` read the stream concurrently. Run now returns the ctx error then (`TestRunAbandonedStdinIsAnError`).
 - **Runbooks:**
   - an Upgrading section in nodes-and-routers.md (order, catch-up between nodes, `min_binary`);
@@ -398,7 +406,6 @@ The write-up goes in `docs/gameday-<date>.md`. Any surprise becomes a test or a 
 - **Open:**
   - the run on hardware with production timers, real repo sizes and the 2 GiB push;
   - router kill behind a front door (D1);
-  - an alert when every replica of one repo is gone (only `check --full` finds it now);
   - purging `removing` replica rows on dead nodes (B5).
 
 ---

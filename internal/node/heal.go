@@ -58,16 +58,23 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 			return applied, fmt.Errorf("%w: PostgreSQL has repo %d at generation %d, below the heal target %d",
 				transport.ErrConflict, repo, snap.Generation, target)
 		}
-		repoDir, err := n.ensureRepo(ctx, repo, snap.ObjectFormat)
+		repoDir, created, err := n.ensureRepoCreated(ctx, repo, snap.ObjectFormat)
 		if err != nil {
 			return applied, err
 		}
 		// A fork borrows from its pool when the pool is here, so only what the pool lacks
 		// is fetched; without it the sibling serves everything through its own alternates.
-		if _, err := n.linkPool(repoDir, snap.PoolID); err != nil {
-			return applied, err
+		_, err = n.linkPool(repoDir, snap.PoolID)
+		if err == nil {
+			err = n.converge(ctx, repo, repoDir, snap, sibling)
 		}
-		if err := n.converge(ctx, repo, repoDir, snap, sibling); err != nil {
+		if err != nil {
+			if created && applied > 0 {
+				// A replica that was lost stays missing rather than empty, so the replica
+				// check keeps reporting it (GitDBRepoReplicasLost; found in the M4.G1 rerun,
+				// where a heal with no sibling to fetch from hid every lost replica).
+				_ = os.RemoveAll(repoDir)
+			}
 			return applied, err
 		}
 		n.recovered.Store(repo, struct{}{}) // the refs are exactly PG's: nothing left to recover
@@ -95,14 +102,20 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 // ensureRepo returns the repo's directory, creating an empty repo there if it is missing.
 // The caller holds the repo lock.
 func (n *Node) ensureRepo(ctx context.Context, repo transport.RepoID, objectFormat string) (string, error) {
+	dir, _, err := n.ensureRepoCreated(ctx, repo, objectFormat)
+	return dir, err
+}
+
+// ensureRepoCreated is ensureRepo, also saying whether it created the repo.
+func (n *Node) ensureRepoCreated(ctx context.Context, repo transport.RepoID, objectFormat string) (string, bool, error) {
 	dir, err := n.repoExists(repo)
 	if errors.Is(err, transport.ErrRepoNotFound) {
 		if err := n.createLocked(ctx, repo, objectFormat); err != nil {
-			return "", err
+			return "", false, err
 		}
-		return n.RepoDir(repo), nil
+		return n.RepoDir(repo), true, nil
 	}
-	return dir, err
+	return dir, false, err
 }
 
 // converge makes repoDir's refs exactly snap.Refs, fetching missing objects from sibling.

@@ -15,6 +15,17 @@ groups:
           description: Pushes to them fail until the reconciler places replacements or a node returns.
           runbook: docs/ops/runbooks.md#gitdbreposbelowquorum
 
+      - alert: GitDBRepoReplicasLost
+        # Every healthy replica of a repo is missing from its node's disk (stamped lost by the
+        # nodes' replica check) or on a dead node: only the backups hold it (M4.G1).
+        expr: max(gitdb_repos_lost) > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} repos have no replica left on disk"
+          description: Pushes and reads of them fail. Restore them from backups with gitdb-admin restore --rebuild.
+          runbook: docs/ops/runbooks.md#gitdbreporeplicaslost
+
       - alert: GitDBReplicasBehind
         expr: max(gitdb_replicas_behind_max_age_seconds) > 600
         for: 5m

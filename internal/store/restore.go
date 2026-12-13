@@ -278,6 +278,15 @@ func (s ReconcilerStore) CommitRestore(ctx context.Context, j *reconciler.Restor
 		if _, err := t.Exec(ctx, `DELETE FROM secret_scan_baselines WHERE repo_id = $1`, int64(j.Repo)); err != nil {
 			return err
 		}
+		if j.Rebuild {
+			// The rebuilt replicas are on disk again; their nodes' next check would clear
+			// lost_at too, but the alert should clear with the commit.
+			if _, err := t.Exec(ctx, `UPDATE replicas SET lost_at = NULL FROM txns x
+				WHERE x.id = $2 AND replicas.repo_id = $1 AND replicas.node_id = ANY(x.promoted_nodes)`,
+				int64(j.Repo), uuidString(tx)); err != nil {
+				return err
+			}
+		}
 		target, err := json.Marshal(map[string]int64{"repo_id": int64(j.Repo), "backup_generation": int64(j.BackupGeneration),
 			"generation": gen, "restore_job": j.ID})
 		if err != nil {

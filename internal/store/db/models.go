@@ -194,6 +194,7 @@ type Replica struct {
 	UpdatedAt         pgtype.Timestamptz
 	MaintainedAt      pgtype.Timestamptz
 	MaintStartedAt    pgtype.Timestamptz
+	LostAt            pgtype.Timestamptz
 }
 
 type Repo struct {

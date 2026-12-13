@@ -98,3 +98,28 @@ restored: the repo is at generation 407
 Load: `{"clones_failed":54,"clones_ok":6253,"failed":false,"longest_push_gap_s":1,"push_p50_ms":173,"push_p99_ms":1237,"pushes_failed":18,"pushes_ok":4891,"seconds":300}` (exit 0)
 
 Invariants: clean.
+
+## 5b. Restore rerun with GitDBRepoReplicasLost (after the rehearsal)
+
+```
+repo 66 (id 66) is at generation 571
+restoring the backup of generation 307, taken 2026-12-13T12:46:58Z (the latest at or before generation 571)
+  update refs/heads/p0 133f076dccec -> 46c3f1a00b57
+  update refs/heads/p1 140255836ba1 -> 6088a5657d77
+rebuilding the replicas from the backup chain; pushes after generation 307 are lost (ref_log names them)
+queued restore job 3
+restored: the repo is at generation 572
+```
+
+| | |
+|---|---|
+| generation at the loss | 571 |
+| latest backup | generation 307, 45s before the loss |
+| RPO | 264 pushes, 45s (bound: backup_interval = 2m) |
+| detected (gitdb_repos_lost > 0; the alert fires 2m later) | 14s after the loss |
+| RTO: gitdb-admin restore --rebuild | 7s |
+| RTO: three replicas applied | 11s |
+
+Load: `{"clones_failed":57,"clones_ok":8316,"failed":false,"longest_push_gap_s":2,"push_mean_ms":168,"push_p50_ms":129,"push_p99_ms":834,"pushes_failed":38,"pushes_ok":5789,"seconds":302}` (exit 0)
+
+Invariants: clean.

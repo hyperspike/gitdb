@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,8 @@ type fakeStore struct {
 	mu      sync.Mutex
 	log     map[transport.Generation][]reflog.Update
 	applied transport.Generation
+	held    []transport.RepoID // HeldReplicas
+	lost    []transport.RepoID // the last SetReplicasLost
 }
 
 func (s *fakeStore) RefLog(_ context.Context, _ transport.RepoID, g transport.Generation) ([]reflog.Update, error) {
@@ -53,7 +56,18 @@ func (s *fakeStore) CASApplied(_ context.Context, _ transport.RepoID, from, to t
 }
 
 // Snapshot replays the whole log: the fake keeps every generation.
-func (s *fakeStore) HeldReplicas(context.Context) ([]transport.RepoID, error) { return nil, nil }
+func (s *fakeStore) HeldReplicas(context.Context) ([]transport.RepoID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held, nil
+}
+
+func (s *fakeStore) SetReplicasLost(_ context.Context, missing []transport.RepoID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lost = missing
+	return nil
+}
 
 func (s *fakeStore) PruneGuard(context.Context, transport.RepoID) (applied, generation transport.Generation, err error) {
 	s.mu.Lock()
@@ -357,4 +371,40 @@ func tree(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return b.String()
+}
+
+// CheckReplicas reports the held replicas missing from disk, and an empty list once they are
+// back, so PostgreSQL's lost_at stamps clear (alert GitDBRepoReplicasLost).
+func TestCheckReplicas(t *testing.T) {
+	n, st, _ := setup(t)
+	n.cfg.Log = slog.New(slog.DiscardHandler)
+	ctx := context.Background()
+	for _, r := range []transport.RepoID{7, 8} {
+		if _, err := n.CreateRepo(ctx, r, "sha1", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.held = []transport.RepoID{7, 8}
+	if k, err := n.CheckReplicas(ctx); err != nil || k != 0 || st.lost == nil || len(st.lost) != 0 {
+		t.Fatalf("all present: %d %v lost=%v", k, err, st.lost)
+	}
+	if err := os.RemoveAll(n.RepoDir(8)); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := n.CheckReplicas(ctx); err != nil || k != 1 || len(st.lost) != 1 || st.lost[0] != 8 || n.MissingReplicas() != 1 {
+		t.Fatalf("one missing: %d %v lost=%v", k, err, st.lost)
+	}
+	if _, err := n.CreateRepo(ctx, 8, "sha1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := n.CheckReplicas(ctx); err != nil || k != 0 || len(st.lost) != 0 || n.MissingReplicas() != 0 {
+		t.Fatalf("back: %d %v lost=%v", k, err, st.lost)
+	}
+	// Empty repos where PostgreSQL has refs (a heal or a failed rebuild left them) are lost too.
+	st.mu.Lock()
+	st.log[1] = []reflog.Update{{Name: "refs/heads/main", New: strings.Repeat("a", 40)}}
+	st.mu.Unlock()
+	if k, err := n.CheckReplicas(ctx); err != nil || k != 2 || len(st.lost) != 2 {
+		t.Fatalf("empty but PostgreSQL has refs: %d %v lost=%v", k, err, st.lost)
+	}
 }

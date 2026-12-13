@@ -171,6 +171,14 @@ func TestGameDayLoad(t *testing.T) {
 		g.run(dir, "fsck", "--strict")
 	}
 	slices.Sort(lat)
+	var sum time.Duration
+	for _, l := range lat {
+		sum += l
+	}
+	mean := 0.0
+	if len(lat) > 0 {
+		mean = float64((sum / time.Duration(len(lat))).Milliseconds())
+	}
 	pct := func(q float64) float64 {
 		if len(lat) == 0 {
 			return 0
@@ -179,7 +187,7 @@ func TestGameDayLoad(t *testing.T) {
 	}
 	res, _ := json.Marshal(map[string]any{
 		"seconds": int(time.Since(started).Seconds()), "pushes_ok": pushOK, "pushes_failed": pushNo,
-		"clones_ok": clonesOK, "clones_failed": clonesNo, "push_p50_ms": pct(0.5), "push_p99_ms": pct(0.99),
+		"clones_ok": clonesOK, "clones_failed": clonesNo, "push_mean_ms": mean, "push_p50_ms": pct(0.5), "push_p99_ms": pct(0.99),
 		"longest_push_gap_s": int(longest.Seconds()), "failed": t.Failed(),
 	})
 	_, _ = fmt.Fprintf(os.Stdout, "GAMEDAY_RESULT %s\n", res) // read by scripts/gameday.sh

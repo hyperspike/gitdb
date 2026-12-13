@@ -50,6 +50,9 @@ type Store interface {
 	PruneGuard(ctx context.Context, repo transport.RepoID) (applied, generation transport.Generation, err error)
 	// HeldReplicas lists the repos this node has applied a generation of (F13).
 	HeldReplicas(ctx context.Context) ([]transport.RepoID, error)
+	// SetReplicasLost stamps this node's replicas of missing as lost and clears the stamp on
+	// its others (CheckReplicas).
+	SetReplicasLost(ctx context.Context, missing []transport.RepoID) error
 }
 
 // Snapshot is PostgreSQL's view of a repo at one generation.
@@ -108,6 +111,7 @@ type Node struct {
 
 	activeUploads atomic.Int32
 	waiting       atomic.Int32
+	missing       atomic.Int64 // replicas the last CheckReplicas found missing
 	// recovered holds the repos restart recovery has checked in this process (M2.L3).
 	recovered sync.Map
 }

@@ -29,6 +29,28 @@ The procedures they point to:
 - If the node can't come back soon, `gitdb-admin node dead <id>`. The reconciler then places replacements without waiting for `dead_after`, under-replicated repos first.
 - If its disk is lost, follow [Disk loss](disk-loss.md).
 
+## GitDBRepoReplicasLost
+
+**Meaning.** At least one repo has no healthy replica left that is on disk and on a node that isn't dead. Each node checks every `replica_check_interval` (1m) that the repos PostgreSQL says it holds are in its data directory, and stamps `replicas.lost_at` on the missing ones. The repo's only copy is now its backups. Pushes to it fail ("temporarily unable to replicate") and reads fail.
+
+**Look at.** Which repos, and since when:
+
+```sql
+SELECT p.path, rp.node_id, rp.lost_at, n.state
+  FROM replicas rp JOIN repos p ON p.id = rp.repo_id JOIN nodes n ON n.id = rp.node_id
+ WHERE rp.state <> 'removing' AND (rp.lost_at IS NOT NULL OR n.state = 'dead')
+ ORDER BY p.path, rp.node_id;
+```
+
+`gitdb_node_replicas_missing` shows which nodes found replicas missing. Many repos on one node at once points at that node's disk or mount ([Disk loss](disk-loss.md)). The same repo missing on every node points at something that deleted it.
+
+**Act.**
+- First, make sure nothing is still deleting: stop the process or person removing repo directories, and check the nodes' mounts.
+- Restore each repo from its backups: `gitdb-admin restore <repo> --rebuild --prune-newer-refs` ([Backup and restore](backup-restore.md)). Pushes made after the last backup are lost; `ref_log` names them and their pushers, who can push again from their clones.
+- The alert clears once the rebuild commits (it clears the stamps on the rebuilt replicas).
+
+A single lost replica, where other replicas of the repo are still on disk, doesn't fire this alert. It shows in `gitdb_node_replicas_missing`. `gitdb-admin check --full` reports it under I1. Heal does not yet repair it on its own.
+
 ## GitDBReplicasBehind
 
 **Meaning.** A replica has been missing a committed generation for over 10 minutes. Heal normally catches a replica up within seconds of `heal_after`.

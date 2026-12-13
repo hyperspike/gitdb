@@ -6,6 +6,10 @@ tests:
     input_series:
       - series: gitdb_repos_below_quorum{instance="rc1"}
         values: 0 0 1 1 1 1 1
+      - series: gitdb_repos_lost{instance="rc1"}
+        values: 0 1 1 1 1 1
+      - series: gitdb_repos_lost{instance="rc2"}
+        values: 0x6
       - series: gitdb_replicas_behind_max_age_seconds{instance="rc1"}
         values: 0 700x10
       - series: gitdb_backup_oldest_unbacked_seconds{instance="rc1"}
@@ -30,6 +34,17 @@ tests:
               summary: 1 repos have fewer healthy replicas on live nodes than the write quorum
               description: Pushes to them fail until the reconciler places replacements or a node returns.
               runbook: docs/ops/runbooks.md#gitdbreposbelowquorum
+      - eval_time: 2m
+        alertname: GitDBRepoReplicasLost
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GitDBRepoReplicasLost
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: 1 repos have no replica left on disk
+              description: Pushes and reads of them fail. Restore them from backups with gitdb-admin restore --rebuild.
+              runbook: docs/ops/runbooks.md#gitdbreporeplicaslost
       - eval_time: 3m
         alertname: GitDBReplicasBehind
         exp_alerts: []

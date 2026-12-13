@@ -132,6 +132,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	var recoverRepos func(context.Context) error
 	var maintLoop func(context.Context) error
 	var checkDisk func(context.Context) error
+	var checkReplicas func(context.Context) (int, error)
 	load := func() (int32, int32) { return 0, 0 }
 	if d.Handler == nil {
 		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true, MaintThreads: cfg.MaintPackThreads})
@@ -182,6 +183,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		v := git.Version()
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
 		d.Handler, load, sweep, recoverRepos, maintLoop, checkDisk = n, n.Load, n.SweepIncoming, n.Recover, n.RunMaintenanceLoop, n.CheckDisk
+		checkReplicas = n.CheckReplicas
 		d.Registry.MustRegister(
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_quarantine_bytes",
 				Help: "Bytes in incoming/: quarantined packs of txns not yet promoted or swept (design §13)."},
@@ -191,7 +193,10 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 				func() float64 { _, q := n.Load(); return float64(q) }),
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_upload_packs_active",
 				Help: "Clones and fetches the node is serving."},
-				func() float64 { a, _ := n.Load(); return float64(a) }))
+				func() float64 { a, _ := n.Load(); return float64(a) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_replicas_missing",
+				Help: "Replicas PostgreSQL says this node holds that its last check found missing from disk (stamped lost)."},
+				func() float64 { return float64(n.MissingReplicas()) }))
 	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 
@@ -254,6 +259,22 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 					// A transaction's directory must outlive the slowest Prepare's start.
 					if _, err := sweep(gctx, time.Minute); err != nil && gctx.Err() == nil {
 						log.WarnContext(gctx, "incoming sweep failed", "err", err)
+					}
+				}
+			}
+		})
+	}
+	if checkReplicas != nil {
+		g.Go(func() error {
+			t := d.Clock.NewTicker(cfg.ReplicaCheckInterval.D())
+			defer t.Stop()
+			for {
+				select {
+				case <-gctx.Done():
+					return nil
+				case <-t.Chan():
+					if _, err := checkReplicas(gctx); err != nil && gctx.Err() == nil {
+						log.WarnContext(gctx, "replica check failed", "err", err)
 					}
 				}
 			}

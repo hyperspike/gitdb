@@ -277,7 +277,17 @@ restore() {
 	b=$(sql "SELECT generation || ' ' || extract(epoch FROM created_at)::bigint FROM backups WHERE repo_id = $repo ORDER BY generation DESC LIMIT 1")
 	bgen=${b% *} btaken=${b#* }
 	log "removed every replica of repo $repo at generation $gen; the latest backup is generation $bgen"
-	sleep 20
+	# Detection: the nodes' replica check (replica_check_interval) and the reconciler's
+	# status loop raise gitdb_repos_lost, which GitDBRepoReplicasLost fires on after 2m.
+	local tdetect=""
+	for _ in $(seq 300); do
+		if grep -qE '^gitdb_repos_lost [1-9]' <<<"$(curl -fsS http://127.0.0.1:19091/metrics 2>/dev/null)"; then
+			tdetect=$(now)
+			break
+		fi
+		sleep 1
+	done
+	log "gitdb_repos_lost raised ${tdetect:+$((tdetect - tloss))s} after the loss"
 	t0=$(now)
 	res=$(dc run --rm --no-deps -e GITDB_ADMIN_DSN="$rec_dsn" migrate restore "$repo" --rebuild --prune-newer-refs --by gameday 2>&1 | grep -v '^ Container ') || true
 	local done_gen
@@ -298,6 +308,7 @@ restore() {
 		"| generation at the loss | $gen |" \
 		"| latest backup | generation $bgen, $((tloss - btaken))s before the loss |" \
 		"| RPO | $((gen - bgen)) pushes, $((tloss - btaken))s (bound: backup_interval = 2m) |" \
+		"| detected (gitdb_repos_lost > 0; the alert fires 2m later) | ${tdetect:+$((tdetect - tloss))}s after the loss |" \
 		"| RTO: gitdb-admin restore --rebuild | $((tdone - t0))s |" \
 		"| RTO: three replicas applied | ${tall:+$((tall - t0))}s |"
 	finish restore

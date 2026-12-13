@@ -91,6 +91,15 @@ func (s *nodeStore) HeldReplicas(ctx context.Context) ([]transport.RepoID, error
 	return out, err
 }
 
+func (s *nodeStore) SetReplicasLost(ctx context.Context, missing []transport.RepoID) error {
+	ids := make([]int64, len(missing))
+	for i, r := range missing {
+		ids[i] = int64(r)
+	}
+	_, err := s.q.SetReplicasLost(ctx, db.SetReplicasLostParams{Missing: ids, NodeID: s.id})
+	return err
+}
+
 func (s *nodeStore) CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error) {
 	n, err := s.q.CASAppliedGeneration(ctx, db.CASAppliedGenerationParams{
 		RepoID: int64(repo), NodeID: s.id, FromGeneration: int64(from), ToGeneration: int64(to)})

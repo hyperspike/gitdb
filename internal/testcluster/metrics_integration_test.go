@@ -132,7 +132,7 @@ func TestClusterStatus(t *testing.T) {
 		return s
 	}
 	s := status()
-	if s.BelowQuorum != 0 || s.BehindMaxAge != 0 || len(s.Nodes) != 3 || s.MaintenanceDue != 0 {
+	if s.BelowQuorum != 0 || s.BehindMaxAge != 0 || len(s.Nodes) != 3 || s.MaintenanceDue != 0 || s.Lost != 0 {
 		t.Fatalf("healthy cluster: %+v", s)
 	}
 	// Two stale heartbeats leave one live replica, under Q=2.
@@ -165,6 +165,19 @@ func TestClusterStatus(t *testing.T) {
 		if stale := n.ID != "n1"; stale != (n.HeartbeatAge > 50*time.Minute) {
 			t.Errorf("node %s heartbeat age %v", n.ID, n.HeartbeatAge)
 		}
+	}
+	// Every replica stamped missing from disk: the repo is lost. One back is enough.
+	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE replicas SET lost_at = now() WHERE repo_id = $1`, int64(repo)); err != nil {
+		t.Fatal(err)
+	}
+	if s = status(); s.Lost != 1 {
+		t.Errorf("lost = %d with every replica stamped, want 1", s.Lost)
+	}
+	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE replicas SET lost_at = NULL WHERE repo_id = $1 AND node_id = 'n1'`, int64(repo)); err != nil {
+		t.Fatal(err)
+	}
+	if s = status(); s.Lost != 0 {
+		t.Errorf("lost = %d with one replica back, want 0", s.Lost)
 	}
 	if len(s.Standbys) != 0 || s.Archive != nil {
 		t.Errorf("standbys or archiving on a lone test PostgreSQL: %+v, %+v", s.Standbys, s.Archive)

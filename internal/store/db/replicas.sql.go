@@ -223,3 +223,24 @@ func (q *Queries) RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapsho
 	}
 	return items, nil
 }
+
+const setReplicasLost = `-- name: SetReplicasLost :execrows
+UPDATE replicas
+   SET lost_at = CASE WHEN repo_id = ANY($1::bigint[]) THEN coalesce(lost_at, now()) END
+ WHERE node_id = $2 AND (lost_at IS NOT NULL OR repo_id = ANY($1::bigint[]))
+`
+
+type SetReplicasLostParams struct {
+	Missing []int64
+	NodeID  string
+}
+
+// Stamps this node's replicas in missing as lost (keeping the first stamp) and clears the
+// stamp on the others: the node's periodic disk check (migration 0021).
+func (q *Queries) SetReplicasLost(ctx context.Context, arg SetReplicasLostParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setReplicasLost, arg.Missing, arg.NodeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

@@ -12,6 +12,7 @@ var Defaults = map[string]string{
 	"reconciler_lock_poll":       "5s",
 	"replace_concurrency":        "4",
 	"incoming_sweep_interval":    "5m",
+	"replica_check_interval":     "1m",
 	"txn_ttl":                    "1h",
 	"heartbeat_interval":         "5s",
 	"heartbeat_ttl":              "30s",
@@ -193,6 +194,9 @@ type Node struct {
 
 	HeartbeatInterval     Duration `key:"heartbeat_interval" design:"heartbeat_interval"`
 	IncomingSweepInterval Duration `key:"incoming_sweep_interval" design:"incoming_sweep_interval"`
+	// ReplicaCheckInterval is how often the node checks that its replicas are on disk and
+	// stamps the missing ones lost (alert GitDBRepoReplicasLost).
+	ReplicaCheckInterval  Duration `key:"replica_check_interval" design:"replica_check_interval"`
 	ControlRPCTimeout     Duration `key:"control_rpc_timeout" design:"control_rpc_timeout"`
 	ReconnectMax          Duration `key:"node_reconnect_backoff_max" design:"node_reconnect_backoff_max"`
 	PrepareWorkersPerDisk int      `key:"prepare_workers_per_disk" design:"prepare_workers_per_disk"`

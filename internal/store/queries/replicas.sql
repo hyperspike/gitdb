@@ -42,3 +42,10 @@ SELECT rp.applied_generation, p.generation
 SELECT repo_id FROM replicas
  WHERE node_id = @node_id AND applied_generation > 0 AND state <> 'removing'
  ORDER BY repo_id;
+
+-- name: SetReplicasLost :execrows
+-- Stamps this node's replicas in missing as lost (keeping the first stamp) and clears the
+-- stamp on the others: the node's periodic disk check (migration 0021).
+UPDATE replicas
+   SET lost_at = CASE WHEN repo_id = ANY(@missing::bigint[]) THEN coalesce(lost_at, now()) END
+ WHERE node_id = @node_id AND (lost_at IS NOT NULL OR repo_id = ANY(@missing::bigint[]));

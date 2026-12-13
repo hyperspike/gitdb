@@ -190,6 +190,14 @@ func TestRestoreRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Each node's replica check stamps its replica lost, and the reconciler's status loop
+	// counts the repo: alert GitDBRepoReplicasLost.
+	tick(t, c, 15*time.Second, "the repo counted lost", func() bool {
+		return c.ReconcilerMetric(0, "gitdb_repos_lost") == 1
+	})
+	if n := c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1 AND lost_at IS NOT NULL`, int64(repo)); n != 3 {
+		t.Fatalf("%d replicas stamped lost, want 3", n)
+	}
 
 	p, err := rs.PlanRestore(tctx(t), repo, 0, true)
 	if err != nil {
@@ -212,6 +220,10 @@ func TestRestoreRebuild(t *testing.T) {
 	if st.State != "done" || st.Generation != 4 {
 		t.Fatalf("rebuild: %+v", st)
 	}
+	if n := c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1 AND lost_at IS NOT NULL`, int64(repo)); n != 0 {
+		t.Fatalf("%d replicas still stamped lost after the rebuild", n)
+	}
+	tick(t, c, 15*time.Second, "the lost count cleared", func() bool { return c.ReconcilerMetric(0, "gitdb_repos_lost") == 0 })
 	tick(t, c, time.Second, "every replica at the rebuild's generation", func() bool {
 		return c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1 AND applied_generation = 4`, int64(repo)) == 3
 	})

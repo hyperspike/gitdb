@@ -16,6 +16,7 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 	var (
 		st         reconciler.ClusterStatus
 		below, due int64
+		lost       int64
 		behindSecs float64
 	)
 	err := s.Pool.QueryRow(ctx, `SELECT
@@ -32,12 +33,16 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 		  (SELECT count(*) FROM replicas rp JOIN repos p ON p.id = rp.repo_id AND p.deleted_at IS NULL
 		     JOIN nodes n ON n.id = rp.node_id AND n.state = 'active'
 		    WHERE rp.state = 'healthy' AND rp.applied_generation > 0
-		      AND rp.maintained_at <= now() - $3::bigint * interval '1 microsecond')`,
-		quorum, alive.Microseconds(), maintEvery.Microseconds()).Scan(&below, &behindSecs, &due)
+		      AND rp.maintained_at <= now() - $3::bigint * interval '1 microsecond'),
+		  (SELECT count(*) FROM repos p
+		    WHERE p.deleted_at IS NULL AND p.generation > 0 AND p.tier = 'hot'
+		      AND NOT EXISTS (SELECT 1 FROM replicas rp JOIN nodes n ON n.id = rp.node_id AND n.state <> 'dead'
+		                       WHERE rp.repo_id = p.id AND rp.state = 'healthy' AND rp.lost_at IS NULL))`,
+		quorum, alive.Microseconds(), maintEvery.Microseconds()).Scan(&below, &behindSecs, &due, &lost)
 	if err != nil {
 		return st, err
 	}
-	st.BelowQuorum, st.MaintenanceDue = int(below), int(due)
+	st.BelowQuorum, st.MaintenanceDue, st.Lost = int(below), int(due), int(lost)
 	st.BehindMaxAge = time.Duration(behindSecs * float64(time.Second))
 
 	rows, err := s.Pool.Query(ctx, `SELECT id, state, extract(epoch FROM now() - last_heartbeat)::float8 FROM nodes ORDER BY id`)
