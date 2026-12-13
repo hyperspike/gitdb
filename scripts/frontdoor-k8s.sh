@@ -405,6 +405,7 @@ test_() {
 down() {
 	docker rm -f "$CLIENT" "$FRR" >/dev/null 2>&1 || true
 	minikube delete -p "$PROFILE"
+	docker network rm "$NET" >/dev/null 2>&1 || true # minikube leaves a --network it was given
 }
 
 case ${1:-} in
