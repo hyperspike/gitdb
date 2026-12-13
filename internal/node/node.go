@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -67,6 +69,9 @@ type Peers interface {
 
 // Config configures a Node.
 type Config struct {
+	// OnScan, when set, is told each push's secret scan: its duration, skip reason ("" when
+	// it ran to the end) and finding count, for the metrics (design §13).
+	OnScan  func(took time.Duration, skipped string, findings int)
 	ID      transport.NodeID
 	DataDir string
 	Git     *gitexec.Runner
@@ -134,6 +139,24 @@ func New(cfg Config) (*Node, error) {
 
 // Load reports the node's advisory load for heartbeats (design §7.1).
 func (n *Node) Load() (active, queued int32) { return n.activeUploads.Load(), n.waiting.Load() }
+
+// QuarantineBytes is the size of incoming/: every txn's quarantined pack and record, and
+// restore tests' scratch repos (design §13). Files that vanish during the walk are skipped.
+func (n *Node) QuarantineBytes() int64 {
+	var total int64
+	_ = filepath.WalkDir(n.incoming, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // a txn finished under us
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
 
 // RepoDir is where a repo lives: repos/<repo_id % 256 as two hex digits>/<repo_id>.git.
 func (n *Node) RepoDir(repo transport.RepoID) string {

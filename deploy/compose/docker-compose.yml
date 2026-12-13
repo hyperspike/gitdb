@@ -292,6 +292,30 @@ services:
     depends_on:
       s3-users: {condition: service_completed_successfully}
 
+  # Monitoring (M4.O1), opt-in: `docker compose --profile monitoring up -d`. Prometheus on
+  # :9091 with the production alert rules; Grafana on :3000 (anonymous admin) with the dashboards.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9091:9090"]
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    profiles: [monitoring]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./grafana/provisioning.yml:/etc/grafana/provisioning/datasources/gitdb.yml:ro
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/gitdb.yml:ro
+      - ../monitoring/dashboards:/var/lib/grafana/dashboards/gitdb:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus]
+
 volumes:
   etcd-data:
   pg1-data:

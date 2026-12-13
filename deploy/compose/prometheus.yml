@@ -1,0 +1,13 @@
+# Dev Prometheus for the compose cluster (`docker compose --profile monitoring up`, M4.O1). It
+# loads the production alert rules from deploy/monitoring.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files: [/etc/prometheus/alerts.yml]
+scrape_configs:
+  - job_name: gitdb-node
+    static_configs: [{targets: ["node1:9090", "node2:9090", "node3:9090"]}]
+  - job_name: gitdb-router
+    static_configs: [{targets: ["router:9090"]}]
+  - job_name: gitdb-reconciler
+    static_configs: [{targets: ["reconciler:9090"]}]

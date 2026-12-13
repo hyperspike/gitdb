@@ -128,7 +128,10 @@ func (r *Router) sshUploadPackV2(ctx context.Context, repo Repo, gitProtocol str
 			return nil // a bare flush: the client is done
 		}
 		hdr := transport.UploadPackHeader{Repo: repo.ID, GitProtocol: gitProtocol, MinGeneration: pin.gen}
-		if err := r.uploadPackOn(ctx, pin.node, hdr, bytes.NewReader(req), rw); err != nil {
+		start := r.cfg.Clock.Now()
+		err = r.uploadPackOn(ctx, pin.node, hdr, bytes.NewReader(req), rw)
+		r.observeRead("fetch", start, err)
+		if err != nil {
 			return err
 		}
 	}

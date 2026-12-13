@@ -17,6 +17,11 @@
 - [Secret scanning](ops/secret-scanning.md)
 - [Repository maintenance](ops/maintenance.md)
 - [Disk loss and write quorum](ops/disk-loss.md)
+- [Backup and restore](ops/backup-restore.md)
+- [PostgreSQL PITR](ops/pg-pitr.md)
+- [Erasure](ops/erasure.md)
+- [Monitoring](ops/monitoring.md)
+- [Runbooks](ops/runbooks.md)
 
 # Research
 

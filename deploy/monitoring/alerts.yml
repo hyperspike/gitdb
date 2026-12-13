@@ -1,0 +1,178 @@
+# Prometheus alerting rules for GitDB (M4.O1). Each alert names its runbook (M4.O2) in
+# docs/ops/runbooks.md. The reconciler's gauges come from the leader only; followers export
+# nothing for them, so `max` over instances reads the leader.
+#
+# Check with `make monitoring-check` (promtool check rules + promtool test rules).
+groups:
+  - name: gitdb-durability
+    rules:
+      - alert: GitDBReposBelowQuorum
+        expr: max(gitdb_repos_below_quorum) > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} repos have fewer healthy replicas on live nodes than the write quorum"
+          description: Pushes to them fail until the reconciler places replacements or a node returns.
+          runbook: docs/ops/runbooks.md#gitdbreposbelowquorum
+
+      - alert: GitDBReplicasBehind
+        expr: max(gitdb_replicas_behind_max_age_seconds) > 600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: A replica has been behind for {{ $value | humanizeDuration }}
+          description: Heal should catch replicas up within seconds; a replica stuck behind is not counted toward quorum for new pushes.
+          runbook: docs/ops/runbooks.md#gitdbreplicasbehind
+
+      - alert: GitDBBackupRPO
+        # Twice backup_interval (1h): a change this old is in no backup (design §9.2, F21, F32).
+        expr: max(gitdb_backup_oldest_unbacked_seconds) > 7200
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: The oldest unbacked change is {{ $value | humanizeDuration }} old
+          description: Losing every replica of an affected repo now loses more than the RPO.
+          runbook: docs/ops/runbooks.md#gitdbbackuprpo
+
+      - alert: GitDBRestoreTestFailed
+        expr: sum(increase(gitdb_restore_tests_total{result="failed"}[1d])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: A daily restore test failed
+          description: A sampled backup could not be restored and verified; backups may not be usable.
+          runbook: docs/ops/runbooks.md#gitdbrestoretestfailed
+
+      - alert: GitDBKEKErrors
+        expr: sum by (op) (increase(gitdb_kek_errors_total[15m])) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "KEK store {{ $labels.op }} failures"
+          description: Backups and restores wait while the KEK store fails (F32).
+          runbook: docs/ops/runbooks.md#gitdbkekerrors
+
+  - name: gitdb-serving
+    rules:
+      - alert: GitDBReadFreshnessViolations
+        expr: sum(increase(gitdb_read_freshness_violations_total[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: Reads were served by replicas behind the repo's generation
+          description: After read_wait no current replica answered; clients saw stale refs (design §6).
+          runbook: docs/ops/runbooks.md#gitdbreadfreshnessviolations
+
+      - alert: GitDBAdmissionErrors
+        expr: sum(rate(gitdb_tee_admission_rejections_total[5m])) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Routers are refusing pushes for lack of tee buffer
+          description: tee_buffer_budget is exhausted for longer than admission_wait; slow replicas or a push surge (design §5.2).
+          runbook: docs/ops/runbooks.md#gitdbadmissionerrors
+
+      - alert: GitDBPushFailures
+        expr: |
+          sum(rate(gitdb_pushes_total{outcome=~"no_quorum|prepare_failed|promote_failed|commit_failed|hooks_unavailable"}[10m]))
+            / sum(rate(gitdb_pushes_total[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of pushes fail for server-side reasons"
+          runbook: docs/ops/runbooks.md#gitdbpushfailures
+
+  - name: gitdb-nodes
+    rules:
+      - alert: GitDBNodeHeartbeatStale
+        # heartbeat_ttl is 30s; past it the node counts as down for placement and quorum.
+        expr: max by (node_id) (gitdb_node_heartbeat_age_seconds) > 30
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Node {{ $labels.node_id }} last heartbeat {{ $value | humanizeDuration }} ago"
+          runbook: docs/ops/runbooks.md#gitdbnodeheartbeatstale
+
+      - alert: GitDBNodeDead
+        expr: max(gitdb_nodes{state="dead"}) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} nodes are marked dead"
+          description: The reconciler is re-replicating their repos; remove or replace the node.
+          runbook: docs/ops/runbooks.md#gitdbnodedead
+
+      - alert: GitDBNodeIdentityViolation
+        expr: sum by (instance) (increase(gitdb_node_identity_violations_total[10m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "A node wrote as another node's login ({{ $labels.instance }})"
+          description: Row-level security refused it (F35). A credential is misassigned or stolen.
+          runbook: docs/ops/runbooks.md#gitdbnodeidentityviolation
+
+      - alert: GitDBMaintenanceBacklog
+        expr: max(gitdb_maintenance_due_replicas) > 0
+        for: 1d
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} replicas have been overdue for weekly maintenance for a day"
+          runbook: docs/ops/runbooks.md#gitdbmaintenancebacklog
+
+  - name: gitdb-control-plane
+    rules:
+      - alert: GitDBNoReconcilerLeader
+        expr: sum(gitdb_reconciler_leader) == 0 or absent(gitdb_reconciler_leader)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: No reconciler holds the advisory lock
+          description: Healing, placement, backups and erasure have stopped.
+          runbook: docs/ops/runbooks.md#gitdbnoreconcilerleader
+
+      - alert: GitDBReconcilerLoopStale
+        # The slowest regular loops run hourly; a loop that hasn't succeeded in 3h is stuck.
+        expr: time() - max by (loop) (gitdb_reconciler_loop_last_success_timestamp_seconds) > 10800
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Reconciler loop {{ $labels.loop }} hasn't succeeded for {{ $value | humanizeDuration }}"
+          runbook: docs/ops/runbooks.md#gitdbreconcilerloopstale
+
+      - alert: GitDBPGReplicationLag
+        expr: max by (standby) (gitdb_pg_replication_lag_seconds) > 30
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "PostgreSQL standby {{ $labels.standby }} is {{ $value | humanizeDuration }} behind"
+          description: A failover now would lose the unreplayed commits' ref updates (design §4).
+          runbook: docs/ops/runbooks.md#gitdbpgreplicationlag
+
+      - alert: GitDBPGNoStandby
+        expr: max(gitdb_pg_standbys) == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: The PostgreSQL primary has no streaming standby
+          runbook: docs/ops/runbooks.md#gitdbpgnostandby
+
+  - name: gitdb-security
+    rules:
+      - alert: GitDBCertExpiringSoon
+        expr: 0 < (min by (instance, cert) (gitdb_tls_cert_expiry_timestamp_seconds) - time()) < 14 * 86400
+        labels: {severity: warning}
+        annotations:
+          summary: "The {{ $labels.cert }} certificate on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+          runbook: docs/ops/runbooks.md#gitdbcertexpiringsoon
+
+      - alert: GitDBCertExpired
+        # 0 is a file that can't be read or parsed.
+        expr: min by (instance, cert) (gitdb_tls_cert_expiry_timestamp_seconds) - time() < 2 * 86400
+        labels: {severity: critical}
+        annotations:
+          summary: "The {{ $labels.cert }} certificate on {{ $labels.instance }} is expired, unreadable or expires within two days"
+          runbook: docs/ops/runbooks.md#gitdbcertexpiringsoon
+
+      - alert: GitDBOpenSecretFindings
+        expr: sum(max by (state) (gitdb_secret_findings{state=~"open|bypassed"})) > 0
+        for: 1d
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value }} secret findings have been open for a day"
+          runbook: docs/ops/runbooks.md#gitdbopensecretfindings

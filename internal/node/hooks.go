@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/policyhook"
@@ -84,8 +85,12 @@ func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transpo
 			}
 		}
 		src := &scanSource{git: n.cfg.Git, repo: repoDir, q: q, tips: tips, exclude: hexAll(req.KnownTips)}
+		start := time.Now()
 		sres, err := n.cfg.Scanner.Scan(ctx, src)
 		src.close()
+		if err == nil && n.cfg.OnScan != nil {
+			n.cfg.OnScan(time.Since(start), sres.Skipped, len(sres.Findings))
+		}
 		if err != nil {
 			return transport.HookResult{}, fmt.Errorf("node: secret scan: %w", err)
 		}

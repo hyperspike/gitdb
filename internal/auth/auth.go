@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jonboulle/clockwork"
@@ -110,7 +111,13 @@ type Authenticator struct {
 	issuers  map[string]issuerEntry
 	policies map[int64]policyEntry
 	touched  map[int64]time.Time
+
+	// Token cache hits and misses, for the identity dashboard.
+	hits, misses atomic.Int64
 }
+
+// CacheStats reports token-cache hits and misses so far.
+func (a *Authenticator) CacheStats() (hits, misses int64) { return a.hits.Load(), a.misses.Load() }
 
 type authEntry struct {
 	p   *Principal // nil caches a failed lookup
@@ -160,6 +167,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 	e, hit := a.cache[key]
 	a.mu.Unlock()
 	if !hit || now.After(e.exp) {
+		a.misses.Add(1)
 		var err error
 		if e, err = a.lookup(ctx, lookup, "token", now); err != nil {
 			return nil, err
@@ -168,6 +176,8 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 			e.p.Method = "oidc_session" // a gitdb login session, as ref_log records it
 		}
 		a.store1(key, e, now)
+	} else {
+		a.hits.Add(1)
 	}
 	return a.use(ctx, e, now)
 }
@@ -242,7 +252,12 @@ type Authorizer struct {
 
 	mu    sync.Mutex
 	cache map[[3]int64]roleEntry
+
+	hits, misses atomic.Int64
 }
+
+// CacheStats reports role-cache hits and misses so far.
+func (z *Authorizer) CacheStats() (hits, misses int64) { return z.hits.Load(), z.misses.Load() }
 
 type roleEntry struct {
 	role Role
@@ -272,8 +287,10 @@ func (z *Authorizer) Role(ctx context.Context, org, repo int64, publicRead bool,
 	e, hit := z.cache[key]
 	z.mu.Unlock()
 	if hit && now.Before(e.exp) {
+		z.hits.Add(1)
 		return p.CapScope(repo, e.role), nil
 	}
+	z.misses.Add(1)
 	role, err := z.store.EffectiveRole(ctx, org, repo, p)
 	if err != nil {
 		return NoAccess, err

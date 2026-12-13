@@ -66,6 +66,9 @@ type metrics struct {
 	freshness prometheus.Counter
 	pushes    *prometheus.CounterVec
 	phase     *prometheus.HistogramVec
+	reads     *prometheus.CounterVec
+	readTime  *prometheus.HistogramVec
+	retries   prometheus.Counter
 }
 
 // New returns a Router.
@@ -87,9 +90,16 @@ func New(cfg Config) *Router {
 		phase: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "gitdb_push_phase_seconds",
 			Help:    "Time spent in each write-path phase (design §5.1).",
 			Buckets: prometheus.ExponentialBuckets(0.001, 2, 18)}, []string{"phase"}),
+		reads: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_reads_total",
+			Help: "upload-pack exchanges by kind (advertise, fetch) and outcome (ok, unavailable, error)."}, []string{"kind", "outcome"}),
+		readTime: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "gitdb_read_seconds",
+			Help:    "upload-pack exchange duration, replica choice included (design §6).",
+			Buckets: prometheus.ExponentialBuckets(0.001, 2, 18)}, []string{"kind"}),
+		retries: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_read_replica_retries_total",
+			Help: "Reads moved to another replica because the first could not be opened (M2.L2)."}),
 	}
 	if cfg.Registerer != nil {
-		cfg.Registerer.MustRegister(r.m.freshness, r.m.pushes, r.m.phase, r.br.transitions, r.br.open)
+		cfg.Registerer.MustRegister(r.m.freshness, r.m.pushes, r.m.phase, r.m.reads, r.m.readTime, r.m.retries, r.br.transitions, r.br.open)
 		if t := cfg.Tee; t != nil {
 			cfg.Registerer.MustRegister(
 				prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_tee_buffer_bytes_in_use",
@@ -97,7 +107,16 @@ func New(cfg Config) *Router {
 					func() float64 { return float64(t.Budget().InUse()) }),
 				prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_tee_chunks_outstanding",
 					Help: "Tee chunks taken from the pool and not yet returned."},
-					func() float64 { return float64(t.Pool().Outstanding()) }))
+					func() float64 { return float64(t.Pool().Outstanding()) }),
+				prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_tee_admissions_total",
+					Help: "Pushes given their first chunk of tee budget (design §5.1 step 3)."},
+					func() float64 { a, _, _ := t.Budget().Admissions(); return float64(a) }),
+				prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_tee_admission_rejections_total",
+					Help: "Pushes refused after waiting admission_wait for budget: the admission-error alert."},
+					func() float64 { _, r, _ := t.Budget().Admissions(); return float64(r) }),
+				prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_tee_admission_wait_seconds_total",
+					Help: "Time admitted pushes waited for their first chunk; over gitdb_tee_admissions_total, the mean admission wait."},
+					func() float64 { _, _, w := t.Budget().Admissions(); return w.Seconds() }))
 		}
 	}
 	return r

@@ -109,7 +109,12 @@ func (r *Router) uploadPack(ctx context.Context, repo Repo, gitProtocol string, 
 // uploadPackAny runs one upload-pack exchange on a replica it picks, moving to another if the
 // first can't be opened, and returns the replica and generation it used. hdr's Repo and
 // MinGeneration are filled in.
-func (r *Router) uploadPackAny(ctx context.Context, repo Repo, hdr transport.UploadPackHeader, in io.Reader, out io.Writer) (pinned, error) {
+func (r *Router) uploadPackAny(ctx context.Context, repo Repo, hdr transport.UploadPackHeader, in io.Reader, out io.Writer) (p pinned, err error) {
+	kind, start := "fetch", r.cfg.Clock.Now()
+	if hdr.AdvertiseRefs {
+		kind = "advertise"
+	}
+	defer func() { r.observeRead(kind, start, err) }()
 	skip := map[transport.NodeID]bool{}
 	for {
 		node, gen, err := r.pickReplica(ctx, repo, skip)
@@ -124,6 +129,7 @@ func (r *Router) uploadPackAny(ctx context.Context, repo Repo, hdr transport.Upl
 		if errors.Is(err, errOpen) && countsAgainstNode(err) && ctx.Err() == nil {
 			r.cfg.Log.WarnContext(ctx, "read failed to open on a replica; trying another", "node", node, "err", err)
 			skip[node] = true
+			r.m.retries.Inc()
 			continue
 		}
 		return pinned{node: node, gen: gen}, err
@@ -170,4 +176,17 @@ func (r *Router) uploadPackOn(ctx context.Context, node transport.NodeID, hdr tr
 		cerr = werr
 	}
 	return cerr
+}
+
+// observeRead records one upload-pack exchange for the read-path metrics.
+func (r *Router) observeRead(kind string, start time.Time, err error) {
+	outcome := "ok"
+	switch {
+	case errors.Is(err, transport.ErrUnavailable) || errors.Is(err, errNoReplica):
+		outcome = "unavailable"
+	case err != nil:
+		outcome = "error"
+	}
+	r.m.reads.WithLabelValues(kind, outcome).Inc()
+	r.m.readTime.WithLabelValues(kind).Observe(r.cfg.Clock.Since(start).Seconds())
 }

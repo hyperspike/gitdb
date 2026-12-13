@@ -149,6 +149,7 @@ func common(ctx context.Context, g *errgroup.Group, service, instance string, c 
 		defer cancel()
 		return shutdown(sctx)
 	})
+	registerCertExpiry(d.Registry, map[string]string{"mtls": c.TLS.CertFile, "ca": c.TLS.CAFile})
 	g.Go(func() error { return serveHTTP(ctx, d, c.Telemetry.MetricsAddr, h) })
 	g.Go(func() error { return servePprof(ctx, c.Telemetry.PprofAddr) })
 	return nil

@@ -46,6 +46,7 @@ type Store interface {
 	BackupStore
 	RestoreStore
 	ErasureStore
+	StatusStore
 }
 
 // Placement is a new healing replica.
@@ -161,6 +162,8 @@ type metrics struct {
 	erasures      *prometheus.CounterVec
 	expired       prometheus.Counter
 	swept         prometheus.Counter
+	status        statusMetrics
+	kekErrors     *prometheus.CounterVec
 }
 
 // New returns a Reconciler.
@@ -246,6 +249,16 @@ func New(cfg Config) *Reconciler {
 		m.restores, m.restoreTests, m.erasures, m.expired, m.swept} {
 		_ = f.Register(c)
 	}
+	m.status = newStatusMetrics()
+	for _, c := range m.status.collectors() {
+		_ = f.Register(c)
+	}
+	m.kekErrors = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_kek_errors_total",
+		Help: "KEK store failures by operation (get, wrap, unwrap, rotate, destroy): F32, or a misconfigured store."}, []string{"op"})
+	_ = f.Register(m.kekErrors)
+	if cfg.OrgKEKs != nil {
+		cfg.OrgKEKs = countingKEKs{OrgKEKs: cfg.OrgKEKs, errs: m.kekErrors}
+	}
 	return &Reconciler{cfg: cfg, m: m}
 }
 
@@ -263,6 +276,7 @@ func (r *Reconciler) Loops() []Loop {
 		{Name: "heal", Interval: healEvery, Run: r.Heal},
 		{Name: "replace", Interval: healEvery, Run: r.Replace},
 		{Name: "mark-dead", Interval: max(r.cfg.HeartbeatTTL/2, time.Second), Run: r.MarkDead},
+		{Name: "status", Interval: 15 * time.Second, Run: r.Status},
 		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
 	}
 	rescanEvery := r.cfg.RescanInterval

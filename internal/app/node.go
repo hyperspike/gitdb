@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/credentials"
 
@@ -162,6 +163,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			Peers: peers{reg: reg}, Policy: policy, Scanner: scanner,
 			Maint:   node.MaintConfig{Workers: cfg.MaintWorkersPerDisk, PruneGrace: cfg.PruneGrace.D(), Clock: d.Clock},
 			Objects: objects,
+			OnScan:  scanMetrics(d.Registry),
 		})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()
@@ -170,6 +172,16 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		v := git.Version()
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
 		d.Handler, load, sweep, recoverRepos, maintLoop, checkDisk = n, n.Load, n.SweepIncoming, n.Recover, n.RunMaintenanceLoop, n.CheckDisk
+		d.Registry.MustRegister(
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_quarantine_bytes",
+				Help: "Bytes in incoming/: quarantined packs of txns not yet promoted or swept (design §13)."},
+				func() float64 { return float64(n.QuarantineBytes()) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_prepare_queue_depth",
+				Help: "Prepares and restores waiting for a prepare worker: the node's bulk queue."},
+				func() float64 { _, q := n.Load(); return float64(q) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_upload_packs_active",
+				Help: "Clones and fetches the node is serving."},
+				func() float64 { a, _ := n.Load(); return float64(a) }))
 	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 
@@ -277,4 +289,23 @@ func newScanner(cfg config.Node, log *slog.Logger) (*scan.Scanner, error) {
 		MaxBlob: int64(cfg.SecretScanMaxBlob), MaxPaths: cfg.SecretScanMaxPaths, MaxLines: cfg.SecretScanMaxLines,
 		Budget: cfg.SecretScanBudget.D(),
 	}}, nil
+}
+
+// scanMetrics records each push's secret scan (design §13: duration, skips, findings).
+func scanMetrics(reg prometheus.Registerer) func(time.Duration, string, int) {
+	took := prometheus.NewHistogram(prometheus.HistogramOpts{Name: "gitdb_secret_scan_seconds",
+		Help:    "Secret scan of a push's new blobs, up to secret_scan_budget.",
+		Buckets: prometheus.ExponentialBucketsRange(0.001, 30, 16)})
+	skips := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_secret_scan_skips_total",
+		Help: "Pushes whose scan stopped early, by reason; the reconciler rescans them (design §11.9)."}, []string{"reason"})
+	findings := prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_secret_scan_findings_total",
+		Help: "Findings in pushed blobs, before the protection level decides what they mean."})
+	reg.MustRegister(took, skips, findings)
+	return func(d time.Duration, skipped string, n int) {
+		took.Observe(d.Seconds())
+		if skipped != "" {
+			skips.WithLabelValues(skipped).Inc()
+		}
+		findings.Add(float64(n))
+	}
 }

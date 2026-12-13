@@ -1,0 +1,117 @@
+package reconciler
+
+import (
+	"context"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// ClusterStatus is the health PostgreSQL shows, for the alerts of M4.O1.
+type ClusterStatus struct {
+	// BelowQuorum counts live repos with fewer healthy replicas on live active nodes than
+	// the write quorum: their next push fails.
+	BelowQuorum int
+	// BehindMaxAge is how long the longest-lagging replica has been behind: the age of the
+	// first commit it hasn't applied.
+	BehindMaxAge time.Duration
+	// MaintenanceDue counts replicas whose weekly maintenance is overdue.
+	MaintenanceDue int
+	// Nodes is every node with its state and heartbeat age.
+	Nodes []NodeStatus
+	// Findings counts secret findings by state.
+	Findings map[string]int
+	// Standbys are the primary's streaming replicas. Lag is unknown (Visible false) unless
+	// the reconciler's login is in pg_read_all_stats.
+	Standbys []Standby
+}
+
+// Standby is one row of pg_stat_replication.
+type Standby struct {
+	Name     string
+	Visible  bool
+	Lag      time.Duration
+	LagBytes int64
+}
+
+// NodeStatus is one node's row.
+type NodeStatus struct {
+	ID           transport.NodeID
+	State        string
+	HeartbeatAge time.Duration
+}
+
+// StatusStore reads ClusterStatus.
+type StatusStore interface {
+	ClusterStatus(ctx context.Context, quorum int, alive, maintEvery time.Duration) (ClusterStatus, error)
+}
+
+type statusMetrics struct {
+	belowQuorum, behindAge, maintDue *prometheus.GaugeVec
+	heartbeat, nodes, findings       *prometheus.GaugeVec
+	standbys, pgLag, pgLagBytes      *prometheus.GaugeVec
+}
+
+func newStatusMetrics() statusMetrics {
+	g := func(name, help string, labels ...string) *prometheus.GaugeVec {
+		return prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: name, Help: help}, labels)
+	}
+	return statusMetrics{
+		belowQuorum: g("gitdb_repos_below_quorum", "Repos with fewer healthy replicas on live nodes than the write quorum: pushes to them fail."),
+		behindAge:   g("gitdb_replicas_behind_max_age_seconds", "How long the longest-lagging replica has been behind (since the first commit it hasn't applied)."),
+		maintDue:    g("gitdb_maintenance_due_replicas", "Replicas whose weekly maintenance is overdue: the maintenance queue depth."),
+		heartbeat:   g("gitdb_node_heartbeat_age_seconds", "Seconds since each node's last heartbeat.", "node_id"),
+		nodes:       g("gitdb_nodes", "Nodes by state.", "state"),
+		findings:    g("gitdb_secret_findings", "Secret findings by state (design §11.9).", "state"),
+		standbys:    g("gitdb_pg_standbys", "Streaming standbys attached to the PostgreSQL primary."),
+		pgLag:       g("gitdb_pg_replication_lag_seconds", "Replay lag of each standby (needs pg_read_all_stats).", "standby"),
+		pgLagBytes:  g("gitdb_pg_replication_lag_bytes", "WAL bytes each standby has yet to replay (needs pg_read_all_stats).", "standby"),
+	}
+}
+
+func (s statusMetrics) collectors() []prometheus.Collector {
+	return []prometheus.Collector{s.belowQuorum, s.behindAge, s.maintDue, s.heartbeat, s.nodes, s.findings,
+		s.standbys, s.pgLag, s.pgLagBytes}
+}
+
+// Status refreshes the cluster-health gauges from PostgreSQL.
+func (r *Reconciler) Status(ctx context.Context) error {
+	every := r.cfg.MaintenanceEvery
+	if every <= 0 {
+		every = 7 * 24 * time.Hour
+	}
+	st, err := r.cfg.Store.ClusterStatus(ctx, r.cfg.Quorum, r.cfg.HeartbeatTTL, every)
+	if err != nil {
+		return err
+	}
+	m := r.m.status
+	m.belowQuorum.WithLabelValues().Set(float64(st.BelowQuorum))
+	m.behindAge.WithLabelValues().Set(st.BehindMaxAge.Seconds())
+	m.maintDue.WithLabelValues().Set(float64(st.MaintenanceDue))
+	m.heartbeat.Reset()
+	states := map[string]int{"active": 0, "draining": 0, "dead": 0}
+	for _, n := range st.Nodes {
+		states[n.State]++
+		if n.State != "dead" {
+			m.heartbeat.WithLabelValues(string(n.ID)).Set(n.HeartbeatAge.Seconds())
+		}
+	}
+	for s, n := range states {
+		m.nodes.WithLabelValues(s).Set(float64(n))
+	}
+	for _, s := range []string{"blocked", "bypassed", "open", "resolved", "false_positive", "used_in_tests", "revoked"} {
+		m.findings.WithLabelValues(s).Set(float64(st.Findings[s]))
+	}
+	m.standbys.WithLabelValues().Set(float64(len(st.Standbys)))
+	m.pgLag.Reset()
+	m.pgLagBytes.Reset()
+	for _, sb := range st.Standbys {
+		if sb.Visible {
+			m.pgLag.WithLabelValues(sb.Name).Set(sb.Lag.Seconds())
+			m.pgLagBytes.WithLabelValues(sb.Name).Set(float64(sb.LagBytes))
+		}
+	}
+	return nil
+}

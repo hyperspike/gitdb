@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). D1, D2 and K1 wait on open question 6; O1–O3, X1, X2 and G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a repo with every replica lost, or a deleted repo, still open). O1 code-complete 2026-12-12 (metrics, 19 alerts, six dashboards, compose monitoring profile); D1, D2 and K1 wait on open question 6; O2, O3, X1, X2 and G1 not started · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -207,6 +207,41 @@ F27 and F28.
 - Every metric in design §13 exists, with consistent names (`gitdb_<service>_<thing>_<unit>`).
 - Alerts: repos below Q, replicas behind longer than X, backup age above the RPO target, restore-test failures, freshness violations, admission errors, heartbeats going stale, PG replication lag, and cert or host-key expiry.
 - Grafana dashboards: overview, write path by phase, read path, nodes, reconciler loops, identity (auth failures, cache hit rate).
+
+*As built (O1):* The operator's guide is [docs/ops/monitoring.md](../ops/monitoring.md). Each alert has an entry in [docs/ops/runbooks.md](../ops/runbooks.md), which O2 extends with the failure-mode procedures.
+- **Names.** Every metric is `gitdb_<thing>_<unit>`, and the service comes from the scrape's `job`, not from a name prefix. The names that shipped in M1–M3 (`gitdb_pushes_total`, `gitdb_replicas_behind`, …) were kept rather than renamed, since a rename would break any rules already built on them. `TestMetricsLintAndPresence` scrapes every service of a testcluster after a push, a backup and a status pass. It checks that each metric passes `promlint`, carries the `gitdb_` prefix, has no `path`, `ref` or `repo` label (§11.6), and that each service exports what design §13 and the alerts need.
+- **New metrics.**
+  - *Reconciler `status` loop*, every 15s, from PostgreSQL's clock:
+    - `gitdb_repos_below_quorum` counts healthy replicas on live active nodes.
+    - `gitdb_replicas_behind_max_age_seconds` is the age of the oldest commit a replica lacks.
+    - `gitdb_maintenance_due_replicas` is the maintenance queue depth.
+    - `gitdb_node_heartbeat_age_seconds{node_id}` and `gitdb_nodes{state}`.
+    - `gitdb_secret_findings{state}`.
+    - `gitdb_pg_standbys` and `gitdb_pg_replication_lag_{seconds,bytes}{standby}` come from `pg_stat_replication`. The lag needs `pg_read_all_stats`, which compose's bootstrap grants.
+  - *Router:*
+    - `gitdb_tee_admissions_total`, `gitdb_tee_admission_rejections_total` and `gitdb_tee_admission_wait_seconds_total`, kept by `tee.Budget`.
+    - `gitdb_reads_total{kind,outcome}`, `gitdb_read_seconds{kind}` and `gitdb_read_replica_retries_total`. SSH v2 command rounds on the pinned replica count as fetches.
+    - `gitdb_authn_cache_{hits,misses}_total` and `gitdb_authz_cache_{hits,misses}_total`.
+  - *Node:*
+    - `gitdb_node_quarantine_bytes`, a walk of `incoming/`.
+    - `gitdb_node_prepare_queue_depth` and `gitdb_node_upload_packs_active`.
+    - `gitdb_secret_scan_seconds`, `gitdb_secret_scan_skips_total{reason}` and `gitdb_secret_scan_findings_total`, through a `node.Config.OnScan` hook that keeps Prometheus out of the node package.
+    - `gitdb_grpc_server_control_duration_seconds{bulk_in_flight}` with `gitdb_grpc_server_bulk_streams`. The server interceptors count open bulk streams, and each control call records whether any were open when it started. That is the §10.2 transport criterion as a metric.
+  - *Reconciler:* `gitdb_kek_errors_total{op}`, from a counting wrapper around `OrgKEKs` (get, wrap, unwrap, rotate, destroy; `ErrNoKEK` isn't a failure).
+  - *Every service:* `gitdb_tls_cert_expiry_timestamp_seconds{cert}` for the mTLS cert, the CA bundle and the router's HTTPS cert. It reads the files on each scrape and reports 0 when one can't be read.
+  - *Not yet:* rehydrations wait for archiving.
+- **Alerts.** `deploy/monitoring/alerts.yml` has 19 rules:
+  - the nine the item names;
+  - plus dead nodes, node identity violations (F35), KEK errors, the server-side push failure ratio, maintenance backlog, no reconciler leader, a stale reconciler loop, no PostgreSQL standby, and open secret findings.
+
+  SSH host keys don't expire, so host-key "expiry" has no alert. Their rotation is an O2 runbook. `make monitoring-check` runs `promtool check rules` and `promtool test rules` on `alerts_test.yml`, which covers firing and not-firing cases for ten rules. `TestMonitoringReferencesExist` (in `internal/telemetry`) checks that every metric a rule or dashboard panel uses is defined in the code, and that every alert has a runbook link.
+- **Dashboards.** `deploy/monitoring/dashboards/` holds overview, write path, read path, nodes, reconciler and identity. They are Grafana JSON with a `datasource` variable.
+- **Compose.** `--profile monitoring` adds Prometheus (`:9091`, the production rules) and Grafana (`:3000`, the dashboards provisioned). On a rebuilt compose cluster after an e2e run:
+  - all five targets were up and all 19 rules evaluated healthy, with none firing;
+  - standby lag read 0.4ms for `pg1`;
+  - every panel query ran, and the ones that came back empty were counters with no events yet;
+  - stopping node3 fired GitDBNodeHeartbeatStale after about 2m20s (30s TTL, `for: 1m`, and the 15s scrape and evaluation intervals).
+- **Tests.** `TestClusterStatus` checks the status query directly: two stale heartbeats put a repo below Q=2, a rolled-back replica shows a ten-minute lag, and an aged `maintained_at` counts as due. Also `TestCertExpiry`.
 
 #### M4.O2 Runbooks
 

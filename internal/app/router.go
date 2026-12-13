@@ -153,6 +153,7 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	}
 	gitSrv := &http.Server{Handler: rt.handler, ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	if cfg.HTTPSCertFile != "" {
+		registerCertExpiry(d.Registry, map[string]string{"https": cfg.HTTPSCertFile})
 		cert, err := tls.LoadX509KeyPair(cfg.HTTPSCertFile, cfg.HTTPSKeyFile)
 		if err != nil {
 			closeListeners(gitLis, sshLis)
@@ -199,6 +200,20 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		Help: "Times the authz LISTEN connection (re)connected; each flushes the auth caches."})
 	if d.Registry != nil {
 		d.Registry.MustRegister(authzEvents, authzConnects)
+		cache := func(name, help string, stats func() (int64, int64), hit bool) prometheus.Collector {
+			return prometheus.NewCounterFunc(prometheus.CounterOpts{Name: name, Help: help}, func() float64 {
+				h, m := stats()
+				if hit {
+					return float64(h)
+				}
+				return float64(m)
+			})
+		}
+		d.Registry.MustRegister(
+			cache("gitdb_authn_cache_hits_total", "Token authentications answered from the cache.", rt.authn.CacheStats, true),
+			cache("gitdb_authn_cache_misses_total", "Token authentications that read PostgreSQL.", rt.authn.CacheStats, false),
+			cache("gitdb_authz_cache_hits_total", "Role checks answered from the cache.", rt.authz.CacheStats, true),
+			cache("gitdb_authz_cache_misses_total", "Role checks that called gitdb_effective_role.", rt.authz.CacheStats, false))
 	}
 	listener := &store.AuthzListener{Pool: pool, Log: log,
 		OnEvent: func(ev auth.AuthzEvent) {

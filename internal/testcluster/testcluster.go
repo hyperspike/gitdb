@@ -81,6 +81,7 @@ type Cluster struct {
 	metricsURLs []string
 	reconcilers []*proc
 	recMetrics  []string
+	nodeMetrics map[transport.NodeID]string
 	rings       []*keys.Ring
 	// routerCrashes counts crash failpoints fired in each router (by instance name).
 	routerCrashes map[string]int
@@ -317,9 +318,16 @@ func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 	if n.stub != nil {
 		handler = n.stub
 	}
+	nodeHTTP := listen(c.t, "127.0.0.1:0")
+	c.mu.Lock()
+	if c.nodeMetrics == nil {
+		c.nodeMetrics = map[transport.NodeID]string{}
+	}
+	c.nodeMetrics[id] = "http://" + nodeHTTP.Addr().String() + "/metrics"
+	c.mu.Unlock()
 	p, err := c.tryStart(func(ctx context.Context, ready func()) error {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
-			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: listen(c.t, "127.0.0.1:0"), Ready: ready},
+			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: nodeHTTP, Ready: ready},
 			Handler: handler, Control: ctl, Bulk: bulk,
 			Dialer: c.faults.Dialer(tgrpc.Dialer(tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()})),
 		})
@@ -746,4 +754,21 @@ func (c *Cluster) Ring(r int) *keys.Ring {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.rings[r]
+}
+
+// MetricsURLs returns every running service's /metrics URL, keyed by service and instance.
+func (c *Cluster) MetricsURLs() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]string{}
+	for i, u := range c.metricsURLs {
+		out[fmt.Sprintf("router/%d", i)] = u
+	}
+	for i, u := range c.recMetrics {
+		out[fmt.Sprintf("reconciler/%d", i)] = u
+	}
+	for id, u := range c.nodeMetrics {
+		out["node/"+string(id)] = u
+	}
+	return out
 }

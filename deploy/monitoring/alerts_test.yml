@@ -1,0 +1,111 @@
+# promtool unit tests for alerts.yml: run by `make monitoring-check`.
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: gitdb_repos_below_quorum{instance="rc1"}
+        values: 0 0 1 1 1 1 1
+      - series: gitdb_replicas_behind_max_age_seconds{instance="rc1"}
+        values: 0 700x10
+      - series: gitdb_backup_oldest_unbacked_seconds{instance="rc1"}
+        values: 3600 7300x15
+      - series: gitdb_restore_tests_total{instance="rc1", result="failed"}
+        values: 0 0 1 1
+      - series: gitdb_node_heartbeat_age_seconds{instance="rc1", node_id="n2"}
+        values: 5 60 120 180
+      - series: gitdb_reconciler_leader{instance="rc1"}
+        values: 1x10
+      - series: gitdb_reconciler_leader{instance="rc2"}
+        values: 0x10
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GitDBReposBelowQuorum
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GitDBReposBelowQuorum
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: 1 repos have fewer healthy replicas on live nodes than the write quorum
+              description: Pushes to them fail until the reconciler places replacements or a node returns.
+              runbook: docs/ops/runbooks.md#gitdbreposbelowquorum
+      - eval_time: 3m
+        alertname: GitDBReplicasBehind
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: GitDBReplicasBehind
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A replica has been behind for 11m 40s
+              description: Heal should catch replicas up within seconds; a replica stuck behind is not counted toward quorum for new pushes.
+              runbook: docs/ops/runbooks.md#gitdbreplicasbehind
+      - eval_time: 12m
+        alertname: GitDBBackupRPO
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The oldest unbacked change is 2h 1m 40s old
+              description: Losing every replica of an affected repo now loses more than the RPO.
+              runbook: docs/ops/runbooks.md#gitdbbackuprpo
+      - eval_time: 3m
+        alertname: GitDBRestoreTestFailed
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: A daily restore test failed
+              description: A sampled backup could not be restored and verified; backups may not be usable.
+              runbook: docs/ops/runbooks.md#gitdbrestoretestfailed
+      - eval_time: 3m
+        alertname: GitDBNodeHeartbeatStale
+        exp_alerts:
+          - exp_labels: {severity: warning, node_id: n2}
+            exp_annotations:
+              summary: Node n2 last heartbeat 3m 0s ago
+              runbook: docs/ops/runbooks.md#gitdbnodeheartbeatstale
+      - eval_time: 5m
+        alertname: GitDBNoReconcilerLeader
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: gitdb_reconciler_leader{instance="rc1"}
+        values: 0x5
+      - series: gitdb_tls_cert_expiry_timestamp_seconds{instance="r1", cert="mtls"}
+        values: 604800x5
+      - series: gitdb_tls_cert_expiry_timestamp_seconds{instance="r1", cert="https"}
+        values: 0x5
+      - series: gitdb_tee_admission_rejections_total{instance="r1"}
+        values: 0+3x15
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GitDBNoReconcilerLeader
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: No reconciler holds the advisory lock
+              description: Healing, placement, backups and erasure have stopped.
+              runbook: docs/ops/runbooks.md#gitdbnoreconcilerleader
+      - eval_time: 1m
+        alertname: GitDBCertExpiringSoon
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: r1, cert: mtls}
+            exp_annotations:
+              summary: The mtls certificate on r1 expires in 6d 23h 59m 0s
+              runbook: docs/ops/runbooks.md#gitdbcertexpiringsoon
+      - eval_time: 1m
+        alertname: GitDBCertExpired
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: r1, cert: https}
+            exp_annotations:
+              summary: The https certificate on r1 is expired, unreadable or expires within two days
+              runbook: docs/ops/runbooks.md#gitdbcertexpiringsoon
+      - eval_time: 12m
+        alertname: GitDBAdmissionErrors
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Routers are refusing pushes for lack of tee buffer
+              description: tee_buffer_budget is exhausted for longer than admission_wait; slow replicas or a push surge (design §5.2).
+              runbook: docs/ops/runbooks.md#gitdbadmissionerrors

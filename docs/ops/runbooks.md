@@ -1,0 +1,124 @@
+# Runbooks
+
+There is one entry per alert in `deploy/monitoring/alerts.yml` ([Monitoring](monitoring.md)). Each says what the alert means, what to look at first, and what to do. The procedures they point to are in the other operating pages.
+
+## GitDBReposBelowQuorum
+
+**Meaning.** At least one repo has fewer healthy replicas on live, active nodes than `write_quorum`. Pushes to it fail with "no quorum". Reads keep working while any current replica is up.
+
+**Look at.** The Nodes dashboard: which nodes have stale heartbeats or are dead. `gitdb_replicas_behind` and the heal results on the Reconciler dashboard.
+
+**Act.**
+- If a node is down, bring it back. Its replicas heal, and the alert clears.
+- If the node can't come back soon, `gitdb-admin node dead <id>`. The reconciler then places replacements without waiting for `dead_after`, under-replicated repos first.
+- If its disk is lost, follow [Disk loss](disk-loss.md).
+
+## GitDBReplicasBehind
+
+**Meaning.** A replica has been missing a committed generation for over 10 minutes. Heal normally catches a replica up within seconds of `heal_after`.
+
+**Look at.** The heal errors (`gitdb_reconciler_heals_total{result!="ok"}`) and the reconciler's logs for the repo and node ids. Check whether the node is up and has disk space.
+
+**Act.** Fix what heal reports: a full disk, an unreachable sibling, or a node that refuses its mTLS identity. If one replica is beyond repair, drain its node or mark it dead, and the reconciler replaces it.
+
+## GitDBBackupRPO
+
+**Meaning.** Some pushed change has been in no backup for over twice `backup_interval`. Losing every replica of that repo now would lose more than the RPO.
+
+**Look at.** The Reconciler dashboard: backup results by kind, KEK errors, and the `backup` loop's lag. Also check object storage reachability (F21) and the KEK store (F32).
+
+**Act.** Restore access to the object store or the KEK store. Backups catch up by themselves, oldest first. If one repo keeps failing, its `backup_jobs` row has `last_error`. See [Backup and restore](backup-restore.md).
+
+## GitDBRestoreTestFailed
+
+**Meaning.** The daily restore test of a sampled backup failed. The bundle may be corrupt or undecryptable, or the restore path may be broken.
+
+**Look at.** The reconciler's log for `restore test`, with the repo, generation and error.
+
+**Act.** Treat it as a backup failure until it is explained. Restore the same backup by hand with `gitdb-admin restore <id> --dry-run`, then for real into a scratch repo. If the bundle is bad, force a fresh full backup of that repo. See [Backup and restore](backup-restore.md).
+
+## GitDBKEKErrors
+
+**Meaning.** The KEK store (OpenBao/Vault Transit, KMS, or file) is failing. Backups and restores wait. The push and read paths are unaffected (F32).
+
+**Act.** Check the KEK store's health and the reconciler's credentials for it. If backups are falling behind, GitDBBackupRPO follows.
+
+## GitDBReadFreshnessViolations
+
+**Meaning.** A read waited `read_wait` and still found no replica at the repo's generation, so a client was served refs older than its last push (design §6).
+
+**Act.** Look for replicas behind, nodes down, or slow applies. This usually comes with GitDBReplicasBehind or a node problem, so fix that first.
+
+## GitDBAdmissionErrors
+
+**Meaning.** Routers refuse new pushes because `tee_buffer_budget` stays exhausted past `admission_wait`. Either replicas are slow to accept tee chunks, or a burst of large pushes arrived.
+
+**Look at.** The Write path dashboard: tee buffer in use, admission wait, and prepare p99. Also the Nodes dashboard's prepare queue depth.
+
+**Act.** If one node is slow, drain it. If load is simply high, add routers or raise `tee_buffer_budget`. A rejected push fails with a "retry later" error, so nothing is lost; the user pushes again.
+
+## GitDBPushFailures
+
+**Meaning.** Over 5% of pushes fail for server-side reasons (no quorum, prepare, promote, commit, or hooks unavailable). Client errors such as bad packs and rejected hooks don't count.
+
+**Act.** Check the Write path dashboard for the failing outcome, then the matching alert: quorum, nodes, or PostgreSQL.
+
+## GitDBNodeHeartbeatStale
+
+**Meaning.** A node hasn't written a heartbeat for over `heartbeat_ttl`. Routers and the reconciler treat it as down, so it counts toward neither quorum nor reads.
+
+**Act.** Check that the process is running, its PostgreSQL connectivity, and its logs. If it stays down for `dead_after`, the reconciler marks it dead and re-replicates.
+
+## GitDBNodeDead
+
+**Meaning.** A node is marked dead. The reconciler is replacing its replicas. A dead node can't rejoin under its id.
+
+**Act.** Watch the replicas-placed rate until GitDBReposBelowQuorum is clear. Decommission the machine, or wipe it and add it back under a new id.
+
+## GitDBNodeIdentityViolation
+
+**Meaning.** A node tried to change replicas rows that belong to another node, and row-level security refused it (F35). Either a node's database login is misassigned, or a credential is being misused.
+
+**Act.** Treat it as a security incident. Find the instance from the alert, compare its `node_id` and database login, and rotate that login's credentials.
+
+## GitDBMaintenanceBacklog
+
+**Meaning.** Replicas have been overdue for weekly maintenance for a day. Repack and prune are falling behind, so disk use and read latency will grow.
+
+**Act.** Check the `maintenance` loop's errors and the nodes' `maint_workers_per_disk`. See [Repository maintenance](maintenance.md).
+
+## GitDBNoReconcilerLeader
+
+**Meaning.** No reconciler holds the advisory lock. Healing, placement, backups, erasure and expiry have stopped. Pushes and reads continue.
+
+**Act.** Start a reconciler, or find out why the running ones can't reach PostgreSQL. Any instance takes the lock once one can.
+
+## GitDBReconcilerLoopStale
+
+**Meaning.** One reconciler loop hasn't finished a pass without error for 3 hours.
+
+**Act.** Read the reconciler's logs for that loop's error. The Reconciler dashboard shows its error rate and duration.
+
+## GitDBPGReplicationLag
+
+**Meaning.** A PostgreSQL standby is more than 30s behind in replay. A failover now loses the ref updates it hasn't replayed. Their packs are still on the nodes, and the [PITR](pg-pitr.md) procedure reconciles them.
+
+**Act.** Check the standby's I/O and network. With Patroni, `patronictl list` shows the lag.
+
+## GitDBPGNoStandby
+
+**Meaning.** The primary has no streaming standby, so losing it loses PostgreSQL until a restore.
+
+**Act.** Bring a standby back (with Patroni, reinitialise it). Until then the backups and WAL archive are the only copy. See [PostgreSQL PITR](pg-pitr.md).
+
+## GitDBCertExpiringSoon
+
+**Meaning.** A certificate a service loads (its mTLS certificate, the CA bundle, or the router's HTTPS certificate) expires soon. GitDBCertExpired covers one that expires within two days, has already expired, or can't be read.
+
+**Act.** Issue a new certificate and replace the file, then restart the service. The metric reads the file on every scrape, so the alert clears as soon as the file changes. When rotating the CA, deploy a bundle holding both the old and new CA first.
+
+## GitDBOpenSecretFindings
+
+**Meaning.** Secret findings have been open or bypassed for a day.
+
+**Act.** Triage them as [Secret scanning](secret-scanning.md) describes: rotate the credential, then resolve the finding or mark it a false positive.

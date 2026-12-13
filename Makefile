@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e dev soak maint-load pg-pitr-test failover tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e dev soak maint-load pg-pitr-test failover monitoring-check tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -102,3 +102,8 @@ diagrams-mermaid:
 ## diagrams-render: docs/**/*.drawio -> <name>.drawio.png (needs draw.io desktop; DRAWIO= to override)
 diagrams-render:
 	@scripts/render-diagrams.sh
+
+## monitoring-check: promtool checks and unit tests for deploy/monitoring/alerts.yml (needs docker)
+monitoring-check:
+	docker run --rm -v "$(CURDIR)/deploy/monitoring:/m:ro" -w /m --entrypoint promtool prom/prometheus:v3.17.0 check rules alerts.yml
+	docker run --rm -v "$(CURDIR)/deploy/monitoring:/m:ro" -w /m --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts_test.yml

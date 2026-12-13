@@ -22,6 +22,14 @@ type Budget struct {
 	sem   *semaphore.Weighted
 	total int64
 	inUse atomic.Int64
+	// Admission: pushes admitted and rejected, and the time admitted pushes waited.
+	admitted, rejected, waited atomic.Int64
+}
+
+// Admissions reports pushes admitted and rejected so far and the total time admitted pushes
+// waited for their first chunk, for the admission metrics (design §13).
+func (b *Budget) Admissions() (admitted, rejected int64, waited time.Duration) {
+	return b.admitted.Load(), b.rejected.Load(), time.Duration(b.waited.Load())
 }
 
 // NewBudget returns a budget of total bytes.
@@ -52,9 +60,15 @@ func (b *Budget) Acquire(ctx context.Context, n int64) error {
 func (b *Budget) AcquireFirst(ctx context.Context, n int64, wait time.Duration) error {
 	wctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	start := time.Now()
 	err := b.Acquire(wctx, n)
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		b.rejected.Add(1)
 		return ErrAdmission
+	}
+	if err == nil {
+		b.admitted.Add(1)
+		b.waited.Add(int64(time.Since(start)))
 	}
 	return err
 }

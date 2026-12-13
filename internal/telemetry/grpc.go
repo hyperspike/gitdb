@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,6 +34,10 @@ func RPCClass(fullMethod string) string {
 type RPCMetrics struct {
 	calls   *prometheus.CounterVec
 	latency *prometheus.HistogramVec
+	// Server side only: bulk streams open now, and control-call latency split by whether
+	// any were open when the call started (design §10.2's transport criterion).
+	bulk    atomic.Int64
+	control *prometheus.HistogramVec
 }
 
 // NewRPCMetrics registers the metrics for one side, "server" or "client".
@@ -49,7 +54,32 @@ func NewRPCMetrics(reg prometheus.Registerer, side string) *RPCMetrics {
 		}, []string{"method", "class"}),
 	}
 	reg.MustRegister(m.calls, m.latency)
+	if side == "server" {
+		m.control = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "gitdb", Subsystem: "grpc_server", Name: "control_duration_seconds",
+			Help:    "Control-RPC duration by whether bulk streams were in flight on this server when it started (design §10.2).",
+			Buckets: prometheus.ExponentialBucketsRange(0.0005, 60, 20),
+		}, []string{"bulk_in_flight"})
+		reg.MustRegister(m.control, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace: "gitdb", Subsystem: "grpc_server", Name: "bulk_streams",
+			Help: "Bulk streams (Prepare, UploadPack, InternalFetch) open on this server.",
+		}, func() float64 { return float64(m.bulk.Load()) }))
+	}
 	return m
+}
+
+// serverStart notes a server call starting: a bulk stream counts as in flight until done; a
+// control call remembers whether any bulk stream was.
+func (m *RPCMetrics) serverStart(fullMethod string) (done func(time.Time)) {
+	if RPCClass(fullMethod) == ClassBulk {
+		m.bulk.Add(1)
+		return func(time.Time) { m.bulk.Add(-1) }
+	}
+	busy := "no"
+	if m.bulk.Load() > 0 {
+		busy = "yes"
+	}
+	return func(start time.Time) { m.control.WithLabelValues(busy).Observe(time.Since(start).Seconds()) }
 }
 
 func (m *RPCMetrics) observe(fullMethod string, start time.Time, err error) {
@@ -64,14 +94,16 @@ func (m *RPCMetrics) ServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
-			start := time.Now()
+			start, done := time.Now(), m.serverStart(info.FullMethod)
 			resp, err := h(ctx, req)
+			done(start)
 			m.observe(info.FullMethod, start, err)
 			return resp, err
 		}),
 		grpc.ChainStreamInterceptor(func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, h grpc.StreamHandler) error {
-			start := time.Now()
+			start, done := time.Now(), m.serverStart(info.FullMethod)
 			err := h(srv, ss)
+			done(start)
 			m.observe(info.FullMethod, start, err)
 			return err
 		}),
