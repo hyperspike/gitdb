@@ -177,8 +177,8 @@ Every failure mode in design §12 has a test before the milestone that ships the
 | F24 | Bad force-push replicated everywhere | M4 | restore as a forward push; generation never rewinds |
 | F25 | Tee buffer budget exhausted | M1 | unit (budget accounting) plus integration (admission wait, retryable error) |
 | F26 | Router crashes | M2 | K the router under load; clients retry |
-| F27 | Active front-door node fails | M4 | keepalived pair in compose; K the active node |
-| F28 | Drain exceeds `drain_timeout` | M4 | a slow clone during drain |
+| F27 | Active front-door node fails | M4 | Kubernetes: K a node carrying the VIP under load (`scripts/frontdoor-k8s.sh f27`); bare metal: the keepalived pair, if that target is supported |
+| F28 | Drain exceeds `drain_timeout` | M4 | a stalled clone and held pushes during a drain (`TestF28DrainTimeoutCuts`) |
 | F29 | Session signing key rotated mid-fetch | M2 | rotate between `ls-refs` and `fetch` |
 | F30 | IdP or JWKS unreachable | M3 | PX blackhole to a mock IdP |
 | F31 | `NOTIFY gitdb_authz` missed | M3 | drop the router's LISTEN connection; revocation within `authz_cache_ttl`; push re-check at commit |

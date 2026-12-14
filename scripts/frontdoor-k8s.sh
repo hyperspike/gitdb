@@ -3,6 +3,7 @@
 #
 #   scripts/frontdoor-k8s.sh up     start the cluster, FRR, and the routers
 #   scripts/frontdoor-k8s.sh test   drain and roll the routers under load; report
+#   scripts/frontdoor-k8s.sh f27    kill a node under load (F27); report
 #   scripts/frontdoor-k8s.sh down   delete the cluster and FRR
 #
 # The routers run in a minikube profile (docker driver, cri-o, no kube-proxy) with Cilium as
@@ -18,6 +19,11 @@
 # `test` runs TestFrontDoorDrain (long clones over HTTPS and SSH, small pushes) in a client
 # container while it rolls the routers, deletes one, drains a node, and restarts Cilium. A
 # single failed clone or push fails it: that is requirement 1, connection-preserving drain.
+#
+# `f27` is fault row F27 for this target: the node a share of the VIP's flows enters through
+# dies without warning (docker kill), taking its routers with it. Connections through it fail
+# and clients retry; the report measures how long new connections kept failing, and when the
+# fabric, Kubernetes and Cilium each noticed. The node is started again at the end.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -35,13 +41,15 @@ MEMORY=${MEMORY:-1800m}
 K8S_VERSION=${K8S_VERSION:-1.37.3}
 CILIUM_VERSION=${CILIUM_VERSION:-1.20.5}
 COMPOSE_NET=${COMPOSE_NET:-gitdb_default}
-LOAD=${FRONTDOOR_LOAD:-12m}
+LOAD=${FRONTDOOR_LOAD:-}
 # What the client may download from the VIP, so a clone of FRONTDOOR_SIZE lasts long enough to
 # be mid-transfer when its router drains: at 40mbit four clones of 64 MiB take about a minute.
 RATE=${FRONTDOOR_RATE:-40mbit}
 REPORT=${FRONTDOOR_REPORT:-}
 FRR=$PROFILE-frr
 CLIENT=$PROFILE-client
+COMPOSE=(docker compose -f deploy/compose/docker-compose.yml)
+CLIENT_ENV=()
 
 log() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 k() { kubectl --context "$PROFILE" "$@"; }
@@ -221,7 +229,8 @@ up() {
 	log "FRR at $FRR_IP (AS $FABRIC_ASN), the cluster AS $CLUSTER_ASN"
 	frr_up
 	bgp_config
-	log "loading gitdb-router:dev"
+	log "building and loading gitdb-router:dev"
+	"${COMPOSE[@]}" build -q router
 	minikube image load -p "$PROFILE" gitdb-router:dev
 	routers
 	local v
@@ -236,13 +245,17 @@ up() {
 
 # client runs TestFrontDoorDrain in a container on the fabric side of FRR, also on the compose
 # network for PostgreSQL (to mint its admin token). It polices what it receives from the VIP to
-# RATE, which makes every clone a long flow.
+# RATE, which makes every clone a long flow. eth0 is the fabric side and carries only the VIP's
+# traffic (the compose network is eth1), so the police filter matches everything on it: a u32
+# match on the source address stopped matching anything on Docker Desktop's 7.0 kernel, and
+# flower isn't built into it.
 client() {
 	local v=$1
 	docker rm -f "$CLIENT" >/dev/null 2>&1 || true
+	"${COMPOSE[@]}" build -q e2e-git-latest # the test binary, from this tree
 	docker create --name "$CLIENT" --network "$NET" --ip "$CLIENT_IP" --cap-add NET_ADMIN \
 		--add-host "router:$v" -v "$PWD/deploy/compose/certs:/certs:ro" \
-		-e GITDB_E2E_FRONTDOOR="$LOAD" \
+		-e GITDB_E2E_FRONTDOOR="$LOAD" -e GITDB_E2E_FRONTDOOR_MIN_CLONE="${FRONTDOOR_MIN_CLONE:-20s}" "${CLIENT_ENV[@]}" \
 		-e GITDB_E2E_FRONTDOOR_SIZE="${FRONTDOOR_SIZE:-67108864}" \
 		-e GITDB_E2E_URL=https://router:8443 \
 		-e GITDB_E2E_SSH=router:2222 \
@@ -252,22 +265,22 @@ client() {
 		--entrypoint sh gitdb-e2e-git-latest:dev -c \
 		"ip route add $POOL via $FRR_IP && apk add -q iproute2-tc >/dev/null &&
 		 tc qdisc add dev eth0 handle ffff: ingress &&
-		 tc filter add dev eth0 parent ffff: protocol ip u32 match ip src $POOL police rate $RATE burst 256k drop flowid :1 &&
+		 tc filter add dev eth0 parent ffff: matchall action police rate $RATE burst 256k drop &&
 		 exec e2e.test -test.v -test.run '^TestFrontDoorDrain\$' -test.timeout 60m" >/dev/null
 	docker network connect "$COMPOSE_NET" "$CLIENT"
 	docker start "$CLIENT" >/dev/null
 }
 
-# follow_logs keeps every router pod's log in $1, including pods that terminate mid-test: their
-# drain lines are the evidence. It runs until killed.
+# follow_logs keeps every router pod's log in $1 from $2 (RFC 3339) on, including pods that
+# terminate mid-test: their drain lines are the evidence. It runs until killed.
 follow_logs() {
-	local dir=$1 p
+	local dir=$1 since=$2 p
 	declare -A seen=()
 	while :; do
 		for p in $(k get pod -l app.kubernetes.io/name=gitdb-router -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
 			if [ -z "${seen[$p]:-}" ]; then
 				seen[$p]=1
-				k logs -f "$p" -c router >"$dir/$p.log" 2>/dev/null &
+				k logs -f --since-time="$since" "$p" -c router >"$dir/$p.log" 2>/dev/null &
 			fi
 		done
 		sleep 1
@@ -294,18 +307,18 @@ event() {
 	log "$*"
 }
 
-test_() {
-	local v out
-	v=$(vip)
-	[ -n "$v" ] || {
+# start_load starts the client and returns once its load runs; T0 is then.
+start_load() {
+	V=$(vip)
+	[ -n "$V" ] || {
 		log "no VIP: run up first"
 		exit 1
 	}
 	LOGS=$(mktemp -d)
-	follow_logs "$LOGS" &
-	local follower=$!
-	client "$v"
-	log "load $LOAD through $v; router logs in $LOGS"
+	follow_logs "$LOGS" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" &
+	FOLLOWER=$!
+	client "$V"
+	log "load $LOAD through $V; router logs in $LOGS"
 	for _ in $(seq 300); do
 		grep -q FRONTDOOR_READY <<<"$(docker logs "$CLIENT" 2>&1)" && break
 		if [ "$(docker inspect -f '{{.State.Running}}' "$CLIENT")" != true ]; then
@@ -315,6 +328,52 @@ test_() {
 		sleep 1
 	done
 	T0=$(date +%s)
+}
+
+# finish_load waits for the client and sets OUT (its log), RES (the result JSON), RC (its exit
+# code), and READS and MINE (read access records, and those with the client's own address).
+finish_load() {
+	log "waiting for the load to finish"
+	docker wait "$CLIENT" >/dev/null
+	OUT=$(docker logs "$CLIENT" 2>&1)
+	RES=$(grep '^FRONTDOOR_RESULT ' <<<"$OUT" | cut -d' ' -f2- || true)
+	RC=$(docker inspect -f '{{.State.ExitCode}}' "$CLIENT")
+	log "load: exit $RC $RES"
+	sleep 5
+	kill "$FOLLOWER" 2>/dev/null || true
+	pkill -f "kubectl --context $PROFILE logs -f" 2>/dev/null || true
+	# Requirement 3: the routers saw the client's own address on every read.
+	READS=$(cat "$LOGS"/*.log | grep -c '"log":"access"' || true)
+	MINE=$(cat "$LOGS"/*.log | grep '"log":"access"' | grep -c "\"client_addr\":\"$CLIENT_IP\"" || true)
+}
+
+# report_head prints the report's title, setup, events, load and client address lines.
+report_head() {
+	echo "# $1 on minikube + Cilium $CILIUM_VERSION, $(date +%F)"
+	echo
+	echo "$NODES nodes, Kubernetes $K8S_VERSION, kube-proxy replacement with Maglev and DSR, BGP to FRR with ECMP."
+	echo
+	echo "| t (UTC) | event |"
+	echo "|---|---|"
+	printf '%s\n' "${EVENTS[@]}"
+	echo
+	echo "Load: \`$RES\` (exit $RC)"
+	echo
+	echo "Client address: $MINE of $READS read access records carry the client's own address ($CLIENT_IP)."
+}
+
+# client_errors prints the failures the client logged, without git's -c flags and with tokens
+# masked.
+client_errors() {
+	echo '```'
+	grep -E -- '--- FAIL|frontdoor_e2e_test.go:[0-9]+: (clone|push|probe|[0-9]+ workers)' <<<"$OUT" | head -40 |
+		sed -E -e 's/git (-[cF] [^ ]+ )+/git /' -e 's/gdb_pat_[A-Za-z0-9]+/gdb_pat_.../g'
+	echo '```'
+}
+
+test_() {
+	LOAD=${LOAD:-12m}
+	start_load
 	sleep 30
 
 	event "rolling restart of the routers"
@@ -350,39 +409,16 @@ test_() {
 	k -n kube-system rollout status daemonset/cilium --timeout=10m >/dev/null
 	event "Cilium agents back"
 
-	log "waiting for the load to finish"
-	docker wait "$CLIENT" >/dev/null
-	out=$(docker logs "$CLIENT" 2>&1)
-	local res rc
-	res=$(grep '^FRONTDOOR_RESULT ' <<<"$out" | cut -d' ' -f2- || true)
-	rc=$(docker inspect -f '{{.State.ExitCode}}' "$CLIENT")
-	log "load: exit $rc $res"
-	sleep 5
-	kill "$follower" 2>/dev/null || true
-	pkill -f "kubectl --context $PROFILE logs -f" 2>/dev/null || true
-	# Requirement 3: the routers saw the client's own address on every read.
-	local reads mine
-	reads=$(cat "$LOGS"/*.log | grep -c '"log":"access"' || true)
-	mine=$(cat "$LOGS"/*.log | grep '"log":"access"' | grep -c "\"client_addr\":\"$CLIENT_IP\"" || true)
+	finish_load
 	if [ -n "$REPORT" ]; then
 		{
-			echo "# Front door drain on minikube + Cilium $CILIUM_VERSION, $(date +%F)"
-			echo
-			echo "$NODES nodes, Kubernetes $K8S_VERSION, kube-proxy replacement with Maglev and DSR, BGP to FRR with ECMP."
-			echo
-			echo "| t (UTC) | event |"
-			echo "|---|---|"
-			printf '%s\n' "${EVENTS[@]}"
-			echo
-			echo "Load: \`$res\` (exit $rc)"
-			echo
-			echo "Client address: $mine of $reads read access records carry the client's own address ($CLIENT_IP)."
+			report_head "Front door drain"
 			echo
 			echo "Router drains (from each pod's log):"
 			echo
 			echo "| pod | draining | drained | drain_timeout reached |"
 			echo "|---|---|---|---|"
-			local f pod
+			local f
 			for f in "$LOGS"/*.log; do
 				pod=$(basename "$f" .log)
 				grep -q 'msg=draining' "$f" || continue
@@ -390,16 +426,120 @@ test_() {
 					"$(grep -o 'time=[^ ]*' <<<"$(grep 'msg=drained' "$f")" | head -1 | cut -c17-24) |" \
 					"$(grep -c 'drain_timeout reached' "$f") |"
 			done
-			if [ "$rc" != 0 ]; then
+			if [ "$RC" != 0 ]; then
 				echo
-				echo '```'
-				grep -E -- '--- FAIL|frontdoor_e2e_test' <<<"$out" | head -40
-				echo '```'
+				client_errors
 			fi
 		} >"$REPORT"
 		log "report: $REPORT"
 	fi
-	return "$rc"
+	return "$RC"
+}
+
+# watch_state appends a row to $3 whenever what the fabric, Kubernetes or Cilium knows about
+# node $1 changes: FRR's next hops for the VIP, the node's Ready condition, and which router
+# endpoints are ready on which node.
+watch_state() {
+	local node=$1 out=$3 prev="" cur hops st eps
+	while :; do
+		hops=$(fabric_hops | tr '\n' ' ')
+		st=$(k get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || echo '?')
+		eps=$(k get endpointslices -l kubernetes.io/service-name=gitdb-router \
+			-o jsonpath='{range .items[*].endpoints[*]}{.nodeName}:{.conditions.ready}{"\n"}{end}' 2>/dev/null | sort | uniq -c | awk '{print $2"x"$1}' | tr '\n' ' ')
+		cur="${hops:-none} | $st | ${eps:-none}"
+		[ "$cur" != "$prev" ] && echo "| +$(since)s ($(date -u +%H:%M:%S)) | $cur |" >>"$out"
+		prev=$cur
+		sleep 1
+	done
+}
+
+# until_ok runs its command every second until it succeeds or $1 seconds pass.
+until_ok() {
+	local n=$1
+	shift
+	for _ in $(seq "$n"); do
+		"$@" >/dev/null 2>&1 && return
+		sleep 1
+	done
+	return 1
+}
+# fabric_hops prints FRR's next hops for the VIP ("  * 10.62.0.3, via eth0, weight 1").
+fabric_hops() { docker exec "$FRR" vtysh -c "show ip route $V" 2>/dev/null | sed -nE 's/^ *\* ([0-9.]+),.*/\1/p' | sort; }
+hop_gone() { ! grep -qx "$1" <<<"$(fabric_hops)"; }
+hop_back() { grep -qx "$1" <<<"$(fabric_hops)"; }
+node_ready() { [ "$(k get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = "$2" ]; }
+eps_off() { ! grep -q "$1:true" <<<"$(k get endpointslices -l kubernetes.io/service-name=gitdb-router -o jsonpath='{range .items[*].endpoints[*]}{.nodeName}:{.conditions.ready}{"\n"}{end}')"; }
+
+f27_() {
+	LOAD=${LOAD:-10m}
+	local node nip down=${F27_DOWN:-240} kill_at watcher
+	node=$(nodes | tail -1)
+	nip=$(ip_on "$node" "$NET")
+	# Failures are expected: each is recorded and retried. A clone through the dead node stalls
+	# rather than failing, so its timeout is what a client's retry waits.
+	CLIENT_ENV=(-e GITDB_E2E_FRONTDOOR_TOLERATE=1 -e GITDB_E2E_FRONTDOOR_CLONE_TIMEOUT="${F27_CLONE_TIMEOUT:-2m}")
+	start_load
+	: >"$LOGS/timeline"
+	watch_state "$node" "$nip" "$LOGS/timeline" &
+	watcher=$!
+	sleep 30
+
+	local here
+	here=$(k get endpointslices -l kubernetes.io/service-name=gitdb-router \
+		-o jsonpath='{range .items[*].endpoints[*]}{.nodeName}:{.conditions.ready}{"\n"}{end}' | grep -c "^$node:true\$" || true)
+	event "kill node $node ($nip): docker kill, no warning; ready routers there: $here"
+	kill_at=$(date +%s)
+	docker kill "$node" >/dev/null
+	until_ok 300 hop_gone "$nip" && event "the fabric stops routing the VIP via $node"
+	until_ok 300 node_ready "$node" Unknown && event "Kubernetes marks $node not ready"
+	until_ok 300 eps_off "$node" && event "the router endpoints on $node are out of the Service"
+	local left=$((down - ($(date +%s) - kill_at)))
+	[ "$left" -le 0 ] || sleep "$left"
+
+	event "start $node again"
+	docker start "$node" >/dev/null
+	# minikube writes the control plane's name into /etc/hosts when it creates a node, and
+	# docker resets that file on a restart.
+	local cp
+	cp=$(docker exec "$PROFILE" getent hosts control-plane.minikube.internal | awk '{print $1}')
+	until_ok 120 docker exec "$node" systemctl is-active kubelet # systemd is up
+	docker exec "$node" sh -c "echo '$cp control-plane.minikube.internal' >>/etc/hosts && systemctl restart kubelet"
+	until_ok 600 node_ready "$node" True && event "$node ready"
+	until_ok 600 hop_back "$nip" && event "the fabric routes via $node again"
+	k rollout restart deployment/gitdb-router >/dev/null # spread the routers out again
+	k rollout status deployment/gitdb-router --timeout=15m >/dev/null
+	settle
+	event "routers spread again"
+
+	finish_load
+	kill "$watcher" 2>/dev/null || true
+	if [ -n "$REPORT" ]; then
+		local started first last
+		started=$(grep -o '"started_unix":[0-9]*' <<<"$RES" | cut -d: -f2)
+		first=$(grep -o '"first_fail_s":-\{0,1\}[0-9]*' <<<"$RES" | cut -d: -f2)
+		last=$(grep -o '"last_fail_s":-\{0,1\}[0-9]*' <<<"$RES" | cut -d: -f2)
+		{
+			report_head "F27: a node carrying the VIP fails"
+			echo
+			if [ -n "$started" ] && [ "${first:--1}" -ge 0 ]; then
+				echo "Failures from $((started + first - kill_at))s to $((started + last - kill_at))s after the kill (by when each failed attempt started or ended)."
+			else
+				echo "No failures."
+			fi
+			echo
+			echo "What each layer knew, sampled every second (+t from the start of the load):"
+			echo
+			echo "| t (UTC) | FRR next hops for the VIP | $node Ready | ready router endpoints (node x count) |"
+			echo "|---|---|---|---|"
+			cat "$LOGS/timeline"
+			echo
+			echo "Failures the client logged (first ten of each kind):"
+			echo
+			client_errors
+		} >"$REPORT"
+		log "report: $REPORT"
+	fi
+	return "$RC"
 }
 
 down() {
@@ -412,15 +552,17 @@ case ${1:-} in
 up) up ;;
 routers) # reapply the BGP config and the routers to a cluster that is up
 	bgp_config
+	"${COMPOSE[@]}" build -q router
 	minikube image load -p "$PROFILE" gitdb-router:dev
 	routers
 	k rollout restart deployment/gitdb-router >/dev/null # the same tag, a new image
 	k rollout status deployment/gitdb-router --timeout=10m
 	;;
 test) test_ ;;
+f27) f27_ ;;
 down) down ;;
 *)
-	echo "usage: $0 up|test|down" >&2
+	echo "usage: $0 up|test|f27|down|routers" >&2
 	exit 2
 	;;
 esac

@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor monitoring-check tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 monitoring-check tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -89,6 +89,10 @@ gameday:
 ## `scripts/frontdoor-k8s.sh up` once first and `down` after; the report goes to FRONTDOOR_REPORT
 frontdoor:
 	@scripts/frontdoor-k8s.sh test
+
+## frontdoor-f27: F27 on the same cluster: kill a node that carries the VIP under load
+frontdoor-f27:
+	@scripts/frontdoor-k8s.sh f27
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

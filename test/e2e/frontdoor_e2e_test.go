@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,20 @@ import (
 // that is in the middle of its transfer when its router starts draining; they alternate HTTPS
 // and SSH when the SSH transport is set. Pushers push small commits, as in the game day.
 //
+// A prober runs `git ls-remote` over HTTPS every second, each on a new connection, so the
+// result shows when new connections failed as well as which long ones did. It lists the cloned
+// repo, which nothing pushes to: a read of the pushed one can wait out read_wait for a replica
+// to catch up, which is the backend's latency, not the front door's.
+//
+// With GITDB_E2E_FRONTDOOR_MIN_CLONE set, the test fails if the median clone took less: the
+// client's rate limit wasn't in effect, so clones weren't mid-transfer when the disruptions came.
+//
+// With GITDB_E2E_FRONTDOOR_TOLERATE set, for F27 (a node that carries the VIP fails), failures
+// are expected: they are recorded with their times instead of failing the test, and each worker
+// goes on, which is the client's retry. The test then fails only if a worker never succeeds
+// again. The result carries when failures began and ended and the longest a worker took to
+// recover.
+//
 // The script reads "FRONTDOOR_READY" from stdout once the repos exist and the load has
 // started, and "FRONTDOOR_RESULT <json>" at the end.
 func TestFrontDoorDrain(t *testing.T) {
@@ -39,6 +54,11 @@ func TestFrontDoorDrain(t *testing.T) {
 	size := int64(envInt(t, "GITDB_E2E_FRONTDOOR_SIZE", 64<<20))
 	nCloners := envInt(t, "GITDB_E2E_FRONTDOOR_CLONERS", 4)
 	nPushers := envInt(t, "GITDB_E2E_FRONTDOOR_PUSHERS", 4)
+	tolerate := os.Getenv("GITDB_E2E_FRONTDOOR_TOLERATE") != ""
+	minClone, err := time.ParseDuration(getenv("GITDB_E2E_FRONTDOOR_MIN_CLONE", "0s"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cloneTimeout, err := time.ParseDuration(getenv("GITDB_E2E_FRONTDOOR_CLONE_TIMEOUT", "5m"))
 	if err != nil {
 		t.Fatal(err)
@@ -70,25 +90,54 @@ func TestFrontDoorDrain(t *testing.T) {
 		mu       sync.Mutex
 		clones   = map[string]*stat{}
 		pushes   stat
+		probes   stat
 		started  = time.Now()
 		deadline = started.Add(d)
+		// Failures in seconds since started, the longest a worker took from the start of its
+		// first failed attempt to the end of its next success, and workers that never succeeded
+		// after failing.
+		firstFail, lastFail = -1, -1
+		recovery            time.Duration
+		unrecovered         int
 	)
-	note := func(s *stat, took time.Duration, err error, what, out string) {
+	// worker tracks one load goroutine's run of failures, so its recovery can be measured.
+	type worker struct{ streak time.Time }
+	note := func(s *stat, w *worker, start time.Time, err error, what, out string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil && rejectedCleanly(out) {
 			s.rejected++
 			return
 		}
+		at := int(time.Since(started).Seconds())
 		if err != nil {
 			s.failed++
+			if firstFail < 0 {
+				firstFail = int(start.Sub(started).Seconds())
+			}
+			lastFail = at
+			if w.streak.IsZero() {
+				w.streak = start
+			}
 			if len(s.errs) < 10 {
-				s.errs = append(s.errs, fmt.Sprintf("%s at +%ds: %v %s", what, int(time.Since(started).Seconds()), err, strings.TrimSpace(out)))
+				s.errs = append(s.errs, fmt.Sprintf("%s at +%ds: %v %s", what, int(start.Sub(started).Seconds()), err, strings.TrimSpace(out)))
 			}
 			return
 		}
 		s.ok++
-		s.lat = append(s.lat, took)
+		s.lat = append(s.lat, time.Since(start))
+		if !w.streak.IsZero() {
+			recovery = max(recovery, time.Since(w.streak))
+			w.streak = time.Time{}
+		}
+	}
+	var workers []*worker
+	newWorker := func() *worker {
+		mu.Lock()
+		defer mu.Unlock()
+		w := &worker{}
+		workers = append(workers, w)
+		return w
 	}
 	transport := func(u string) string {
 		if strings.HasPrefix(u, "https") {
@@ -103,6 +152,7 @@ func TestFrontDoorDrain(t *testing.T) {
 	for i := range nCloners {
 		u := cloneURLs[i%len(cloneURLs)]
 		s := clones[transport(u)]
+		w := newWorker()
 		wg.Go(func() {
 			g := newGit(t, e)
 			for time.Now().Before(deadline) {
@@ -114,12 +164,13 @@ func TestFrontDoorDrain(t *testing.T) {
 						err = fmt.Errorf("blob sha256 %s, want %s", got, sum)
 					}
 				}
-				note(s, time.Since(start), err, "clone "+transport(u), out)
+				note(s, w, start, err, "clone "+transport(u), out)
 				_ = os.RemoveAll(dir)
 			}
 		})
 	}
 	for i := range nPushers {
+		w := newWorker()
 		wg.Go(func() {
 			g := newGit(t, e)
 			dir := t.TempDir()
@@ -128,15 +179,25 @@ func TestFrontDoorDrain(t *testing.T) {
 				g.commit(dir, map[string]string{"f": strconv.Itoa(n)}, strconv.Itoa(n))
 				start := time.Now()
 				out, err := g.tryWithin(cloneTimeout, dir, "push", "-q", small, fmt.Sprintf("HEAD:refs/heads/p%d", i))
-				note(&pushes, time.Since(start), err, "push", out)
+				note(&pushes, w, start, err, "push", out)
 				time.Sleep(200 * time.Millisecond)
 			}
 		})
 	}
+	pw := newWorker()
+	wg.Go(func() {
+		g := newGit(t, e)
+		for time.Now().Before(deadline) {
+			start := time.Now()
+			out, err := g.tryWithin(5*time.Second, ".", "ls-remote", "-q", cloneURLs[0])
+			note(&probes, pw, start, err, "probe", out)
+			time.Sleep(time.Until(start.Add(time.Second)))
+		}
+	})
 	_, _ = fmt.Fprintln(os.Stdout, "FRONTDOOR_READY") // read by scripts/frontdoor-k8s.sh
 	wg.Wait()
 
-	res := map[string]any{"seconds": int(time.Since(started).Seconds()), "size": size}
+	res := map[string]any{"seconds": int(time.Since(started).Seconds()), "size": size, "started_unix": started.Unix()}
 	add := func(name string, s *stat) {
 		var longest time.Duration
 		for _, l := range s.lat {
@@ -145,16 +206,39 @@ func TestFrontDoorDrain(t *testing.T) {
 		res[name+"_ok"], res[name+"_failed"], res[name+"_max_s"] = s.ok, s.failed, int(longest.Seconds())
 		res[name+"_rejected"] = s.rejected
 		for _, e := range s.errs {
-			t.Errorf("%s", e)
+			if tolerate {
+				t.Logf("%s", e)
+			} else {
+				t.Errorf("%s", e)
+			}
 		}
 	}
 	for tr, s := range clones {
 		add("clones_"+tr, s)
 	}
 	add("pushes", &pushes)
+	add("probes", &probes)
+	for _, w := range workers {
+		if !w.streak.IsZero() {
+			unrecovered++
+		}
+	}
+	if unrecovered > 0 {
+		t.Errorf("%d workers never succeeded again after failing", unrecovered)
+	}
+	res["first_fail_s"], res["last_fail_s"], res["recovery_max_s"], res["unrecovered"] = firstFail, lastFail, int(recovery.Seconds()), unrecovered
+	var cl []time.Duration
 	for tr, s := range clones {
 		if s.ok == 0 {
 			t.Errorf("no %s clone finished", tr)
+		}
+		cl = append(cl, s.lat...)
+	}
+	if len(cl) > 0 {
+		slices.Sort(cl)
+		res["clones_median_s"] = int(cl[len(cl)/2].Seconds())
+		if med := cl[len(cl)/2]; med < minClone {
+			t.Errorf("the median clone took %v, under %v: the client's rate limit isn't in effect, so the clones weren't long flows", med, minClone)
 		}
 	}
 	res["failed"] = t.Failed()

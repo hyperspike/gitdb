@@ -1,6 +1,6 @@
 # M4 — Production readiness
 
-Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a deleted repo still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1 built 2026-12-13 for Kubernetes with Cilium and rehearsed on minikube (drains under long clones lose nothing; two router drain bugs fixed); D2 and K1 still open · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
+Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose versitygw, with write-only node credentials and object lock enforced there (open question 5, the production provider, still open; restoring a deleted repo still open). O1 and O2 code-complete 2026-12-12 (metrics, 21 alerts, six dashboards, runbooks, router drain); O3 code-complete 2026-12-13 (push traces router → nodes → PG, read access logs); X1 and X2 code-complete 2026-12-13 (role identities checked per RPC, certificates rotating without restarts and issued by OpenBao in compose, secret files checked; threat model, fuzzing, dependency audit); G1 rehearsed on compose 2026-12-13 (all six scenarios pass; restore with every replica lost built; the game day on hardware still open); D1 built 2026-12-13 for Kubernetes with Cilium and rehearsed on minikube (drains under long clones lose nothing; two router drain bugs fixed); D2 done 2026-12-14 (F28 in testcluster, F27 on minikube); K1 still open · Plan: [plan.md §5](../plan.md#m4--production-readiness) · Previous: [M3](m3-protocol-identity-maintenance.md)
 
 **Goal:** something an operator can deploy, watch, back up, restore and upgrade, on the target chosen in open question 6.
 
@@ -212,12 +212,32 @@ F32 (KEK store unavailable: backups wait, the hot path is unaffected), F17, F21 
   - `leastconn` (requirement 4): Maglev balances by hash. Measure on hardware whether admission control is enough, or whether an L4 proxy tier is needed.
   - The PROXY v2 listener isn't built. DSR makes it unnecessary on this target.
   - Bare metal (keepalived + HAProxy) and cloud NLB configs, if those targets are supported.
-  - F27 and F28 (D2).
   - IPv6 through DSR, which the docker network here doesn't carry.
 
 #### M4.D2 Fault rows
 
 F27 and F28.
+
+**As built** (2026-12-14):
+
+- **F28, a drain that exceeds `drain_timeout`:** `TestF28DrainTimeoutCuts` (testcluster, failpoints). Three routers with `drain_delay` 1s and `drain_timeout` 3s.
+  - r1 is stopped holding a clone whose client stalls mid-request and a push held before promote. It waits out `drain_timeout`, then cuts both. The clone gets no pack, git doesn't report the push as done, `main` is unchanged, the txn is aborted and its quarantines swept, and the client's retry through r3 lands.
+  - r2 is stopped holding a push held after its commit. It is cut the same way, but the push is durable: `main` has it, the retry through r3 reports it up to date, and every replica applies it.
+  - So a cut connection is F26 for that connection, as the row says. The router side needed no change; D1's lingering close already logged both kinds of cut.
+- **F27 on Kubernetes:** `scripts/frontdoor-k8s.sh f27` (`make frontdoor-f27`) kills the worker node with `docker kill` under the drain test's load, plus a probe that opens a new connection every second. The load test's `GITDB_E2E_FRONTDOOR_TOLERATE` mode records failures and retries instead of failing; it fails only if a worker never succeeds again. The script samples, every second, FRR's next hops for the VIP, the node's Ready condition and the ready router endpoints. Results: [results/f27-2026-12-14-minikube.md](../results/f27-2026-12-14-minikube.md).
+  - In-flight connections through the node, or to its routers, were lost and retried.
+  - New connections failed for about 50s, until Kubernetes marked the node not ready (`node-monitor-grace-period`) and took its routers out of the Service.
+  - FRR kept the dead node's route for graceful restart's 120s. It didn't matter here, because Linux skips a next hop whose neighbour fails ARP.
+  - The node's return reset two in-flight SSH clones as the fabric rehashed flows onto it.
+  - No push failed. Every worker recovered.
+- **Changes to the drain test found on the way:**
+  - The client's rate limit is a `matchall` police filter on the fabric interface, since a `u32` source match stopped matching on Docker Desktop's 7.0 kernel. The limit also failed to take hold in one run for no reason found, so the test now fails when the median clone takes under `FRONTDOOR_MIN_CLONE` (20s): fast clones mean nothing was mid-transfer when the disruptions came.
+  - The drain test runs the probe too, so a failed new connection fails it. The probe lists the cloned repo: a read of the pushed repo can wait for a replica to catch up, which once outlasted the probe's 5s.
+  - The script builds the router and client images from the tree, captures router logs only from the run's start, and `down` removes the minikube network.
+- **Open:**
+  - Graceful restart's restart time against a dead node on a hardware fabric: if the fabric keeps hashing to a dead next hop, a shorter `restartTimeSeconds` (still longer than an agent restart, about 15s here) or BFD bounds it. Measure with the hardware game day.
+  - `node-monitor-grace-period` is the cluster's, not ours; shortening it is a cluster decision. The runbook says what it costs.
+  - The bare-metal keepalived pair, if that target is supported.
 
 ### Packaging
 
