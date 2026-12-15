@@ -97,6 +97,14 @@ func TestMaintenance(t *testing.T) {
 			t.Errorf("%s lost %s, which main reaches", id, kept)
 		}
 	}
+	// Each node recorded its replica's size for space moves (migration 0024).
+	var sized int
+	if err := c.DB.Super.QueryRow(tctx(t), `SELECT count(*) FROM replicas WHERE bytes > 0`).Scan(&sized); err != nil {
+		t.Fatal(err)
+	}
+	if sized != len(c.Nodes()) {
+		t.Errorf("%d replicas have a size after weekly maintenance, want %d", sized, len(c.Nodes()))
+	}
 	if n := c.ReconcilerMetric(0, `gitdb_maintenance_runs_total{result="ok"}`); n < 3 {
 		t.Errorf("gitdb_maintenance_runs_total = %v, want 3", n)
 	}

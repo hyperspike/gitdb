@@ -114,3 +114,25 @@ func TestSpread(t *testing.T) {
 		t.Error("SharesHost wrong; unknown hosts must count as distinct")
 	}
 }
+
+func TestSwap(t *testing.T) {
+	held := []Node{{ID: "n1", Zone: "a", Host: "h1"}, {ID: "n2", Zone: "a", Host: "h2"}, {ID: "n3", Zone: "b", Host: "h3"}}
+	for _, tc := range []struct {
+		name string
+		from string
+		to   Node
+		want bool
+	}{
+		{"same zone, new host", "n1", Node{ID: "n4", Zone: "a", Host: "h4"}, true},
+		{"onto a host it already holds", "n1", Node{ID: "n4", Zone: "a", Host: "h2"}, false},
+		{"loses zone b", "n3", Node{ID: "n4", Zone: "a", Host: "h4"}, false},
+		{"zone b for zone b", "n3", Node{ID: "n4", Zone: "b", Host: "h4"}, true},
+		{"widens: a third zone", "n1", Node{ID: "n4", Zone: "c", Host: "h4"}, true},
+		{"not held", "n9", Node{ID: "n4", Zone: "a", Host: "h4"}, false},
+		{"unknown hosts count apart", "n1", Node{ID: "n4", Zone: "a"}, true},
+	} {
+		if got := Swap(held, tc.from, tc.to); got != tc.want {
+			t.Errorf("%s: Swap = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

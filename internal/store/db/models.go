@@ -197,6 +197,8 @@ type Replica struct {
 	MaintainedAt      pgtype.Timestamptz
 	MaintStartedAt    pgtype.Timestamptz
 	LostAt            pgtype.Timestamptz
+	Bytes             *int64
+	MoveFrom          *string
 }
 
 type Repo struct {

@@ -27,6 +27,7 @@ type fakeStore struct {
 	applied transport.Generation
 	held    []transport.RepoID // HeldReplicas
 	lost    []transport.RepoID // the last SetReplicasLost
+	bytes   map[transport.RepoID]int64
 }
 
 func (s *fakeStore) RefLog(_ context.Context, _ transport.RepoID, g transport.Generation) ([]reflog.Update, error) {
@@ -66,6 +67,16 @@ func (s *fakeStore) SetReplicasLost(_ context.Context, missing []transport.RepoI
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lost = missing
+	return nil
+}
+
+func (s *fakeStore) SetReplicaBytes(_ context.Context, repo transport.RepoID, b int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bytes == nil {
+		s.bytes = map[transport.RepoID]int64{}
+	}
+	s.bytes[repo] = b
 	return nil
 }
 

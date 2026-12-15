@@ -29,7 +29,7 @@ var (
 	}
 	backticked = regexp.MustCompile("`([a-z0-9_]+)`")
 	paren      = regexp.MustCompile(`\([^)]*\)`)
-	leadValue  = regexp.MustCompile(`^([\d,]+)\s*(ms|s|m|h|d|y|KiB|MiB|GiB|TiB)?\b`)
+	leadValue  = regexp.MustCompile(`^([\d,]+(?:\.\d+)?)\s*(ms|s|m|h|d|y|KiB|MiB|GiB|TiB)?\b`)
 )
 
 // designDefaults parses the settings table of design §13 into setting → default.

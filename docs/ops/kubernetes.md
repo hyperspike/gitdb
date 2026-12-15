@@ -22,7 +22,7 @@ Nodes are not interchangeable pods, so a StatefulSet doesn't fit them:
 - **Placement needs to know where each node runs.** Once a node's pod is scheduled, the operator writes its Kubernetes node as the node's `host` and that node's `topology.kubernetes.io/zone` label as its `zone`, and the reconciler spreads each repo's replicas over them ([design §7, Placement](../design.md)).
 - **Upgrades have an order.** Reconciler, then nodes one at a time while no repo is below quorum, then routers ([Upgrading](#upgrading)). Helm applies everything at once; the operator holds the parts that must wait.
 
-**Rebalancing for space is not done.** The reconciler moves a replica only to spread a repo over more hosts or zones, so a new node otherwise fills as repos are created and as other nodes are retired or lost. Retiring a full node (below) is the way to move its replicas elsewhere.
+**Full nodes are rebalanced.** Besides spreading a repo over more hosts or zones, the reconciler moves replicas off a node more than `rebalance_threshold` (0.1) above the cluster's mean share of disk in use, onto nodes that stay at or below it, and never in a way that narrows a repo's spread ([design §7](../design.md)). So a new node fills over the following passes, a few seeds at a time (`replace_concurrency` per node). It goes by each replica's size, which a node records after its weekly maintenance, so a repo moves only once it has been maintained. Retiring a node (below) still empties it at once.
 
 ## Before installing
 

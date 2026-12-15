@@ -13,7 +13,7 @@ A node needs four things, all named after its id (say `n4`):
 3. **Object store credentials:** the nodes' write-only user, which can only put under `repos/` and `pools/` (design §9.1). See [Backup and restore](backup-restore.md).
 4. **Settings:** `node_id`, `data_dir` on its own disk, `control_advertise` and `bulk_advertise` (the addresses peers dial), and the common `tls.*`, `pg.dsn` and `object_store.*`. Set `zone` (rack, room or cloud zone) and `host` (the machine) so a repo's replicas spread across them ([design §7, Placement](../design.md)); `host` matters most when several nodes share a machine. A node that sets neither counts as a host of its own.
 
-Start it. It registers on its first heartbeat and is `active` at once. New repos and replacement replicas can land on it. Existing replicas move to it only to spread a repo that has two replicas on one host, or fewer zones than it could span; there is no rebalancing for space, so otherwise a new node fills as repos are created and as other nodes are drained or replaced.
+Start it. It registers on its first heartbeat and is `active` at once. New repos and replacement replicas can land on it. Existing replicas move to it to spread a repo that has two replicas on one host, or fewer zones than it could span, and to take load off nodes more than `rebalance_threshold` (0.1) above the cluster's mean share of disk in use. Space moves start once a minute, at most `replace_concurrency` seeds per node, so a new node fills over a while; watch `gitdb_reconciler_replicas_moved_total{reason="space"}`. A repo moves only once it has a recorded size, after its first weekly maintenance.
 
 ## Draining and removing a node
 

@@ -45,6 +45,8 @@ type Querier interface {
 	// PostgreSQL's refs and generation in one statement, so they are consistent (design §7 step 3).
 	// RLS shows a node the refs of repos it holds a replica of; an empty repo is one row with no ref.
 	RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapshotRow, error)
+	// Records this node's replica's size on disk, after weekly maintenance (migration 0024).
+	SetReplicaBytes(ctx context.Context, arg SetReplicaBytesParams) (int64, error)
 	// Stamps this node's replicas in missing as lost (keeping the first stamp) and clears the
 	// stamp on the others: the node's periodic disk check (migration 0021).
 	SetReplicasLost(ctx context.Context, arg SetReplicasLostParams) (int64, error)

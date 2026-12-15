@@ -7,10 +7,14 @@
 //
 // Spreading is a preference, never a refusal: a cluster with two hosts still places three
 // replicas, two of them on one host. The reconciler moves a replica later when a better place
-// appears (Better, Worst), and gitdb_repos_misplaced counts what it can't fix.
+// appears (Better, Worst), and gitdb_repos_misplaced counts what it can't fix. It moves one
+// off a full node only where the spread stays as wide (Swap).
 package placement
 
-import "cmp"
+import (
+	"cmp"
+	"slices"
+)
 
 // Node is a node as placement sees it.
 type Node struct {
@@ -155,4 +159,15 @@ func Better(held []Node, c Node) bool {
 		return false
 	}
 	return SpreadOf(held).Less(SpreadOf(without(set, w)))
+}
+
+// Swap reports whether replacing the replica on node from with one on to leaves held spread at
+// least as widely as it is. A move for space is made only then: free space never buys a
+// narrower spread.
+func Swap(held []Node, from string, to Node) bool {
+	i := slices.IndexFunc(held, func(n Node) bool { return n.ID == from })
+	if i < 0 {
+		return false
+	}
+	return !SpreadOf(append(without(held, i), to)).Less(SpreadOf(held))
 }

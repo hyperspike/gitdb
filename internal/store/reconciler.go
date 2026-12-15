@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -187,7 +188,7 @@ func (s ReconcilerStore) AddReplacements(ctx context.Context, rf, quorum, perTar
 		if !ok {
 			continue
 		}
-		if err := p.place(ctx, tx, repo, c); err != nil {
+		if err := p.place(ctx, tx, repo, c, ""); err != nil {
 			return nil, err
 		}
 		placed = append(placed, reconciler.Placement{Repo: transport.RepoID(repo), Node: transport.NodeID(c.ID)})
@@ -258,10 +259,153 @@ func (s ReconcilerStore) AddSpreadMoves(ctx context.Context, perTarget int, aliv
 		if !ok || !placement.Better(p.keep(repo), c) {
 			continue
 		}
-		if err := p.place(ctx, tx, repo, c); err != nil {
+		if err := p.place(ctx, tx, repo, c, ""); err != nil {
 			return nil, err
 		}
 		placed = append(placed, reconciler.Placement{Repo: transport.RepoID(repo), Node: transport.NodeID(c.ID)})
+	}
+	return placed, tx.Commit(ctx)
+}
+
+// repoBytes is a repo's size in SQL: its largest replica's, from each node's last weekly
+// maintenance (migration 0024).
+const repoBytes = `(SELECT max(b.bytes) FROM replicas b WHERE b.repo_id = r.repo_id)`
+
+// AddSpaceMoves implements reconciler.Store (design §7, "Placement"). Disk use is compared
+// as a share of capacity, over the active, alive nodes: a node more than threshold above the
+// cluster's mean is full, and replicas move off it, fullest node first, onto nodes that stay at
+// or below the mean with the repo added. Each move adds a healing replica naming the full node
+// in move_from, and FinishSeed gives that replica up once the seed is current. A move must
+// leave the repo spread at least as widely (placement.Swap). A node gives up no more than
+// takes it down to the mean, so moves never send it below.
+//
+// A node's use counts what is in flight: the repos it is seeding count as on it, and those it
+// is giving up (removing, or replaced by a seed) as gone. Repos with no size yet (no weekly
+// maintenance), a seed in flight, or a replica on a dead or draining node wait.
+func (s ReconcilerStore) AddSpaceMoves(ctx context.Context, threshold float64, perTarget int, alive time.Duration, limit int) ([]reconciler.Placement, error) {
+	if threshold <= 0 || limit <= 0 {
+		return nil, nil
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE replicas IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return nil, err
+	}
+	p, err := loadNodes(ctx, tx, alive)
+	if err != nil {
+		return nil, err
+	}
+	// In-flight bytes per node: + seeds it takes, - replicas it gives up.
+	rows, err := tx.Query(ctx, `
+		SELECT r.node_id, sum(CASE WHEN r.state = 'healing' THEN `+repoBytes+` ELSE -`+repoBytes+` END)::bigint
+		  FROM replicas r
+		 WHERE r.state IN ('healing', 'removing')
+		    OR (r.state <> 'removing' AND EXISTS (SELECT 1 FROM replicas h
+		         WHERE h.repo_id = r.repo_id AND h.state = 'healing' AND h.move_from = r.node_id))
+		 GROUP BY r.node_id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var d *int64
+		if err := rows.Scan(&id, &d); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if n := p.nodes[id]; n != nil && d != nil {
+			n.used += *d
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	var used, capacity int64
+	var live []*planNode
+	for _, id := range p.ids {
+		if n := p.nodes[id]; n.active && n.alive && n.capacity > 0 {
+			used, capacity = used+n.used, capacity+n.capacity
+			live = append(live, n)
+		}
+	}
+	if len(live) < 2 {
+		return nil, nil
+	}
+	mean := float64(used) / float64(capacity)
+	share := func(n *planNode, extra int64) float64 { return float64(n.used+extra) / float64(n.capacity) }
+	var full []*planNode
+	for _, n := range live {
+		if share(n, 0) > mean+threshold {
+			full = append(full, n)
+		}
+	}
+	slices.SortFunc(full, func(a, b *planNode) int { return cmp.Compare(share(b, 0), share(a, 0)) })
+
+	var placed []reconciler.Placement
+	for _, src := range full {
+		excess := src.used - int64(mean*float64(src.capacity))
+		rows, err := tx.Query(ctx, `
+			SELECT r.repo_id, `+repoBytes+` AS bytes
+			  FROM replicas r JOIN repos p ON p.id = r.repo_id
+			 WHERE r.node_id = $1 AND r.state = 'healthy' AND p.deleted_at IS NULL
+			   AND NOT EXISTS (SELECT 1 FROM replicas o WHERE o.repo_id = r.repo_id AND o.state = 'healing')
+			   AND NOT EXISTS (SELECT 1 FROM replicas o JOIN nodes n ON n.id = o.node_id
+			                    WHERE o.repo_id = r.repo_id AND o.state <> 'removing' AND n.state <> 'active')
+			   AND `+repoBytes+` BETWEEN 1 AND $2
+			 ORDER BY bytes DESC, r.repo_id
+			 LIMIT $3`, src.ID, excess, limit-len(placed))
+		if err != nil {
+			return nil, err
+		}
+		type cand struct{ repo, bytes int64 }
+		cands, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (cand, error) {
+			var c cand
+			err := r.Scan(&c.repo, &c.bytes)
+			return c, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(cands) == 0 {
+			continue
+		}
+		repos := make([]int64, len(cands))
+		for i, c := range cands {
+			repos[i] = c.repo
+		}
+		if err := p.loadHeld(ctx, tx, repos); err != nil {
+			return nil, err
+		}
+		for _, c := range cands {
+			if c.bytes > excess {
+				continue
+			}
+			keep := p.keep(c.repo)
+			others := slices.DeleteFunc(slices.Clone(keep), func(n placement.Node) bool { return n.ID == src.ID })
+			dst, ok := p.pickFrom(c.repo, perTarget, others, func(n *planNode) bool {
+				return n != src && n.capacity > 0 && share(n, c.bytes) <= mean
+			})
+			if !ok || !placement.Swap(keep, src.ID, dst) {
+				continue
+			}
+			if err := p.place(ctx, tx, c.repo, dst, src.ID); err != nil {
+				return nil, err
+			}
+			p.nodes[dst.ID].used += c.bytes
+			p.nodes[dst.ID].Free -= c.bytes
+			src.used -= c.bytes
+			src.Free += c.bytes
+			excess -= c.bytes
+			placed = append(placed, reconciler.Placement{Repo: transport.RepoID(c.repo), Node: transport.NodeID(dst.ID)})
+		}
+		if len(placed) >= limit {
+			break
+		}
 	}
 	return placed, tx.Commit(ctx)
 }
@@ -276,8 +420,9 @@ type planner struct {
 
 type planNode struct {
 	placement.Node
-	active, alive bool
-	inflight      int // healing replicas on it
+	active, alive  bool
+	inflight       int // healing replicas on it
+	capacity, used int64
 }
 
 type heldReplica struct {
@@ -285,43 +430,57 @@ type heldReplica struct {
 }
 
 func loadPlanner(ctx context.Context, tx pgx.Tx, alive time.Duration, repos []int64) (*planner, error) {
+	p, err := loadNodes(ctx, tx, alive)
+	if err != nil {
+		return nil, err
+	}
+	return p, p.loadHeld(ctx, tx, repos)
+}
+
+// loadNodes reads every node into a planner with no replicas yet.
+func loadNodes(ctx context.Context, tx pgx.Tx, alive time.Duration) (*planner, error) {
 	p := &planner{nodes: map[string]*planNode{}, held: map[int64][]heldReplica{}}
 	rows, err := tx.Query(ctx, `
-		SELECT n.id, n.zone, n.host, n.capacity_bytes - n.used_bytes, n.state = 'active',
+		SELECT n.id, n.zone, n.host, n.capacity_bytes, n.used_bytes, n.state = 'active',
 		       n.last_heartbeat > now() - $1 * interval '1 microsecond',
 		       (SELECT count(*) FROM replicas r WHERE r.node_id = n.id AND r.state = 'healing')
 		  FROM nodes n ORDER BY n.id`, alive.Microseconds())
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		n := &planNode{}
-		if err := rows.Scan(&n.ID, &n.Zone, &n.Host, &n.Free, &n.active, &n.alive, &n.inflight); err != nil {
-			rows.Close()
+		if err := rows.Scan(&n.ID, &n.Zone, &n.Host, &n.capacity, &n.used, &n.active, &n.alive, &n.inflight); err != nil {
 			return nil, err
 		}
+		n.Free = n.capacity - n.used
 		p.nodes[n.ID] = n
 		p.ids = append(p.ids, n.ID)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return p, rows.Err()
+}
+
+// loadHeld reads the replica rows of those of repos it hasn't yet.
+func (p *planner) loadHeld(ctx context.Context, tx pgx.Tx, repos []int64) error {
+	repos = slices.DeleteFunc(slices.Clone(repos), func(r int64) bool { _, ok := p.held[r]; return ok })
+	if len(repos) == 0 {
+		return nil
 	}
-	rows, err = tx.Query(ctx, `SELECT repo_id, node_id, state FROM replicas WHERE repo_id = ANY ($1)`, repos)
+	rows, err := tx.Query(ctx, `SELECT repo_id, node_id, state FROM replicas WHERE repo_id = ANY ($1)`, repos)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var repo int64
 		var h heldReplica
 		if err := rows.Scan(&repo, &h.node, &h.state); err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		p.held[repo] = append(p.held[repo], h)
 	}
-	rows.Close()
-	return p, rows.Err()
+	return rows.Err()
 }
 
 // keep is the repo's replicas that stay: not removing, on active nodes.
@@ -338,26 +497,33 @@ func (p *planner) keep(repo int64) []placement.Node {
 // pick chooses the repo's next node: alive, active, with no row for the repo, under perTarget
 // seeds.
 func (p *planner) pick(repo int64, perTarget int) (placement.Node, bool) {
+	return p.pickFrom(repo, perTarget, p.keep(repo), nil)
+}
+
+// pickFrom is pick against held, among the nodes ok accepts (nil accepts all).
+func (p *planner) pickFrom(repo int64, perTarget int, held []placement.Node, ok func(*planNode) bool) (placement.Node, bool) {
 	var cands []placement.Node
 	for _, id := range p.ids {
 		n := p.nodes[id]
 		if !n.active || !n.alive || n.inflight >= perTarget ||
-			slices.ContainsFunc(p.held[repo], func(h heldReplica) bool { return h.node == id }) {
+			slices.ContainsFunc(p.held[repo], func(h heldReplica) bool { return h.node == id }) ||
+			(ok != nil && !ok(n)) {
 			continue
 		}
 		cands = append(cands, n.Node)
 	}
-	got := placement.Pick(cands, p.keep(repo), 1)
+	got := placement.Pick(cands, held, 1)
 	if len(got) == 0 {
 		return placement.Node{}, false
 	}
 	return got[0], true
 }
 
-// place adds the healing replica, and counts it against its node.
-func (p *planner) place(ctx context.Context, tx pgx.Tx, repo int64, c placement.Node) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES ($1, $2, 'healing', 0)`,
-		repo, c.ID); err != nil {
+// place adds the healing replica, and counts it against its node. from, when not empty, is the
+// node whose replica it replaces (a space move): FinishSeed gives that one up.
+func (p *planner) place(ctx context.Context, tx pgx.Tx, repo int64, c placement.Node, from string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state, applied_generation, move_from)
+		VALUES ($1, $2, 'healing', 0, NULLIF($3, ''))`, repo, c.ID, from); err != nil {
 		return err
 	}
 	// A fork's new node joins its pool's replica set (design §8.2); the pool sync loop builds
@@ -373,28 +539,49 @@ func (p *planner) place(ctx context.Context, tx pgx.Tx, repo int64, c placement.
 
 // FinishSeed implements reconciler.Store: once a healing replica is current, it becomes
 // healthy, and in the same transaction one replica of the repo is given up: one on a dead
-// (first) or draining node, or else, when the repo now has more than rf replicas on active
-// nodes (a spread move's seed), the worst-placed of the others (placement.Worst).
+// (first) or draining node; or else the one a space move's seed replaces (move_from); or else,
+// when the repo now has more than rf replicas on active nodes (a spread move's seed), the
+// worst-placed of the others (placement.Worst).
 func (s ReconcilerStore) FinishSeed(ctx context.Context, repo transport.RepoID, node transport.NodeID, rf int) (bool, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `UPDATE replicas r SET state = 'healthy', updated_at = now()
-		  FROM repos p
-		 WHERE p.id = r.repo_id AND r.repo_id = $1 AND r.node_id = $2
-		   AND r.state = 'healing' AND r.applied_generation >= p.generation`, int64(repo), string(node))
-	if err != nil || tag.RowsAffected() == 0 {
+	var from *string
+	err = tx.QueryRow(ctx, `SELECT r.move_from FROM replicas r JOIN repos p ON p.id = r.repo_id
+		 WHERE r.repo_id = $1 AND r.node_id = $2
+		   AND r.state = 'healing' AND r.applied_generation >= p.generation
+		   FOR UPDATE OF r`, int64(repo), string(node)).Scan(&from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
 		return false, err
 	}
-	tag, err = tx.Exec(ctx, `UPDATE replicas SET state = 'removing', updated_at = now()
+	if _, err := tx.Exec(ctx, `UPDATE replicas SET state = 'healthy', updated_at = now(), move_from = NULL
+		 WHERE repo_id = $1 AND node_id = $2`, int64(repo), string(node)); err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE replicas SET state = 'removing', updated_at = now()
 		 WHERE (repo_id, node_id) = (
 		   SELECT r.repo_id, r.node_id FROM replicas r JOIN nodes n ON n.id = r.node_id
 		    WHERE r.repo_id = $1 AND r.state <> 'removing' AND n.state IN ('dead', 'draining')
 		    ORDER BY n.state = 'dead' DESC, r.node_id LIMIT 1)`, int64(repo))
 	if err != nil {
 		return false, err
+	}
+	if tag.RowsAffected() == 0 && from != nil {
+		// A space move: the replica on the full node goes, if it is still there and the repo
+		// keeps rf on active nodes without it.
+		tag, err = tx.Exec(ctx, `UPDATE replicas r SET state = 'removing', updated_at = now()
+			 WHERE r.repo_id = $1 AND r.node_id = $2 AND r.state <> 'removing'
+			   AND (SELECT count(*) FROM replicas o JOIN nodes n ON n.id = o.node_id
+			         WHERE o.repo_id = $1 AND o.state <> 'removing' AND n.state = 'active') > $3`,
+			int64(repo), *from, rf)
+		if err != nil {
+			return false, err
+		}
 	}
 	if tag.RowsAffected() == 0 {
 		rows, err := tx.Query(ctx, `SELECT n.id, n.zone, n.host, n.capacity_bytes - n.used_bytes

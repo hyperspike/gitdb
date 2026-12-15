@@ -101,7 +101,8 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	rec := reconciler.New(reconciler.Config{
 		Store: store.ReconcilerStore{Pool: pool}, Nodes: reg, Clock: d.Clock, Log: log, Registerer: d.Registry,
 		Quorum: cfg.WriteQuorum, ReplicationFactor: cfg.ReplicationFactor, ReplaceConcurrency: cfg.ReplaceConcurrency,
-		HealAfter: cfg.HealAfter.D(), TxnTTL: cfg.TxnTTL.D(),
+		RebalanceThreshold: cfg.RebalanceThreshold,
+		HealAfter:          cfg.HealAfter.D(), TxnTTL: cfg.TxnTTL.D(),
 		HeartbeatTTL: cfg.HeartbeatTTL.D(), DeadAfter: cfg.DeadAfter.D(),
 		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(), RulesVersion: rules,
 		OrgKEKs: orgKEKs, BackupInterval: cfg.BackupInterval.D(), BackupFullInterval: cfg.BackupFullInterval.D(),

@@ -11,6 +11,7 @@ var Defaults = map[string]string{
 	"heal_after":                 "10s",
 	"reconciler_lock_poll":       "5s",
 	"replace_concurrency":        "4",
+	"rebalance_threshold":        "0.1",
 	"incoming_sweep_interval":    "5m",
 	"replica_check_interval":     "1m",
 	"txn_ttl":                    "1h",
@@ -241,6 +242,10 @@ type Reconciler struct {
 	HealAfter          Duration `key:"heal_after" design:"heal_after"`
 	LockPoll           Duration `key:"reconciler_lock_poll" design:"reconciler_lock_poll"`
 	ReplaceConcurrency int      `key:"replace_concurrency" design:"replace_concurrency"`
+	// RebalanceThreshold is how far above the cluster's mean disk use, as a share of its
+	// capacity, a node must be before the reconciler moves replicas off it; 0 turns space moves
+	// off.
+	RebalanceThreshold float64  `key:"rebalance_threshold" design:"rebalance_threshold"`
 	TxnTTL             Duration `key:"txn_ttl" design:"txn_ttl"`
 	HeartbeatTTL       Duration `key:"heartbeat_ttl" design:"heartbeat_ttl"`
 	DeadAfter          Duration `key:"dead_after" design:"dead_after"`

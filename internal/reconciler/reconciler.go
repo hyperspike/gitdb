@@ -38,6 +38,10 @@ type Store interface {
 	// AddSpreadMoves adds a healing replica for repos whose replicas share a host, or span
 	// fewer zones than they could, where a live node would spread them further.
 	AddSpreadMoves(ctx context.Context, perTarget int, alive time.Duration, limit int) ([]Placement, error)
+	// AddSpaceMoves adds a healing replica, on a node at or below the cluster's mean disk use,
+	// for repos on nodes more than threshold above it; FinishSeed then gives up the replica
+	// on the full node.
+	AddSpaceMoves(ctx context.Context, threshold float64, perTarget int, alive time.Duration, limit int) ([]Placement, error)
 	// FinishSeed flips a current healing replica to healthy and retires one replica: on a dead
 	// or draining node, or else the worst-placed when the repo has more than rf. It reports
 	// whether the replica was flipped.
@@ -94,10 +98,13 @@ type Config struct {
 	// ReplicationFactor is the target replica count; ReplaceConcurrency bounds seeds in
 	// flight per target node (replace_concurrency).
 	ReplicationFactor, ReplaceConcurrency int
-	HealAfter                             time.Duration
-	TxnTTL                                time.Duration
-	HeartbeatTTL                          time.Duration
-	DeadAfter                             time.Duration
+	// RebalanceThreshold is rebalance_threshold: how far above the mean share of disk used a
+	// node must be for replicas to move off it. Zero turns space moves off.
+	RebalanceThreshold float64
+	HealAfter          time.Duration
+	TxnTTL             time.Duration
+	HeartbeatTTL       time.Duration
+	DeadAfter          time.Duration
 	// HealConcurrency bounds heals in flight; HealBatch bounds replicas per pass.
 	HealConcurrency, HealBatch int
 	// HealTimeout bounds one Heal call. Heal is a control RPC but may fetch a whole repo, so
@@ -157,7 +164,7 @@ type metrics struct {
 	aborted     prometheus.Counter
 	behind      prometheus.Gauge
 	placed      prometheus.Counter
-	moved       prometheus.Counter
+	moved       *prometheus.CounterVec
 	rescans     *prometheus.CounterVec
 	findings    prometheus.Counter
 	revoked     prometheus.Counter
@@ -225,8 +232,9 @@ func New(cfg Config) *Reconciler {
 			Help: "Replicas behind their repo's generation for longer than heal_after, at the last heal pass."}),
 		placed: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_placed_total",
 			Help: "Replacement replicas the reconciler added (M2.C3)."}),
-		moved: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_moved_total",
-			Help: "Replicas the reconciler added to spread a repo over more hosts or zones (design §7, Placement)."}),
+		moved: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_moved_total",
+			Help: "Replicas the reconciler added to move a repo, by reason: spread (over more hosts or zones) or space (off a full node) (design §7, Placement)."},
+			[]string{"reason"}),
 		rescans: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_secret_rescans_total",
 			Help: "Secret-scan queue jobs worked by the reconciler, by result (design §11.9)."}, []string{"result"}),
 		findings: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_secret_rescan_findings_total",
@@ -465,7 +473,8 @@ func (r *Reconciler) healOne(ctx context.Context, lag Lag, sibling transport.Nod
 // Replace adds a healing replica for every repo that has one on a dead or draining node and
 // is below the replication factor on active nodes (M2.C3). The heal loop then seeds it, and
 // once it is current flips it to healthy and retires the old one. At most every spreadEvery it
-// also moves replicas that share a host or zone onto a better-placed node, the same way.
+// also moves replicas the same way: those sharing a host or zone onto a better-placed node,
+// then those on a full node onto an emptier one.
 func (r *Reconciler) Replace(ctx context.Context) error {
 	placed, err := r.cfg.Store.AddReplacements(ctx, r.cfg.ReplicationFactor, r.cfg.Quorum, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
 	for _, p := range placed {
@@ -475,16 +484,25 @@ func (r *Reconciler) Replace(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if now := r.cfg.Clock.Now(); now.Sub(r.lastSpread) >= spreadEvery {
-		r.lastSpread = now
-		moved, err := r.cfg.Store.AddSpreadMoves(ctx, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
-		for _, p := range moved {
-			r.m.moved.Inc()
-			r.cfg.Log.InfoContext(ctx, "replica placed to spread its repo", "repo", int64(p.Repo), "node_id", string(p.Node))
-		}
+	now := r.cfg.Clock.Now()
+	if now.Sub(r.lastSpread) < spreadEvery {
+		return nil
+	}
+	r.lastSpread = now
+	moved, err := r.cfg.Store.AddSpreadMoves(ctx, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
+	for _, p := range moved {
+		r.m.moved.WithLabelValues("spread").Inc()
+		r.cfg.Log.InfoContext(ctx, "replica placed to spread its repo", "repo", int64(p.Repo), "node_id", string(p.Node))
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	moved, err = r.cfg.Store.AddSpaceMoves(ctx, r.cfg.RebalanceThreshold, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
+	for _, p := range moved {
+		r.m.moved.WithLabelValues("space").Inc()
+		r.cfg.Log.InfoContext(ctx, "replica placed to move its repo off a full node", "repo", int64(p.Repo), "node_id", string(p.Node))
+	}
+	return err
 }
 
 // pickSibling chooses where a heal fetches from: the least-loaded sibling at or past the

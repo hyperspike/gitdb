@@ -53,6 +53,9 @@ type Store interface {
 	// SetReplicasLost stamps this node's replicas of missing as lost and clears the stamp on
 	// its others (CheckReplicas).
 	SetReplicasLost(ctx context.Context, missing []transport.RepoID) error
+	// SetReplicaBytes records this node's replica's size on disk (migration 0024), which the
+	// reconciler's space moves go by.
+	SetReplicaBytes(ctx context.Context, repo transport.RepoID, bytes int64) error
 }
 
 // Snapshot is PostgreSQL's view of a repo at one generation.

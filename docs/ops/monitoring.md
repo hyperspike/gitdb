@@ -56,7 +56,8 @@ Here are the key metrics of design §13 and the names they export under. All car
 | Reads | `gitdb_reads_total{kind,outcome}`, `gitdb_read_seconds{kind}`, `gitdb_read_replica_retries_total` | router |
 | Repos below Q | `gitdb_repos_below_quorum` | reconciler |
 | Repos lost (no replica on disk) | `gitdb_repos_lost` | reconciler |
-| Repos with replicas sharing a host or short of a zone | `gitdb_repos_misplaced{domain}`, `gitdb_reconciler_replicas_moved_total` | reconciler |
+| Repos with replicas sharing a host or short of a zone | `gitdb_repos_misplaced{domain}`, `gitdb_reconciler_replicas_moved_total{reason="spread"}` | reconciler |
+| Replicas moved off full nodes | `gitdb_reconciler_replicas_moved_total{reason="space"}` | reconciler |
 | Replicas missing from a node's disk | `gitdb_node_replicas_missing` | node |
 | Quarantine bytes | `gitdb_node_quarantine_bytes` | node |
 | Maintenance queue depth | `gitdb_maintenance_due_replicas` | reconciler |

@@ -2,7 +2,10 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -236,7 +239,9 @@ func (n *Node) RunMaintenance(ctx context.Context, repo transport.RepoID, task t
 	case transport.MaintPackRefs:
 		err = n.packRefs(ctx, repo, dir)
 	case transport.MaintFullRepack, transport.MaintPrune:
-		err = n.weekly(ctx, repo, dir)
+		if err = n.weekly(ctx, repo, dir); err == nil {
+			n.recordBytes(ctx, repo, dir)
+		}
 	default:
 		err = fmt.Errorf("%w: unknown maintenance task %d", transport.ErrRejected, task)
 	}
@@ -244,6 +249,46 @@ func (n *Node) RunMaintenance(ctx context.Context, repo transport.RepoID, task t
 		return 0, err
 	}
 	return n.cfg.Store.Applied(ctx, repo)
+}
+
+// recordBytes measures the repo on disk once the weekly repack has compacted it, for the
+// reconciler's space moves. A failure is logged, not returned: the maintenance itself is done,
+// and the size is only a hint.
+func (n *Node) recordBytes(ctx context.Context, repo transport.RepoID, dir string) {
+	b, err := dirBytes(dir)
+	if err == nil {
+		err = n.cfg.Store.SetReplicaBytes(ctx, repo, b)
+	}
+	if err != nil && ctx.Err() == nil {
+		n.cfg.Log.WarnContext(ctx, "recording replica size failed", "repo", int64(repo), "err", err)
+	}
+}
+
+// dirBytes is the apparent size of the regular files under dir. Files that vanish while it
+// walks (a concurrent repack's old packs) are skipped.
+func dirBytes(dir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	return total, err
 }
 
 // weekly is the cruft repack and prune (design §8.1). A lagging replica may hold promoted

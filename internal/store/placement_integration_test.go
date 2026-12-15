@@ -144,6 +144,107 @@ func TestPlacementByFailureDomain(t *testing.T) {
 	}
 }
 
+// Space moves (migration 0024): a node more than rebalance_threshold above the cluster's mean
+// disk use gives repos to nodes that stay at or below it, never narrowing a repo's spread, and
+// FinishSeed then retires the replica on the full node.
+func TestSpaceMoves(t *testing.T) {
+	db := srv.NewDB(t)
+	s := seedData(t, db)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Super.Exec(ctx(t), sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	addNode := func(id, host string, used int64) {
+		t.Helper()
+		exec(`INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, used_bytes, host)
+			VALUES ($1, $1 || ':1', $1 || ':2', 'active', now(), 1000, $2, $3)`, id, used, host)
+	}
+	var repoC, repoD int64
+	if err := db.Super.QueryRow(ctx(t), `INSERT INTO repos (org_id, path) VALUES ($1, 'a/three') RETURNING id`, s.orgA).Scan(&repoC); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Super.QueryRow(ctx(t), `INSERT INTO repos (org_id, path) VALUES ($1, 'a/four') RETURNING id`, s.orgA).Scan(&repoD); err != nil {
+		t.Fatal(err)
+	}
+	// Mean use is 1600/4000 = 0.4; n1 at 0.9 is full by 500 bytes. n4 shares a host with n2.
+	addNode("n1", "", 900)
+	addNode("n2", "h2", 300)
+	addNode("n3", "", 300)
+	addNode("n4", "h2", 100)
+	exec(`UPDATE repos SET generation = 3`)
+	for _, r := range []struct {
+		repo  int64
+		bytes any
+	}{{s.repoA, 300}, {s.repoB, nil}, {repoC, 600}, {repoD, 50}} {
+		// Only n2 has measured each: a repo's size is its largest replica's.
+		exec(`INSERT INTO replicas (repo_id, node_id, state, applied_generation, bytes) VALUES
+			($1, 'n1', 'healthy', 3, NULL), ($1, 'n2', 'healthy', 3, $2), ($1, 'n3', 'healthy', 3, NULL)`, r.repo, r.bytes)
+	}
+
+	rs := store.ReconcilerStore{Pool: db.Pool(t, "gitdb_reconciler")}
+	const alive = time.Minute
+	moves := func(threshold float64) []reconciler.Placement {
+		t.Helper()
+		got, err := rs.AddSpaceMoves(ctx(t), threshold, 2, alive, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if got := moves(0); len(got) != 0 {
+		t.Fatalf("threshold 0 moved %v", got)
+	}
+	// n4 is the only node without the repos, and on n2's host: each move would put two
+	// replicas on h2.
+	if got := moves(0.1); len(got) != 0 {
+		t.Fatalf("moved onto a shared host: %v", got)
+	}
+
+	// On a host of its own, n4 takes A (300 bytes: n4 ends at 0.4, the mean). C (600) is more
+	// than n1's excess, B has no size yet, and D no longer fits on n4.
+	exec(`UPDATE nodes SET host = 'h4' WHERE id = 'n4'`)
+	want := []reconciler.Placement{{Repo: transport.RepoID(s.repoA), Node: "n4"}}
+	if got := moves(0.1); !slices.Equal(got, want) {
+		t.Fatalf("moves = %v, want %v", got, want)
+	}
+	// In flight, n1 counts as 300 lighter and n4 as 300 heavier: nothing more moves.
+	if got := moves(0.1); len(got) != 0 {
+		t.Fatalf("second round moved %v", got)
+	}
+
+	// Seeded: n4 turns healthy and n1's replica of A goes, not the worst-placed one.
+	exec(`UPDATE replicas SET applied_generation = 3 WHERE node_id = 'n4'`)
+	if ok, err := rs.FinishSeed(ctx(t), transport.RepoID(s.repoA), "n4", 3); err != nil || !ok {
+		t.Fatalf("FinishSeed: %v, %v", ok, err)
+	}
+	var moveFrom *string
+	if err := db.Super.QueryRow(ctx(t), `SELECT move_from FROM replicas WHERE repo_id = $1 AND node_id = 'n4'`, s.repoA).Scan(&moveFrom); err != nil {
+		t.Fatal(err)
+	}
+	if moveFrom != nil {
+		t.Errorf("move_from = %q after the seed finished, want NULL", *moveFrom)
+	}
+	rows, err := db.Super.Query(ctx(t), `SELECT node_id, state FROM replicas WHERE repo_id = $1`, s.repoA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for rows.Next() {
+		var n, st string
+		if err := rows.Scan(&n, &st); err != nil {
+			t.Fatal(err)
+		}
+		got[n] = st
+	}
+	rows.Close()
+	if want := map[string]string{"n1": "removing", "n2": "healthy", "n3": "healthy", "n4": "healthy"}; !mapsEqual(got, want) {
+		t.Fatalf("replicas = %v, want %v", got, want)
+	}
+}
+
 func mapsEqual(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false

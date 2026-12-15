@@ -100,6 +100,11 @@ func (s *nodeStore) SetReplicasLost(ctx context.Context, missing []transport.Rep
 	return err
 }
 
+func (s *nodeStore) SetReplicaBytes(ctx context.Context, repo transport.RepoID, bytes int64) error {
+	_, err := s.q.SetReplicaBytes(ctx, db.SetReplicaBytesParams{RepoID: int64(repo), NodeID: s.id, Bytes: &bytes})
+	return err
+}
+
 func (s *nodeStore) CASApplied(ctx context.Context, repo transport.RepoID, from, to transport.Generation) (bool, error) {
 	n, err := s.q.CASAppliedGeneration(ctx, db.CASAppliedGenerationParams{
 		RepoID: int64(repo), NodeID: s.id, FromGeneration: int64(from), ToGeneration: int64(to)})

@@ -224,6 +224,25 @@ func (q *Queries) RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapsho
 	return items, nil
 }
 
+const setReplicaBytes = `-- name: SetReplicaBytes :execrows
+UPDATE replicas SET bytes = $1 WHERE repo_id = $2 AND node_id = $3
+`
+
+type SetReplicaBytesParams struct {
+	Bytes  *int64
+	RepoID int64
+	NodeID string
+}
+
+// Records this node's replica's size on disk, after weekly maintenance (migration 0024).
+func (q *Queries) SetReplicaBytes(ctx context.Context, arg SetReplicaBytesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setReplicaBytes, arg.Bytes, arg.RepoID, arg.NodeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setReplicasLost = `-- name: SetReplicasLost :execrows
 UPDATE replicas
    SET lost_at = CASE WHEN repo_id = ANY($1::bigint[]) THEN coalesce(lost_at, now()) END

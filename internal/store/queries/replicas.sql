@@ -49,3 +49,7 @@ SELECT repo_id FROM replicas
 UPDATE replicas
    SET lost_at = CASE WHEN repo_id = ANY(@missing::bigint[]) THEN coalesce(lost_at, now()) END
  WHERE node_id = @node_id AND (lost_at IS NOT NULL OR repo_id = ANY(@missing::bigint[]));
+
+-- name: SetReplicaBytes :execrows
+-- Records this node's replica's size on disk, after weekly maintenance (migration 0024).
+UPDATE replicas SET bytes = @bytes WHERE repo_id = @repo_id AND node_id = @node_id;

@@ -14,8 +14,8 @@
 //     and no repo is below quorum. Deployments gated after the nodes (the routers) stay paused
 //     until every node runs the version.
 //
-// Rebalancing is not done: the reconciler has no primitive to move one replica, so a new node
-// fills as repos are created and as other nodes are retired (docs/ops/kubernetes.md).
+// Rebalancing is the reconciler's: it moves replicas onto a new node for spread and off full
+// nodes for space (design §7, Placement), so the operator only adds and retires nodes.
 package operator
 
 import (
