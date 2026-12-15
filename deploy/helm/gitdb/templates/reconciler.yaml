@@ -1,0 +1,83 @@
+{{- $name := printf "%s-reconciler" (include "gitdb.fullname" .) -}}
+{{- $ctx := dict "root" . "name" "reconciler" -}}
+{{- $pg := ternary (printf "%s-pg" $name) "" (eq .Values.postgres.auth "cert") -}}
+{{- $v := dict "root" . "tls" (printf "%s-mtls" $name) "pg" $pg "secret" .Values.secrets.reconciler "login" "gitdb_reconciler" "env" .Values.reconciler.env -}}
+# The reconciler: every replica polls for the reconciler lock; the one holding it runs the
+# loops (design §7), the others are hot spares (F16). It rolls first in an upgrade.
+{{ include "gitdb.serviceCerts" (dict "root" . "name" $name "role" "reconciler" "login" "gitdb_reconciler") }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "gitdb.selector" $ctx | nindent 6 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.reconciler.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {{- include "gitdb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gitdb.labels" $ctx | nindent 8 }}
+      annotations:
+        gitdb.hyperspike.io/version: {{ include "gitdb.version" . | quote }}
+    spec:
+      {{- include "gitdb.podSecurity" . | nindent 6 }}
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels: {{- include "gitdb.selector" $ctx | nindent 12 }}
+      {{- with .Values.reconciler.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.reconciler.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.reconciler.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: reconciler
+        image: {{ include "gitdb.image" (dict "root" . "name" "reconciler") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        env:
+        {{- include "gitdb.commonEnv" $v | nindent 8 }}
+        - {name: GITDB_PLATFORM_KEK_FILE, value: /etc/gitdb/secrets/platform.kek}
+        {{- with .Values.reconciler.kekStore }}
+        - {name: GITDB_KEK_STORE, value: {{ . | quote }}}
+        {{- if hasPrefix "transit:" . }}
+        - {name: GITDB_KEK_TOKEN_FILE, value: /etc/gitdb/secrets/kek-token}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.objectStore.bucket }}
+        {{- include "gitdb.objectStoreEnv" (dict "root" . "accessKey" .Values.objectStore.reconcilerAccessKey "dir" "/etc/gitdb/secrets") | nindent 8 }}
+        {{- end }}
+        ports:
+        - {name: metrics, containerPort: 9090}
+        {{- include "gitdb.probes" dict | nindent 8 }}
+        {{- with .Values.reconciler.resources }}
+        resources: {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- include "gitdb.containerSecurity" . | nindent 8 }}
+        volumeMounts:
+        {{- include "gitdb.mounts" $v | nindent 8 }}
+      volumes:
+      {{- include "gitdb.volumes" $v | nindent 6 }}

@@ -67,7 +67,7 @@ spec:
   uris: ["spiffe://gitdb/node/gitdb-node-0"]
 ```
 
-Mount the Secret with `defaultMode: 0440` (the default 0644 is refused, see below). The kubelet updates mounted Secrets in place, and the services pick up the change. The Helm chart (K1) will template one per StatefulSet ordinal; cert-manager's csi-driver-spiffe is an alternative that issues per pod without Secrets.
+Mount the Secret with `defaultMode: 0440` (the default 0644 is refused, see below). The kubelet updates mounted Secrets in place, and the services pick up the change. On Kubernetes the chart creates these for routers and the reconciler, and gitdb-operator one per node ([Kubernetes](kubernetes.md)); cert-manager's csi-driver-spiffe is an alternative that issues per pod without Secrets.
 
 **step-ca or another ACME server** works the same way, with `step ca certificate --san spiffe://gitdb/node/node1` and `step ca renew --daemon`.
 

@@ -1,0 +1,126 @@
+{{- $name := printf "%s-router" (include "gitdb.fullname" .) -}}
+{{- $ctx := dict "root" . "name" "router" -}}
+{{- $https := .Values.router.https.existingSecret | default (printf "%s-https" $name) -}}
+{{- $pg := ternary (printf "%s-pg" $name) "" (eq .Values.postgres.auth "cert") -}}
+{{- $v := dict "root" . "tls" (printf "%s-mtls" $name) "pg" $pg "secret" .Values.secrets.router "login" "gitdb_router" "env" .Values.router.env -}}
+# Routers behind a LoadBalancer Service (M4.D1, design §10.3; deploy/kubernetes/router.yaml has
+# the reasoning). With orderedRollout the Deployment is created and upgraded paused:
+# gitdb-operator unpauses it once every node runs the release, so routers roll last.
+{{ include "gitdb.serviceCerts" (dict "root" . "name" $name "role" "router" "login" "gitdb_router") }}
+{{- if not .Values.router.https.existingSecret }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $https }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  secretName: {{ $https }}
+  dnsNames: {{- required "router.https.dnsNames or router.https.existingSecret is required" .Values.router.https.dnsNames | toYaml | nindent 4 }}
+  usages: [server auth, digital signature]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {{- include "gitdb.issuerRef" (.Values.router.https.issuer.name | empty | ternary .Values.certificates.issuer .Values.router.https.issuer) | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}{{ with .Values.router.service.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+  {{- with .Values.router.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.router.service.type }}
+  {{- if ne .Values.router.service.type "ClusterIP" }}
+  externalTrafficPolicy: {{ .Values.router.service.externalTrafficPolicy }}
+  {{- end }}
+  ipFamilyPolicy: {{ .Values.router.service.ipFamilyPolicy }}
+  selector: {{- include "gitdb.selector" $ctx | nindent 4 }}
+  ports:
+  - {name: https, port: {{ .Values.router.service.httpsPort }}, targetPort: https}
+  - {name: ssh, port: {{ .Values.router.service.sshPort }}, targetPort: ssh}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "gitdb.selector" $ctx | nindent 6 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.router.replicas }}
+  paused: {{ .Values.orderedRollout }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {{- include "gitdb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gitdb.labels" $ctx | nindent 8 }}
+      annotations:
+        gitdb.hyperspike.io/version: {{ include "gitdb.version" . | quote }}
+    spec:
+      {{- include "gitdb.podSecurity" . | nindent 6 }}
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # drain_delay + drain_timeout + a little: past this the kubelet SIGKILLs the router and
+      # cuts the connections it is still finishing.
+      terminationGracePeriodSeconds: {{ .Values.router.terminationGracePeriodSeconds }}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels: {{- include "gitdb.selector" $ctx | nindent 12 }}
+      {{- with .Values.router.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.router.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.router.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: router
+        image: {{ include "gitdb.image" (dict "root" . "name" "router") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        env:
+        {{- include "gitdb.commonEnv" $v | nindent 8 }}
+        - {name: GITDB_HTTPS_LISTEN, value: ":8443"}
+        - {name: GITDB_SSH_LISTEN, value: ":2222"}
+        - {name: GITDB_HTTPS_CERT_FILE, value: /etc/gitdb/https/tls.crt}
+        - {name: GITDB_HTTPS_KEY_FILE, value: /etc/gitdb/https/tls.key}
+        - {name: GITDB_SSH_HOST_KEY_FILES, value: "/etc/gitdb/secrets/ssh_host_ed25519_key,/etc/gitdb/secrets/ssh_host_ecdsa_key"}
+        - {name: GITDB_PLATFORM_KEK_FILE, value: /etc/gitdb/secrets/platform.kek}
+        - {name: GITDB_DRAIN_DELAY, value: {{ .Values.router.drainDelay | quote }}}
+        - {name: GITDB_DRAIN_TIMEOUT, value: {{ .Values.router.drainTimeout | quote }}}
+        ports:
+        - {name: https, containerPort: 8443}
+        - {name: ssh, containerPort: 2222}
+        - {name: metrics, containerPort: 9090}
+        # Every 2s with one failure: the front door must see a drain within drain_delay.
+        {{- include "gitdb.probes" (dict "period" 2 "failures" 1) | nindent 8 }}
+        {{- with .Values.router.resources }}
+        resources: {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- include "gitdb.containerSecurity" . | nindent 8 }}
+        volumeMounts:
+        {{- include "gitdb.mounts" $v | nindent 8 }}
+        - {name: https, mountPath: /etc/gitdb/https, readOnly: true}
+      volumes:
+      {{- include "gitdb.volumes" $v | nindent 6 }}
+      - name: https
+        secret: {secretName: {{ $https }}, defaultMode: 0440}

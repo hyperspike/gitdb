@@ -33,7 +33,7 @@ const Password = "test"
 const template = "gitdb_template"
 
 // Roles that get a test password.
-var serviceRoles = []string{"gitdb_migrator", "gitdb_router", "gitdb_reconciler", "gitdb_backup"}
+var serviceRoles = []string{"gitdb_migrator", "gitdb_router", "gitdb_reconciler", "gitdb_backup", "gitdb_operator"}
 
 // Server is a PostgreSQL container holding a migrated template database.
 type Server struct {

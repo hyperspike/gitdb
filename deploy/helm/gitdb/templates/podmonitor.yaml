@@ -1,0 +1,17 @@
+{{- if .Values.podMonitor.enabled }}
+# Prometheus Operator: scrape :9090 on every GitDB pod. The service comes from the job label
+# (gitdb-router, gitdb-node, ...), as deploy/monitoring/alerts.yml expects.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "gitdb.fullname" . }}
+  labels: {{- include "gitdb.labels" (dict "root" . "name" "monitoring") | nindent 4 }}{{ with .Values.podMonitor.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: gitdb
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  jobLabel: app.kubernetes.io/name
+  podMetricsEndpoints:
+  - port: metrics
+{{- end }}

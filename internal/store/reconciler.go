@@ -273,19 +273,24 @@ func (s ReconcilerStore) FinishSeed(ctx context.Context, repo transport.RepoID, 
 // migrator. drain: active → draining; undrain: draining → active; dead: any → dead. A dead
 // node is never brought back here: its replicas have been, or are being, replaced.
 func SetNodeState(ctx context.Context, dsn, id, action string) (string, error) {
+	pool, err := Open(ctx, dsn)
+	if err != nil {
+		return "", err
+	}
+	defer pool.Close()
+	return setNodeState(ctx, pool, id, action)
+}
+
+// setNodeState is SetNodeState on an open pool, as the migrator or gitdb_operator.
+func setNodeState(ctx context.Context, pool *pgxpool.Pool, id, action string) (string, error) {
 	from, to := map[string][]string{
 		"drain": {"active"}, "undrain": {"draining"}, "dead": {"active", "draining"},
 	}[action], map[string]string{"drain": "draining", "undrain": "active", "dead": "dead"}[action]
 	if to == "" {
 		return "", fmt.Errorf("store: unknown node action %q", action)
 	}
-	pool, err := Open(ctx, dsn)
-	if err != nil {
-		return "", err
-	}
-	defer pool.Close()
 	var prev string
-	err = pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT state FROM nodes WHERE id = $1 FOR UPDATE`, id).Scan(&prev); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("store: no node %q", id)

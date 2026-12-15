@@ -108,9 +108,10 @@ An attacker with code execution on one node holds its mTLS certificate, its Post
 | A licence that obliges source release (AGPL) or restricts distribution | `go-licenses check` over the shipped binaries (linux/amd64), refusing forbidden, restricted and unidentified licences; every linked module's licence is recorded in [licences.csv](licences.csv) and a change fails the audit until reviewed | `make audit`; design §10.4 (no Mimir or Loki code, no TruffleHog) |
 | A tampered module download | `go.sum` pins every module; `GOFLAGS` defaults verify against the checksum database | Go toolchain |
 | A tampered build tool | Tools (buf, sqlc, goose, govulncheck, go-licenses) pinned in `tools/go.mod`; `make generate` must leave the tree unchanged | `make generate` in CI |
-| A tampered base image or downloaded binary | WAL-G is pinned by SHA-256; base images are pinned by tag only | Partial: [TM-5](#open-items) |
+| A tampered base image or downloaded binary | Release base images (`golang`, `alpine`) pinned by digest; WAL-G pinned by SHA-256. The dev-only images (Patroni, e2e clients) are pinned by tag | Dockerfile (M4.K1) |
 | Debug code in release builds | Failpoints exist only with `-tags failpoints` (dev and e2e images); pprof listens on loopback only | Dockerfile `GO_TAGS=""` default; `PprofServer` refuses non-loopback |
-| Unsigned images, no SBOM | Signed multi-arch images with an SBOM are K1 | [TM-5](#open-items) |
+| Unsigned images, no SBOM | Every release image is multi-arch, carries an SPDX SBOM and SLSA provenance as BuildKit attestations, and is signed with cosign by digest; the script verifies each signature and SBOM after pushing. Clusters check signatures at admission | `scripts/images.sh`, [Kubernetes](../ops/kubernetes.md#images) (M4.K1); keyless signing needs the release workflow (open, TM-10) |
+| A compromised Kubernetes operator | `gitdb_operator` (migration 0022) reads node and replica counts and repo generations, changes node states, and creates `node_*` logins: `CREATEROLE` manages only roles it created (PostgreSQL 16), and `gitdb_node` is granted with `ADMIN OPTION, INHERIT FALSE, SET FALSE`, so it can't act as a node. It can drain or kill nodes (availability), never read a repo's name, a ref or data. In Kubernetes it may create pods and certificates in its namespace only | `TestOperatorStore` lists what it may not do |
 
 ## 5. Data classes in flight and at rest
 
@@ -121,7 +122,7 @@ An attacker with code execution on one node holds its mTLS certificate, its Post
 | Service ↔ PostgreSQL | `sslmode=verify-full`; nodes authenticate by client certificate; the root CA and client certificates reload on change (M4.X1) |
 | Logs, metrics, traces | Ids only, never paths or ref names: the slog handler scrubs `path`/`ref`-like attributes, a lint rule and a registry test refuse such metric labels, span attributes carry ids and counts (M0.3, M4.O3) |
 | Access logs | Confidential, their own stream, 90-day retention by the shipper (M4.O3) |
-| Node disks, PG volumes | LUKS2 (K1, host provisioning) |
+| Node disks, PG volumes | LUKS2 (`aes-xts-plain64`, 4K sectors), unlocked by Clevis (Tang and/or TPM2): `deploy/host/luks-provision.sh`, [Disk encryption](../ops/disk-encryption.md) (K1) |
 | Backup bundles | Per-org KEK envelope encryption, AES-256-GCM bound to org, repo, generation and kind (M4.B1) |
 | PG WAL and base backups | WAL-G with libsodium; a test checks the bucket holds ciphertext (M4.B3) |
 | Secrets on disk | Files from the secret store; services refuse any that other users can read (M4.X1) |
@@ -159,8 +160,9 @@ Design §11.10 defines three. The threats are that erasure leaves a readable cop
 | TM-2 | The policy hook can be dialled in plaintext over TCP when `policy_hook_ca_file` is unset | Allow plaintext only for `unix://` targets | M5 |
 | TM-3 | Slow-body clients hold router connections; HTTP has no read or idle timeout beyond headers | `IdleTimeout` on the git server, per-source connection limits at the front door | D1 |
 | TM-4 | Per-source auth limits use the TCP peer, which is the front door until PROXY v2 is on | PROXY protocol v2 on a listener restricted to the front door's ranges | D1 |
-| TM-5 | Base images by tag, no image signatures or SBOM | Pin images by digest; signed multi-arch images with an SBOM | K1 |
+| TM-5 | ~~Base images by tag, no image signatures or SBOM~~ | Done in K1: release bases by digest, signed images with SBOM and provenance | K1 (done) |
 | TM-6 | Git itself parses attacker input on nodes | Track git security releases; raise `gitexec.MinVersion` and the node image's git with each | ongoing (runbook) |
-| TM-7 | One shared OpenBao AppRole issues every role's certificate in compose | Per-service login bound to one identity (`allowed_uri_sans_template`, per-node Kubernetes auth roles) | K1 |
+| TM-7 | One shared OpenBao AppRole issues every role's certificate in compose. On Kubernetes, a cert-manager CA issuer signs any identity a `Certificate` in the namespace asks for, so namespace RBAC is the bound | cert-manager approver-policy with one policy per role, each bound to its service account (the operator alone for `spiffe://<td>/node/*`) | after K1 (needs approver-policy in the rehearsal) |
+| TM-10 | Release images are signed with a key until a release workflow with an OIDC identity exists | Keyless signing from the release workflow; admission policy on the workflow identity | with CI |
 | TM-8 | A compromised reconciler can destroy KEKs and delete repos | Two-person approval for tenant erasure; KEK destruction delayed by the KMS pending-deletion window | after M4 (regulated level) |
 | TM-9 | A gRPC connection opened before a certificate was revoked or its CA dropped keeps working until it closes | `MaxConnectionAge` on node servers, with a grace longer than the longest bulk stream, so every connection re-handshakes within a bound | G1 (measure stream lengths first) |

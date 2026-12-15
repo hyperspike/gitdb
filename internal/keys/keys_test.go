@@ -182,6 +182,12 @@ func TestFileKEKChecks(t *testing.T) {
 	if _, err := LoadFileKEK(path); err == nil {
 		t.Error("world-readable key file accepted")
 	}
+	if err := os.Chmod(path, 0o440); err != nil { // a Secret mounted under fsGroup
+		t.Fatal(err)
+	}
+	if _, err := LoadFileKEK(path); err != nil {
+		t.Errorf("group-readable key file refused: %v", err)
+	}
 	if err := GenerateFileKEK(path); err == nil {
 		t.Error("GenerateFileKEK overwrote an existing file")
 	}

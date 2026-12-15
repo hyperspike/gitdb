@@ -45,14 +45,15 @@ type FileKEK struct {
 	current int
 }
 
-// LoadFileKEK reads a key file. The file must not be readable by group or others.
+// LoadFileKEK reads a key file. The file must not be accessible by others; its group may read
+// it, as a Kubernetes Secret mounted 0440 under the pod's fsGroup is (M4.X1's rule).
 func LoadFileKEK(path string) (*FileKEK, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("keys: %s is accessible by group or others (mode %v); chmod 600 it", path, st.Mode().Perm())
+	if st.Mode().Perm()&0o007 != 0 {
+		return nil, fmt.Errorf("keys: %s is accessible by others (mode %v); chmod o-rwx it", path, st.Mode().Perm())
 	}
 	f, err := os.Open(path) // #nosec G304 -- the path is operator configuration
 	if err != nil {

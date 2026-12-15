@@ -3,7 +3,7 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 DOCS_PORT ?= 8000
 
-.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 monitoring-check tools clean \
+.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 k8s-chart images chart-check monitoring-check tools clean \
 	docs docs-build diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
@@ -93,6 +93,23 @@ frontdoor:
 ## frontdoor-f27: F27 on the same cluster: kill a node that carries the VIP under load
 frontdoor-f27:
 	@scripts/frontdoor-k8s.sh f27
+
+## k8s-chart: the Helm chart and gitdb-operator (M4.K1) on minikube: scale, retire, a rolling
+## upgrade and a lost host, each under load. Run `scripts/k8s-chart.sh up` once first and
+## `down` after; the report goes to K1_REPORT
+k8s-chart:
+	@scripts/k8s-chart.sh test
+
+## images: release images (M4.K1): multi-arch, standard and -fips, with SBOM and provenance,
+## pushed to REGISTRY as VERSION and signed with cosign (see scripts/images.sh)
+images:
+	@scripts/images.sh
+
+## chart-check: lint and render the Helm chart, and check its CRD matches the Go types
+chart-check:
+	@helm lint deploy/helm/gitdb --set router.https.dnsNames='{git.example.com}'
+	@helm template gitdb deploy/helm/gitdb --set router.https.dnsNames='{git.example.com}' >/dev/null
+	@cd internal/operator/api/v1alpha1 && go generate . && git diff --exit-code -- . ../../../../deploy/helm/gitdb/crds
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

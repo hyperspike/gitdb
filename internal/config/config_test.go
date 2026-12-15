@@ -119,7 +119,7 @@ func TestDefaultsMatchDesign(t *testing.T) {
 // Every default is used by at least one service, and every default parses.
 func TestDefaultsAreUsed(t *testing.T) {
 	used := map[string]bool{}
-	for _, cfg := range []any{&Router{}, &Node{}, &Reconciler{}} {
+	for _, cfg := range []any{&Router{}, &Node{}, &Reconciler{}, &Operator{}} {
 		fs, err := fields(cfg)
 		if err != nil {
 			t.Fatal(err)

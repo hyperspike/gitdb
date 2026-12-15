@@ -2,6 +2,8 @@
 
 These are the procedures for changing the cluster's shape, and for a reconciler that has stopped making progress. For a lost disk, see [Disk loss](disk-loss.md).
 
+On Kubernetes, gitdb-operator does the node procedures below (adding, draining and removing, marking a lost node dead, upgrading in order) when the chart's values change; see [Kubernetes](kubernetes.md#node-lifecycle). The steps here are what it does, and what to do by hand elsewhere or when it can't.
+
 ## Adding a node
 
 A node needs four things, all named after its id (say `n4`):
@@ -19,10 +21,10 @@ Start it. It registers on its first heartbeat and is `active` at once. New repos
 gitdb-admin node drain n2     # stop placing on n2 and move its replicas away
 ```
 
-While a node is `draining`, the reconciler adds a replacement replica elsewhere for each of its repos and seeds it from a current sibling. Only then is the draining replica retired. The node keeps serving reads and taking pushes until its replicas are moved, so quorum never drops. Watch `gitdb_reconciler_replicas_placed_total` until the node holds no replicas:
+While a node is `draining`, the reconciler adds a replacement replica elsewhere for each of its repos and seeds it from a current sibling. Only then is the draining replica retired. The node keeps serving reads and taking pushes until its replicas are moved, so quorum never drops. Watch `gitdb_reconciler_replicas_placed_total` until the node holds no replica that isn't `removing` (a replica turns `removing` once its replacement is current; the row, and the node's copy, stay for `archive_grace`):
 
 ```sql
-SELECT count(*) FROM replicas WHERE node_id = 'n2';
+SELECT count(*) FROM replicas WHERE node_id = 'n2' AND state <> 'removing';
 ```
 
 Then stop the process and mark it dead, so nothing waits for it:
@@ -88,4 +90,4 @@ A release is rolled one process at a time, under load, with no downtime beyond c
 3. **Nodes, one at a time.** Wait for each to pass `/readyz` and for `gitdb_repos_below_quorum` to return to 0 before the next. A node restarting is a short F6: pushes still reach a quorum on the other two replicas, and the node is healed when it comes back.
 4. **Routers last,** each drained as in [Draining a router](#draining-a-router). Routers are the callers of every node RPC, so any new field they send reaches nodes that already understand it. The reconciler is a caller too: a release whose reconciler starts using new node behaviour (as `restore --rebuild` does) says so, and that feature waits until every node runs the release.
 
-The game-day rehearsal runs this order under load: [gameday-2026-12-13.md](../gameday-2026-12-13.md).
+The game-day rehearsal runs this order under load: [gameday-2026-12-13.md](../gameday-2026-12-13.md). On Kubernetes, `helm upgrade` runs it: a pre-upgrade hook migrates, the operator rolls the nodes once the reconciler has rolled out and unpauses the routers last ([Kubernetes](kubernetes.md#upgrading)).

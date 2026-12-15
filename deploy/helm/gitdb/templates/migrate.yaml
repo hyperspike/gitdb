@@ -1,0 +1,48 @@
+{{- if .Values.migrate.enabled }}
+# Migrations before anything rolls (plan §8): forward-only, and none breaks the previous
+# release's binaries, which keep running until their turn (migration 0020's min_binary).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "gitdb.fullname" . }}-migrate
+  labels: {{- include "gitdb.labels" (dict "root" . "name" "migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  template:
+    metadata:
+      labels: {{- include "gitdb.labels" (dict "root" . "name" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- include "gitdb.podSecurity" . | nindent 6 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: migrate
+        image: {{ include "gitdb.image" (dict "root" . "name" "admin") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args: [migrate, up]
+        env:
+        - name: GITDB_ADMIN_DSN
+          valueFrom: {secretKeyRef: {name: {{ .Values.migrate.dsnSecret }}, key: dsn}}
+        {{- include "gitdb.containerSecurity" . | nindent 8 }}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        {{- if .Values.postgres.rootCA.secret }}
+        - {name: pg-ca, mountPath: /etc/gitdb/pg-ca, readOnly: true}
+        {{- end }}
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      {{- if .Values.postgres.rootCA.secret }}
+      - name: pg-ca
+        secret:
+          secretName: {{ .Values.postgres.rootCA.secret }}
+          defaultMode: 0440
+      {{- end }}
+{{- end }}

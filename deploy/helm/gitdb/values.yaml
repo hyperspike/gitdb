@@ -1,0 +1,159 @@
+# GitDB on Kubernetes (M4.K1). docs/ops/kubernetes.md walks through an install.
+#
+# What the chart expects to exist (it never creates secrets):
+#   - cert-manager, and an Issuer or ClusterIssuer for the cluster CA (certificates.issuer);
+#   - PostgreSQL 16 or later, migrated by the chart's hook as the migrator, with pg_hba
+#     accepting client certificates from that CA for gitdb_router, gitdb_reconciler,
+#     gitdb_operator and node_* (or passfiles, postgres.auth=passfile);
+#   - the Secrets named under secrets.* below;
+#   - for the router Service: a LoadBalancer implementation (Cilium LB IPAM and BGP, design
+#     §10.3; deploy/kubernetes/router.yaml has the reasoning).
+
+image:
+  registry: ghcr.io/hyperspike
+  # Defaults to the chart's appVersion. The -fips variant is tag "<version>-fips".
+  tag: ""
+  fips: false
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# The trust domain of the services' spiffe:// identities (tls.trust_domain).
+trustDomain: gitdb
+
+certificates:
+  # The cluster CA: signs every service's mTLS certificate and, unless postgresIssuer is set,
+  # the PostgreSQL client certificates.
+  issuer: {name: gitdb-ca, kind: Issuer, group: cert-manager.io}
+  postgresIssuer: {}
+  duration: 24h
+  renewBefore: 8h
+
+postgres:
+  # host:port[,host:port]: with several, target_session_attrs=read-write follows a failover.
+  hosts: postgres:5432
+  database: gitdb
+  # Extra DSN parameters, e.g. connect_timeout=5.
+  params: ""
+  # cert: client certificates from certificates.(postgres)issuer, CN = the login (design
+  # §11.7). passfile: each service's Secret carries a "pgpass" key (nodes still use
+  # certificates).
+  auth: cert
+  # The CA of PostgreSQL's server certificate: a Secret and key. Empty uses the issuer's
+  # ca.crt from each client certificate.
+  rootCA: {secret: "", key: ca.crt}
+
+# gitdb-admin migrate up, as a pre-install and pre-upgrade hook: migrations run before any
+# binary rolls (plan §8; docs/ops/nodes-and-routers.md#upgrading).
+migrate:
+  enabled: true
+  # A Secret with key "dsn": the migrator's DSN (a login with BYPASSRLS and CREATEROLE).
+  dsnSecret: gitdb-migrator
+  backoffLimit: 3
+
+objectStore:
+  endpoint: ""        # empty means AWS
+  region: us-east-1
+  bucket: ""          # empty turns backups off
+  # Access key ids. The secret keys are in secrets.reconciler (s3-secret-key) and
+  # secrets.node (s3-secret-key). Nodes' credentials may only put under repos/ and pools/.
+  reconcilerAccessKey: ""
+  nodeAccessKey: ""
+
+secrets:
+  # Router: ssh_host_ed25519_key, ssh_host_ecdsa_key, platform.kek[, pgpass].
+  router: gitdb-router
+  # Reconciler: platform.kek[, s3-secret-key, kek-token, pgpass].
+  reconciler: gitdb-reconciler
+  # Nodes, mounted at /etc/gitdb/shared: [s3-secret-key, secret-finding.key].
+  node: gitdb-node
+  # Operator: [pgpass].
+  operator: gitdb-operator
+
+# Settings every service gets as GITDB_<KEY> (design §13), e.g. {WRITE_QUORUM: "2"}.
+env: {}
+
+router:
+  replicas: 3
+  # drain_delay + drain_timeout must fit in terminationGracePeriodSeconds (design §10.3).
+  drainDelay: 10s
+  drainTimeout: 2m
+  terminationGracePeriodSeconds: 150
+  https:
+    # A cert-manager Certificate for the git front door, from httpsIssuer; or set
+    # existingSecret to a kubernetes.io/tls Secret.
+    dnsNames: []
+    issuer: {}
+    existingSecret: ""
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+    ipFamilyPolicy: PreferDualStack
+    annotations: {}
+    labels: {}
+    httpsPort: 443
+    sshPort: 22
+  env: {}
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+reconciler:
+  # One holds the reconciler lock and runs the loops; the other is a hot spare (F16).
+  replicas: 2
+  # file:<dir>, transit:<url>[#mount] or kms:<region>[#alias-prefix]; empty turns backups off.
+  kekStore: ""
+  env: {}
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+nodes:
+  replicas: 3
+  storage:
+    # Local NVMe under LUKS2 (docs/ops/disk-encryption.md), e.g. local-static-provisioner's class.
+    storageClassName: local-nvme
+    size: 1Ti
+  # How long a node's pod may be unschedulable before it is marked dead and replaced; empty
+  # waits for the reconciler's dead_after (15m) or for its Kubernetes Node to be deleted.
+  replaceAfter: ""
+  # Node ids to drain and remove, each replaced at once (docs/ops/kubernetes.md).
+  retire: []
+  terminationGracePeriodSeconds: 60
+  # Every node keys secret-finding fingerprints with the same key (design §11.9):
+  # secrets.node's "secret-finding.key". Off, each node uses a random one.
+  secretFindingKey: true
+  env: {}
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  # Default: one node per host.
+  affinity: {}
+
+operator:
+  replicas: 1
+  # Watch only this release's namespace.
+  namespaced: true
+  # Create node_<id> logins in PostgreSQL and disable retired ones (needs PostgreSQL 16).
+  manageNodeLogins: true
+  resync: 15s
+  resources: {}
+
+# Order a rolling upgrade: reconciler, then nodes (the operator, one at a time while no repo
+# is below quorum), then routers (held paused until every node runs the release). Off, all
+# three roll at once.
+orderedRollout: true
+
+networkPolicy:
+  enabled: true
+  # Who may scrape :9090 on every pod.
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+  # Who may reach the routers' git ports; empty is everyone (the front door).
+  gitFrom: []
+
+podMonitor:
+  enabled: false
+  labels: {}

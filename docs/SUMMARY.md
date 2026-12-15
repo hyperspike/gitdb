@@ -21,6 +21,8 @@
 - [Backup and restore](ops/backup-restore.md)
 - [PostgreSQL PITR](ops/pg-pitr.md)
 - [Erasure](ops/erasure.md)
+- [Kubernetes](ops/kubernetes.md)
+- [Disk encryption](ops/disk-encryption.md)
 - [Nodes, routers and the reconciler](ops/nodes-and-routers.md)
 - [Keys and certificates](ops/keys-and-certificates.md)
 - [Monitoring](ops/monitoring.md)

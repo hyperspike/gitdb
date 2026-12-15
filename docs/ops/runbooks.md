@@ -10,6 +10,8 @@ The procedures they point to:
 | Pushes lost to two disk losses (F14) | [Disk loss](disk-loss.md): finding the pushes F14 lost |
 | Adding, draining or removing nodes and routers | [Nodes, routers and the reconciler](nodes-and-routers.md) |
 | A stuck reconciler | [Nodes, routers and the reconciler](nodes-and-routers.md#a-stuck-reconciler) |
+| On Kubernetes: scaling, retiring or replacing nodes, upgrading, a NodeSet that won't roll | [Kubernetes](kubernetes.md) |
+| Encrypting a new disk, rotating Tang keys, retiring a disk | [Disk encryption](disk-encryption.md) |
 | PostgreSQL failover (F12) and point-in-time recovery | [PostgreSQL PITR](pg-pitr.md) |
 | Restoring a repo, a bad force-push or deletion (F24) | [Backup and restore](backup-restore.md) |
 | Rotating host keys, the CA, mTLS and HTTPS certificates, KEKs | [Keys and certificates](keys-and-certificates.md) |

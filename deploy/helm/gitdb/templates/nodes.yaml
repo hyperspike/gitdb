@@ -1,0 +1,123 @@
+{{- $name := printf "%s-node" (include "gitdb.fullname" .) -}}
+{{- $ctx := dict "root" . "name" "node" -}}
+# Nodes: a NodeSet that gitdb-operator runs. Each node is a pod named by its id
+# (<NodeSet>-<serial>, never reused), with its own disk, login and certificates; the headless
+# Service gives each <id>.<Service>.<namespace>.svc, the address peers dial.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: gitdb-node
+    gitdb.hyperspike.io/nodeset: {{ $name }}
+  ports:
+  - {name: control, port: 7001}
+  - {name: bulk, port: 7002}
+  - {name: metrics, port: 9090}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  # One node down is a short F6: pushes still reach quorum on the other replicas.
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gitdb-node
+      gitdb.hyperspike.io/nodeset: {{ $name }}
+---
+apiVersion: gitdb.hyperspike.io/v1alpha1
+kind: NodeSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.nodes.replicas }}
+  version: {{ include "gitdb.version" . | quote }}
+  image: {{ include "gitdb.image" (dict "root" . "name" "node") }}
+  imagePullPolicy: {{ .Values.image.pullPolicy }}
+  {{- with .Values.image.pullSecrets }}
+  imagePullSecrets: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  serviceName: {{ $name }}
+  storage:
+    {{- with .Values.nodes.storage.storageClassName }}
+    storageClassName: {{ . }}
+    {{- end }}
+    size: {{ .Values.nodes.storage.size }}
+  postgres:
+    hosts: {{ .Values.postgres.hosts | quote }}
+    database: {{ .Values.postgres.database | quote }}
+    {{- with .Values.postgres.params }}
+    params: {{ . | quote }}
+    {{- end }}
+    {{- if .Values.postgres.rootCA.secret }}
+    rootCA: {name: {{ .Values.postgres.rootCA.secret }}, key: {{ .Values.postgres.rootCA.key }}}
+    {{- end }}
+  certificates:
+    issuer: {{- include "gitdb.issuerRef" .Values.certificates.issuer | nindent 6 }}
+    {{- with .Values.certificates.postgresIssuer }}{{ if .name }}
+    postgres: {{- include "gitdb.issuerRef" . | nindent 6 }}
+    {{- end }}{{ end }}
+    trustDomain: {{ .Values.trustDomain | quote }}
+    duration: {{ .Values.certificates.duration }}
+    renewBefore: {{ .Values.certificates.renewBefore }}
+  sharedSecret: {{ .Values.secrets.node }}
+  env:
+  {{- if .Values.objectStore.bucket }}
+  {{- include "gitdb.objectStoreEnv" (dict "root" . "accessKey" .Values.objectStore.nodeAccessKey "dir" "/etc/gitdb/shared") | nindent 2 }}
+  {{- end }}
+  {{- if .Values.nodes.secretFindingKey }}
+  - {name: GITDB_SECRET_FINDING_KEY_FILE, value: /etc/gitdb/shared/secret-finding.key}
+  {{- end }}
+  {{- range $k, $v := .Values.env }}
+  - {name: GITDB_{{ $k }}, value: {{ $v | quote }}}
+  {{- end }}
+  {{- range $k, $v := .Values.nodes.env }}
+  - {name: GITDB_{{ $k }}, value: {{ $v | quote }}}
+  {{- end }}
+  {{- with .Values.nodes.retire }}
+  retire: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.nodes.replaceAfter }}
+  replaceAfter: {{ . }}
+  {{- end }}
+  {{- if .Values.orderedRollout }}
+  gates:
+    before: {{ include "gitdb.fullname" . }}-reconciler
+    after: [{{ include "gitdb.fullname" . }}-router]
+    quorum: {{ .Values.env.WRITE_QUORUM | default 2 }}
+  {{- end }}
+  pod:
+    labels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/part-of: gitdb
+    terminationGracePeriodSeconds: {{ .Values.nodes.terminationGracePeriodSeconds }}
+    {{- with .Values.nodes.resources }}
+    resources: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.nodes.nodeSelector }}
+    nodeSelector: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.nodes.tolerations }}
+    tolerations: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    affinity:
+    {{- if .Values.nodes.affinity }}
+      {{- toYaml .Values.nodes.affinity | nindent 6 }}
+    {{- else }}
+      # One node per host: replicas are spread by node id, so two on one host share a fate.
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitdb-node
+              gitdb.hyperspike.io/nodeset: {{ $name }}
+    {{- end }}

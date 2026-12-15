@@ -1,19 +1,31 @@
 # syntax=docker/dockerfile:1
-# One build, one image per service (plan M0.13). Targets: router, node, reconciler, admin.
+# One build, one image per service (plan M0.13). Targets: router, node, reconciler, admin,
+# operator.
 #   docker build --target node -t gitdb-node .
 # GO_TAGS=failpoints builds failpoints in, for the dev and e2e clusters (never release images).
+# GOFIPS140=v1.0.0 builds against Go's FIPS 140-3 module v1.0.0 (CMVP certificate #5247) and
+# turns FIPS mode on by default (M4.K1, design §11.8); scripts/images.sh tags those -fips.
+# The build runs on the builder's own platform and cross-compiles, so a multi-arch build
+# needs no emulation for Go.
 
-FROM golang:1.27.5-alpine AS build
+# Release bases are pinned by digest (TM-5); bump the tag and the digest together.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 ARG GO_TAGS=""
+ARG GOFIPS140=""
+ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-	CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -o /out/ \
-	./cmd/gitdb-router ./cmd/gitdb-node ./cmd/gitdb-reconciler ./cmd/gitdb-admin
+	CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOFIPS140=${GOFIPS140:-off} \
+	go build -trimpath -tags "$GO_TAGS" -o /out/ \
+	./cmd/gitdb-router ./cmd/gitdb-node ./cmd/gitdb-reconciler ./cmd/gitdb-admin ./cmd/gitdb-operator
 
-FROM alpine:3.24 AS base
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
+ARG VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/hyperspike/gitdb" \
+	org.opencontainers.image.version="$VERSION"
 RUN apk add --no-cache ca-certificates \
 	&& addgroup -S -g 10001 gitdb \
 	&& adduser -S -D -u 10001 -G gitdb -h /var/lib/gitdb gitdb
@@ -33,6 +45,10 @@ ENTRYPOINT ["gitdb-reconciler"]
 FROM base AS admin
 COPY --from=build /out/gitdb-admin /usr/local/bin/
 ENTRYPOINT ["gitdb-admin"]
+
+FROM base AS operator
+COPY --from=build /out/gitdb-operator /usr/local/bin/
+ENTRYPOINT ["gitdb-operator"]
 
 FROM base AS node
 USER root

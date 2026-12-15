@@ -259,3 +259,20 @@ type Reconciler struct {
 	AuditRetention       Duration `key:"audit_retention" design:"audit_retention"`
 	PGBackupRetention    Duration `key:"pg_backup_retention" design:"pg_backup_retention"`
 }
+
+// Operator configures gitdb-operator, the Kubernetes operator for node lifecycle (M4.K1). It
+// logs into PostgreSQL as gitdb_operator (migration 0022); tls.* is unused.
+type Operator struct {
+	Common `key:""`
+
+	// Namespace limits the operator to one namespace's NodeSets; empty watches all.
+	Namespace string `key:"namespace" help:"namespace whose NodeSets to run; empty means every namespace"`
+	// LeaderElection lets several replicas run with one active, through a Lease.
+	LeaderElection bool `key:"leader_election" help:"elect a leader through a Lease, for more than one replica"`
+	// ManageNodeLogins creates node_<id> logins and disables retired ones. Off when they are
+	// provisioned outside the operator (PostgreSQL before 16, or a managed database).
+	ManageNodeLogins bool     `key:"manage_node_logins" default:"true" help:"create and disable the nodes' PostgreSQL logins"`
+	Resync           Duration `key:"resync" default:"15s" help:"how often each NodeSet is looked at when nothing in Kubernetes changes"`
+
+	HeartbeatTTL Duration `key:"heartbeat_ttl" design:"heartbeat_ttl"`
+}

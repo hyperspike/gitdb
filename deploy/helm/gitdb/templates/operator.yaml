@@ -1,0 +1,160 @@
+{{- $name := printf "%s-operator" (include "gitdb.fullname" .) -}}
+{{- $ctx := dict "root" . "name" "operator" -}}
+{{- $certAuth := eq .Values.postgres.auth "cert" -}}
+# gitdb-operator runs the NodeSet (M4.K1). It logs into PostgreSQL as gitdb_operator
+# (migration 0022): node and replica counts, node states, and per-node logins; never a repo's
+# name or a ref. It needs no mTLS certificate: it calls no node.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+rules:
+- apiGroups: [gitdb.hyperspike.io]
+  resources: [nodesets]
+  verbs: [get, list, watch, update, patch]
+- apiGroups: [gitdb.hyperspike.io]
+  resources: [nodesets/status]
+  verbs: [get, update, patch]
+- apiGroups: [""]
+  resources: [pods, persistentvolumeclaims]
+  verbs: [get, list, watch, create, delete, patch]
+# Only the certificate Secrets of retired nodes, by name.
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [delete]
+- apiGroups: [cert-manager.io]
+  resources: [certificates]
+  verbs: [get, list, watch, create, update, delete]
+# The upgrade gates: read the reconciler's rollout, unpause the routers.
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [get, list, watch, patch]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: ["", events.k8s.io]
+  resources: [events]
+  verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}]
+---
+# Cluster-scoped reads: whether a node's local disk and its host still exist.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [persistentvolumes, nodes]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Namespace }}-{{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}]
+{{- if $certAuth }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-pg
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  secretName: {{ $name }}-pg
+  commonName: gitdb_operator
+  usages: [client auth, digital signature]
+  duration: {{ .Values.certificates.duration }}
+  renewBefore: {{ .Values.certificates.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {{- include "gitdb.pgIssuerRef" . | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.operator.replicas }}
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "gitdb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gitdb.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- include "gitdb.podSecurity" . | nindent 6 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: operator
+        image: {{ include "gitdb.image" (dict "root" . "name" "operator") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        env:
+        - name: GITDB_INSTANCE
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - {name: GITDB_TELEMETRY_METRICS_ADDR, value: ":9090"}
+        - {name: GITDB_PG_DSN, value: {{ include "gitdb.dsn" (dict "root" . "login" "gitdb_operator") | quote }}}
+        - {name: GITDB_MANAGE_NODE_LOGINS, value: {{ .Values.operator.manageNodeLogins | quote }}}
+        - {name: GITDB_RESYNC, value: {{ .Values.operator.resync | quote }}}
+        - {name: GITDB_LEADER_ELECTION, value: {{ gt (int .Values.operator.replicas) 1 | quote }}}
+        {{- if .Values.operator.namespaced }}
+        - name: GITDB_NAMESPACE
+          valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        {{- end }}
+        {{- with .Values.env.HEARTBEAT_TTL }}
+        - {name: GITDB_HEARTBEAT_TTL, value: {{ . | quote }}}
+        {{- end }}
+        ports:
+        - {name: metrics, containerPort: 9090}
+        {{- include "gitdb.probes" dict | nindent 8 }}
+        {{- with .Values.operator.resources }}
+        resources: {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- include "gitdb.containerSecurity" . | nindent 8 }}
+        volumeMounts:
+        {{- if $certAuth }}
+        - {name: pg, mountPath: /etc/gitdb/pg, readOnly: true}
+        {{- else }}
+        - {name: secrets, mountPath: /etc/gitdb/secrets, readOnly: true}
+        {{- end }}
+        {{- if .Values.postgres.rootCA.secret }}
+        - {name: pg-ca, mountPath: /etc/gitdb/pg-ca, readOnly: true}
+        {{- end }}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      {{- if $certAuth }}
+      - name: pg
+        secret: {secretName: {{ $name }}-pg, defaultMode: 0440}
+      {{- else }}
+      - name: secrets
+        secret: {secretName: {{ .Values.secrets.operator }}, defaultMode: 0440}
+      {{- end }}
+      {{- if .Values.postgres.rootCA.secret }}
+      - name: pg-ca
+        secret:
+          secretName: {{ .Values.postgres.rootCA.secret }}
+          defaultMode: 0440
+          items: [{key: {{ .Values.postgres.rootCA.key }}, path: {{ .Values.postgres.rootCA.key }}}]
+      {{- end }}
+      - name: tmp
+        emptyDir: {}
