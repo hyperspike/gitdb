@@ -1565,6 +1565,10 @@ spec:
                       type: string
                     version:
                       type: string
+                    zone:
+                      description: Zone is the host's topology.kubernetes.io/zone,
+                        as published for placement.
+                      type: string
                   required:
                   - id
                   - phase

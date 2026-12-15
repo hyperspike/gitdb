@@ -3,13 +3,16 @@
 
 -- name: RegisterNode :one
 -- A node (re)registers at startup. A node already marked dead stays dead: re-replication has
--- started and only an operator brings it back (design §7.1).
-INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes)
-VALUES (@id, @control_addr, @bulk_addr, 'active', now(), @capacity_bytes)
+-- started and only an operator brings it back (design §7.1). An empty zone or host leaves the
+-- row's alone: on Kubernetes gitdb-operator writes them (migration 0023).
+INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, zone, host)
+VALUES (@id, @control_addr, @bulk_addr, 'active', now(), @capacity_bytes, @zone, @host)
 ON CONFLICT (id) DO UPDATE
    SET control_addr   = EXCLUDED.control_addr,
        bulk_addr      = EXCLUDED.bulk_addr,
        capacity_bytes = EXCLUDED.capacity_bytes,
+       zone           = CASE WHEN EXCLUDED.zone = '' THEN nodes.zone ELSE EXCLUDED.zone END,
+       host           = CASE WHEN EXCLUDED.host = '' THEN nodes.host ELSE EXCLUDED.host END,
        last_heartbeat = now()
 RETURNING state;
 

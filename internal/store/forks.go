@@ -9,12 +9,13 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/placement"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
 // CreateFork implements adminapi.ForkStore.
 func (s AdminStore) CreateFork(ctx context.Context, actor *auth.Principal, srcOrg, srcRepo, org int64, path string,
-	live []transport.NodeID, rf int) (adminapi.ForkPlacement, error) {
+	live []adminapi.Node, rf int) (adminapi.ForkPlacement, error) {
 	var fp adminapi.ForkPlacement
 	method := actor.Method
 	if method == "" {
@@ -29,11 +30,15 @@ func (s AdminStore) CreateFork(ctx context.Context, actor *auth.Principal, srcOr
 			return err
 		}
 		fp.Repo.Path, fp.Repo.Generation = path, 1
-		// The pool's nodes, in live order (most free space first): a hard constraint.
+		// Only the pool's nodes, a hard constraint; spread among them (design §7, "Placement").
+		var cands []placement.Node
 		for _, n := range live {
-			if slices.Contains(poolNodes, string(n)) && len(fp.Nodes) < rf {
-				fp.Nodes = append(fp.Nodes, n)
+			if slices.Contains(poolNodes, string(n.ID)) {
+				cands = append(cands, n.Placement())
 			}
+		}
+		for _, n := range placement.Pick(cands, nil, rf) {
+			fp.Nodes = append(fp.Nodes, transport.NodeID(n.ID))
 		}
 		if len(fp.Nodes) < rf {
 			return fmt.Errorf("%w: %d of the pool's nodes are live, %d needed", adminapi.ErrNoNodes, len(fp.Nodes), rf)

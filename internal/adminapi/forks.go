@@ -21,8 +21,9 @@ type ForkPlacement struct {
 // ForkStore is the Store's fork-network part (M3.M2).
 type ForkStore interface {
 	// CreateFork creates the fork (and the source's pool on its first fork) and places its
-	// replicas on the first rf of the pool's nodes that are in live, all in one transaction.
-	CreateFork(ctx context.Context, actor *auth.Principal, srcOrg, srcRepo, org int64, path string, live []transport.NodeID, rf int) (ForkPlacement, error)
+	// replicas on rf of the pool's nodes that are in live, spread as placement.Pick spreads
+	// them, all in one transaction.
+	CreateFork(ctx context.Context, actor *auth.Principal, srcOrg, srcRepo, org int64, path string, live []Node, rf int) (ForkPlacement, error)
 	// DetachFork unlinks a repo from its pool in PostgreSQL.
 	DetachFork(ctx context.Context, actor *auth.Principal, org, repo int64) error
 	// RepoReplicas lists the nodes holding a repo.
@@ -88,12 +89,8 @@ func (a *API) createFork(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	live := make([]transport.NodeID, len(nodes))
-	for i, n := range nodes {
-		live[i] = n.ID
-	}
 	path := to.Name + "/" + in.Name
-	fp, err := a.cfg.Store.CreateFork(r.ctx, r.actor, o.ID, src.ID, to.ID, path, live, a.cfg.Replication)
+	fp, err := a.cfg.Store.CreateFork(r.ctx, r.actor, o.ID, src.ID, to.ID, path, nodes, a.cfg.Replication)
 	if err != nil {
 		return nil, err
 	}

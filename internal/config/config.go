@@ -191,6 +191,11 @@ type Node struct {
 	// Addresses the router dials, when they differ from the listeners (e.g. behind NAT).
 	ControlAdvertise string `key:"control_advertise"`
 	BulkAdvertise    string `key:"bulk_advertise"`
+	// Failure domains: replicas of a repo spread over zones, then hosts (design §7,
+	// "Placement"). Empty leaves what the nodes row has, which gitdb-operator fills in on
+	// Kubernetes; a node with no host known counts as a host of its own.
+	Zone string `key:"zone" help:"the zone (or rack, or room) this node runs in"`
+	Host string `key:"host" help:"the machine this node runs on; set it when several nodes share one"`
 
 	HeartbeatInterval     Duration `key:"heartbeat_interval" design:"heartbeat_interval"`
 	IncomingSweepInterval Duration `key:"incoming_sweep_interval" design:"incoming_sweep_interval"`

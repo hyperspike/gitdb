@@ -12,6 +12,10 @@ tests:
         values: 0x6
       - series: gitdb_replicas_behind_max_age_seconds{instance="rc1"}
         values: 0 700x10
+      - series: gitdb_repos_misplaced{instance="rc1", domain="host"}
+        values: 0 2x70
+      - series: gitdb_repos_misplaced{instance="rc1", domain="zone"}
+        values: 0x70
       - series: gitdb_backup_oldest_unbacked_seconds{instance="rc1"}
         values: 3600 7300x15
       - series: gitdb_restore_tests_total{instance="rc1", result="failed"}
@@ -56,6 +60,17 @@ tests:
               summary: A replica has been behind for 11m 40s
               description: Heal should catch replicas up within seconds; a replica stuck behind is not counted toward quorum for new pushes.
               runbook: docs/ops/runbooks.md#gitdbreplicasbehind
+      - eval_time: 30m
+        alertname: GitDBReposMisplaced
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: GitDBReposMisplaced
+        exp_alerts:
+          - exp_labels: {severity: warning, domain: host}
+            exp_annotations:
+              summary: 2 repos have replicas sharing a host
+              description: Losing that one host can lose pushes only its replicas had. Add nodes on other hosts or zones.
+              runbook: docs/ops/runbooks.md#gitdbreposmisplaced
       - eval_time: 12m
         alertname: GitDBBackupRPO
         exp_alerts:

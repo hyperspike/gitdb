@@ -19,9 +19,10 @@ Nodes are not interchangeable pods, so a StatefulSet doesn't fit them:
 - **Ids are never reused.** A dead node can't come back under its id ([design §7](../design.md)), but a StatefulSet scaled down and up again recreates `node-3`. The operator names nodes `<NodeSet>-<serial>` and never reuses a serial: it skips any id it finds in a PVC or in the `nodes` table.
 - **Scaling down must drain first.** A StatefulSet removes the highest pod at once. The operator runs `node drain`, keeps the node serving until PostgreSQL shows no replica left on it, and only then removes the pod, marks the node dead, disables its login and deletes its disk.
 - **Each node has its own identity.** A login `node_<id>` (design §11.7), an mTLS certificate for `spiffe://<td>/node/<id>`, and a PostgreSQL client certificate with CN `node_<id>`. The operator creates them with the node.
+- **Placement needs to know where each node runs.** Once a node's pod is scheduled, the operator writes its Kubernetes node as the node's `host` and that node's `topology.kubernetes.io/zone` label as its `zone`, and the reconciler spreads each repo's replicas over them ([design §7, Placement](../design.md)).
 - **Upgrades have an order.** Reconciler, then nodes one at a time while no repo is below quorum, then routers ([Upgrading](#upgrading)). Helm applies everything at once; the operator holds the parts that must wait.
 
-**Rebalancing is not done.** The reconciler has no step that moves one replica, so a new node fills as repos are created and as other nodes are retired or lost. Retiring a full node (below) is the way to move its replicas elsewhere.
+**Rebalancing for space is not done.** The reconciler moves a replica only to spread a repo over more hosts or zones, so a new node otherwise fills as repos are created and as other nodes are retired or lost. Retiring a full node (below) is the way to move its replicas elsewhere.
 
 ## Before installing
 
@@ -122,7 +123,7 @@ Enforce it at admission too (Kyverno's `verifyImages` or the Sigstore policy con
 | `env` | `{}` | `GITDB_*` settings for every service, e.g. `{WRITE_QUORUM: "2"}` |
 | `nodes.storage.storageClassName` | `local-nvme` | Local PVs; the operator's lost-host detection reads their node affinity |
 | `nodes.replaceAfter` | unset | Replace a node whose pod can't be scheduled this long |
-| `nodes.affinity` | one node per host | Keep it required. The reconciler spreads a repo's replicas by node, not by host, so two nodes on one host can hold two of its three replicas, and losing that host then loses pushes only they had acknowledged (the K1 rehearsal did exactly this) |
+| `nodes.affinity` | one node per host | Keep it required where you can. With fewer hosts than nodes, some repos must keep two replicas on one host, and losing it can lose pushes only they had acknowledged (the K1 rehearsal did exactly this); GitDBReposMisplaced says so. The reconciler spreads replicas over hosts and zones, and moves them once there is room |
 | `router.drainDelay`, `router.drainTimeout` | 10s, 2m | Must fit in `router.terminationGracePeriodSeconds` (150) |
 | `postgres.auth` | `cert` | `passfile` reads `pgpass` from each service's Secret (nodes always use certificates) |
 | `operator.manageNodeLogins` | `true` | Off before PostgreSQL 16 or with a managed database that provisions logins |

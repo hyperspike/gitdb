@@ -19,6 +19,7 @@ import (
 	"github.com/jonboulle/clockwork"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/placement"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -53,6 +54,12 @@ type Node struct {
 	State        string
 	HeartbeatAge time.Duration // computed by PostgreSQL
 	FreeBytes    int64
+	Zone, Host   string // failure domains (design §7, "Placement")
+}
+
+// Placement returns the node as internal/placement sees it.
+func (n Node) Placement() placement.Node {
+	return placement.Node{ID: string(n.ID), Zone: n.Zone, Host: n.Host, Free: n.FreeBytes}
 }
 
 // Store is the API's PostgreSQL side. actor carries the principal and credential of the caller.
@@ -540,8 +547,9 @@ func (a *API) listRepos(r *request) (any, error) {
 }
 
 // createRepo allocates the replica set (replication_factor active nodes with a fresh heartbeat,
-// most free space first), writes the repo and replicas rows, then creates the repo on each node.
-// If any node fails, the repo is deleted again and the caller may retry.
+// spread over zones and hosts, then by free space: design §7, "Placement"), writes the repo and
+// replicas rows, then creates the repo on each node. If any node fails, the repo is deleted
+// again and the caller may retry.
 func (a *API) createRepo(r *request) (any, error) {
 	o, err := a.org(r)
 	if err != nil {
@@ -564,9 +572,14 @@ func (a *API) createRepo(r *request) (any, error) {
 	if len(nodes) < a.cfg.Replication {
 		return nil, fmt.Errorf("%w: %d live, %d needed", ErrNoNodes, len(nodes), a.cfg.Replication)
 	}
-	chosen := make([]transport.NodeID, a.cfg.Replication)
-	for i := range chosen {
-		chosen[i] = nodes[i].ID
+	cands := make([]placement.Node, len(nodes))
+	for i, n := range nodes {
+		cands[i] = n.Placement()
+	}
+	picked := placement.Pick(cands, nil, a.cfg.Replication)
+	chosen := make([]transport.NodeID, len(picked))
+	for i, n := range picked {
+		chosen[i] = transport.NodeID(n.ID)
 	}
 	path := o.Name + "/" + in.Name
 	id, err := a.cfg.Store.CreateRepo(r.ctx, r.actor, o.ID, path, in.PublicRead, chosen)

@@ -1,0 +1,157 @@
+//go:build integration
+
+package store_test
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/hyperspike/gitdb/internal/reconciler"
+	"github.com/hyperspike/gitdb/internal/store"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// Placement by failure domain (design §7, migration 0023): replacements avoid the hosts the
+// surviving replicas are on, a repo with two replicas on one host is moved once a node on
+// another host exists, FinishSeed gives up the worst-placed replica, and the status counts
+// what is left.
+func TestPlacementByFailureDomain(t *testing.T) {
+	db := srv.NewDB(t)
+	s := seedData(t, db)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Super.Exec(ctx(t), sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	addNode := func(id, zone, host string, free int64) {
+		t.Helper()
+		exec(`INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, zone, host)
+			VALUES ($1, $1 || ':1', $1 || ':2', 'active', now(), $2, $3, $4)`, id, free, zone, host)
+	}
+	// The K1 rehearsal's shape: n1 and n2 share h1.
+	addNode("n1", "", "h1", 100)
+	addNode("n2", "", "h1", 90)
+	addNode("n3", "", "h2", 50)
+	exec(`UPDATE repos SET generation = 3`)
+	exec(`INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES
+		($1, 'n1', 'healthy', 3), ($1, 'n2', 'healthy', 3), ($1, 'n3', 'healthy', 3)`, s.repoA)
+
+	rs := store.ReconcilerStore{Pool: db.Pool(t, "gitdb_reconciler")}
+	const alive = time.Minute
+	status := func() (int, int) {
+		t.Helper()
+		st, err := rs.ClusterStatus(ctx(t), 2, alive, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.SharedHost, st.ZoneShort
+	}
+	moves := func() []reconciler.Placement {
+		t.Helper()
+		got, err := rs.AddSpreadMoves(ctx(t), 2, alive, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	states := func(repo int64) map[string]string {
+		t.Helper()
+		rows, err := db.Super.Query(ctx(t), `SELECT node_id, state FROM replicas WHERE repo_id = $1`, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]string{}
+		for rows.Next() {
+			var n, st string
+			if err := rows.Scan(&n, &st); err != nil {
+				t.Fatal(err)
+			}
+			out[n] = st
+		}
+		return out
+	}
+
+	// Two hosts: nowhere better to go. Counted, not moved.
+	if h, _ := status(); h != 1 {
+		t.Fatalf("SharedHost = %d, want 1", h)
+	}
+	if got := moves(); len(got) != 0 {
+		t.Fatalf("moved with no third host: %v", got)
+	}
+
+	// A third host appears: one move, onto it, and no second while it seeds.
+	addNode("n4", "", "h3", 10)
+	if got := moves(); len(got) != 1 || got[0] != (reconciler.Placement{Repo: transport.RepoID(s.repoA), Node: "n4"}) {
+		t.Fatalf("moves = %v, want repo A onto n4", got)
+	}
+	if got := moves(); len(got) != 0 {
+		t.Fatalf("second move while seeding: %v", got)
+	}
+
+	// Seeded: n4 turns healthy, and n2 (on the shared host, less free space than n1) goes.
+	exec(`UPDATE replicas SET applied_generation = 3 WHERE node_id = 'n4'`)
+	if ok, err := rs.FinishSeed(ctx(t), transport.RepoID(s.repoA), "n4", 3); err != nil || !ok {
+		t.Fatalf("FinishSeed: %v, %v", ok, err)
+	}
+	want := map[string]string{"n1": "healthy", "n2": "removing", "n3": "healthy", "n4": "healthy"}
+	if got := states(s.repoA); !mapsEqual(got, want) {
+		t.Fatalf("replicas = %v, want %v", got, want)
+	}
+	if h, z := status(); h != 0 || z != 0 {
+		t.Fatalf("after the move: SharedHost %d, ZoneShort %d; want 0, 0", h, z)
+	}
+
+	// A replacement avoids the survivors' hosts, over more free space. Repo B is on n1 (h1),
+	// n3 (h2) and n4 (h3); n3 dies. n2 has the space but shares h1 with n1; n5 is on h4.
+	addNode("n5", "", "h4", 1)
+	exec(`INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES
+		($1, 'n1', 'healthy', 3), ($1, 'n3', 'healthy', 3), ($1, 'n4', 'healthy', 3)`, s.repoB)
+	exec(`UPDATE nodes SET state = 'dead' WHERE id = 'n3'`)
+	placed, err := rs.AddReplacements(ctx(t), 3, 2, 2, alive, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(placed, reconciler.Placement{Repo: transport.RepoID(s.repoB), Node: "n5"}) {
+		t.Fatalf("replacements = %v, want repo B onto n5 (another host) rather than n2", placed)
+	}
+
+	// n3 held repo A too, so A got a replacement as well. Finish both: n3's replicas go.
+	exec(`UPDATE replicas SET applied_generation = 3 WHERE node_id = 'n5'`)
+	for _, repo := range []int64{s.repoA, s.repoB} {
+		if ok, err := rs.FinishSeed(ctx(t), transport.RepoID(repo), "n5", 3); err != nil || !ok {
+			t.Fatalf("FinishSeed repo %d on n5: %v, %v", repo, ok, err)
+		}
+		if st := states(repo)["n3"]; st != "removing" {
+			t.Fatalf("repo %d on dead n3 is %s, want removing", repo, st)
+		}
+	}
+
+	// Zones: every replica is in zone a, and n6 in zone b holds none. Both repos are short of
+	// a zone, and each moves one replica there.
+	exec(`UPDATE nodes SET zone = 'a' WHERE id <> 'n3'`)
+	addNode("n6", "b", "h6", 1)
+	if h, z := status(); h != 0 || z != 2 {
+		t.Fatalf("SharedHost %d, ZoneShort %d; want 0, 2", h, z)
+	}
+	got := moves()
+	slices.SortFunc(got, func(a, b reconciler.Placement) int { return int(a.Repo - b.Repo) })
+	want2 := []reconciler.Placement{{Repo: transport.RepoID(s.repoA), Node: "n6"}, {Repo: transport.RepoID(s.repoB), Node: "n6"}}
+	if !slices.Equal(got, want2) {
+		t.Fatalf("zone moves = %v, want %v", got, want2)
+	}
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}

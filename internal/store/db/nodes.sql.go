@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const heartbeat = `-- name: Heartbeat :one
@@ -46,16 +48,28 @@ SELECT id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, used_
  ORDER BY id
 `
 
+type ListNodesRow struct {
+	ID                string
+	ControlAddr       string
+	BulkAddr          string
+	State             string
+	LastHeartbeat     pgtype.Timestamptz
+	CapacityBytes     int64
+	UsedBytes         int64
+	ActiveUploadPacks int32
+	BulkQueueDepth    int32
+}
+
 // For the router's transport registry and the reconciler.
-func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
+func (q *Queries) ListNodes(ctx context.Context) ([]ListNodesRow, error) {
 	rows, err := q.db.Query(ctx, listNodes)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Node{}
+	items := []ListNodesRow{}
 	for rows.Next() {
-		var i Node
+		var i ListNodesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ControlAddr,
@@ -79,12 +93,14 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 
 const registerNode = `-- name: RegisterNode :one
 
-INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes)
-VALUES ($1, $2, $3, 'active', now(), $4)
+INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, zone, host)
+VALUES ($1, $2, $3, 'active', now(), $4, $5, $6)
 ON CONFLICT (id) DO UPDATE
    SET control_addr   = EXCLUDED.control_addr,
        bulk_addr      = EXCLUDED.bulk_addr,
        capacity_bytes = EXCLUDED.capacity_bytes,
+       zone           = CASE WHEN EXCLUDED.zone = '' THEN nodes.zone ELSE EXCLUDED.zone END,
+       host           = CASE WHEN EXCLUDED.host = '' THEN nodes.host ELSE EXCLUDED.host END,
        last_heartbeat = now()
 RETURNING state
 `
@@ -94,18 +110,23 @@ type RegisterNodeParams struct {
 	ControlAddr   string
 	BulkAddr      string
 	CapacityBytes int64
+	Zone          string
+	Host          string
 }
 
 // Node registration and heartbeats (design §7.1). The node runs these as its own login
 // node_<id>; RLS limits it to its own row.
 // A node (re)registers at startup. A node already marked dead stays dead: re-replication has
-// started and only an operator brings it back (design §7.1).
+// started and only an operator brings it back (design §7.1). An empty zone or host leaves the
+// row's alone: on Kubernetes gitdb-operator writes them (migration 0023).
 func (q *Queries) RegisterNode(ctx context.Context, arg RegisterNodeParams) (string, error) {
 	row := q.db.QueryRow(ctx, registerNode,
 		arg.ID,
 		arg.ControlAddr,
 		arg.BulkAddr,
 		arg.CapacityBytes,
+		arg.Zone,
+		arg.Host,
 	)
 	var state string
 	err := row.Scan(&state)

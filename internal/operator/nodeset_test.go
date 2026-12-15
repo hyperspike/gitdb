@@ -32,6 +32,7 @@ type fakeDB struct {
 	below   int
 	logins  map[string]bool // login → can log in
 	actions []string
+	domains int // SetNodeDomain calls
 }
 
 func newFakeDB() *fakeDB {
@@ -80,6 +81,16 @@ func (f *fakeDB) DisableNodeLogin(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.logins[store.NodeLogin(id)] = false
+	return nil
+}
+
+func (f *fakeDB) SetNodeDomain(_ context.Context, id, zone, host string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if n, ok := f.nodes[id]; ok {
+		n.Zone, n.Host = zone, host
+		f.domains++
+	}
 	return nil
 }
 
@@ -262,6 +273,42 @@ func TestAddNodes(t *testing.T) {
 	if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: testNS, Name: "data-node-1"}, &pvc); err != nil || len(pvc.OwnerReferences) != 0 {
 		t.Fatalf("pvc owners %v (%v): deleting the NodeSet must keep the data", pvc.OwnerReferences, err)
 	}
+}
+
+// Failure domains: once a node's pod is scheduled, its Kubernetes node and that node's zone
+// label are written to the nodes row, once.
+func TestPublishDomain(t *testing.T) {
+	k1 := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "k1", Labels: map[string]string{corev1.LabelTopologyZone: "zone-a"}}}
+	k2 := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "k2"}}
+	h := newHarness(t, k1, k2)
+	h.up()
+	for id, host := range map[string]string{"node-0": "k1", "node-1": "k2", "node-2": "k1"} {
+		var pod corev1.Pod
+		if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: testNS, Name: id}, &pod); err != nil {
+			t.Fatal(err)
+		}
+		pod.Spec.NodeName = host // as the scheduler binds it
+		if err := h.c.Update(context.Background(), &pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.reconcile()
+	got := map[string]string{}
+	for _, id := range []string{"node-0", "node-1", "node-2"} {
+		n := h.db.nodes[id]
+		got[id] = n.Zone + "/" + n.Host
+	}
+	eq(t, "domains", got, map[string]string{"node-0": "zone-a/k1", "node-1": "/k2", "node-2": "zone-a/k1"})
+	eq(t, "status zone", h.nodeSet().Status.Nodes[0].Zone, "zone-a")
+	h.reconcile()
+	eq(t, "writes", h.db.domains, 3) // unchanged domains aren't written again
+
+	k1.Labels[corev1.LabelTopologyZone] = "zone-b"
+	if err := h.c.Update(context.Background(), k1); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	eq(t, "relabelled", h.db.nodes["node-0"].Zone, "zone-b")
 }
 
 // Scale down: the newest node drains, keeps serving while it holds replicas, then goes.

@@ -44,6 +44,9 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 	}
 	st.BelowQuorum, st.MaintenanceDue, st.Lost = int(below), int(due), int(lost)
 	st.BehindMaxAge = time.Duration(behindSecs * float64(time.Second))
+	if st.SharedHost, st.ZoneShort, err = s.misplaced(ctx); err != nil {
+		return st, err
+	}
 
 	rows, err := s.Pool.Query(ctx, `SELECT id, state, extract(epoch FROM now() - last_heartbeat)::float8 FROM nodes ORDER BY id`)
 	if err != nil {
@@ -116,4 +119,27 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 		return sb, err
 	})
 	return st, err
+}
+
+// misplaced counts live repos whose replicas on active nodes share a host, and those spanning
+// fewer zones than min(replicas, zones with an active node). With every active node on a host
+// of its own and one zone at most, both are 0 without looking at a replica.
+func (s ReconcilerStore) misplaced(ctx context.Context) (host, zone int, err error) {
+	var shared bool
+	if err := s.Pool.QueryRow(ctx, `SELECT count(DISTINCT `+hostKey+`) < count(*) OR count(DISTINCT n.zone) > 1
+		FROM nodes n WHERE n.state = 'active'`).Scan(&shared); err != nil || !shared {
+		return 0, 0, err
+	}
+	var h, z int64
+	err = s.Pool.QueryRow(ctx, `
+		WITH nzones AS (SELECT count(DISTINCT zone) AS n FROM nodes WHERE state = 'active'),
+		spread AS (
+		  SELECT count(*) AS c, count(DISTINCT `+hostKey+`) AS hosts, count(DISTINCT n.zone) AS zones
+		    FROM replicas r JOIN nodes n ON n.id = r.node_id AND n.state = 'active'
+		    JOIN repos p ON p.id = r.repo_id AND p.deleted_at IS NULL
+		   WHERE r.state <> 'removing'
+		   GROUP BY r.repo_id)
+		SELECT count(*) FILTER (WHERE s.hosts < s.c), count(*) FILTER (WHERE s.zones < least(s.c, z.n))
+		  FROM spread s, nzones z`).Scan(&h, &z)
+	return int(h), int(z), err
 }

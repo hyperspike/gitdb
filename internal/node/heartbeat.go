@@ -33,11 +33,13 @@ type Load struct {
 type Heartbeater struct {
 	ID                    string
 	ControlAddr, BulkAddr string
-	Store                 Registrar
-	Clock                 clockwork.Clock
-	Interval              time.Duration
-	Load                  func() (Load, error)
-	Log                   *slog.Logger
+	// Zone and Host are written at registration when set (design §7, "Placement").
+	Zone, Host string
+	Store      Registrar
+	Clock      clockwork.Clock
+	Interval   time.Duration
+	Load       func() (Load, error)
+	Log        *slog.Logger
 
 	mu     sync.Mutex
 	state  string
@@ -53,6 +55,7 @@ func (h *Heartbeater) Register(ctx context.Context) (string, error) {
 	}
 	st, err := h.Store.RegisterNode(ctx, db.RegisterNodeParams{
 		ID: h.ID, ControlAddr: h.ControlAddr, BulkAddr: h.BulkAddr, CapacityBytes: l.CapacityBytes,
+		Zone: h.Zone, Host: h.Host,
 	})
 	if err != nil {
 		return "", fmt.Errorf("node: register: %w", err)

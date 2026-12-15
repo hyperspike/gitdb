@@ -86,6 +86,8 @@ type Node struct {
 	UsedBytes         int64
 	ActiveUploadPacks int32
 	BulkQueueDepth    int32
+	Zone              string
+	Host              string
 }
 
 type OidcIdentity struct {

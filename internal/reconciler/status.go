@@ -22,6 +22,10 @@ type ClusterStatus struct {
 	BehindMaxAge time.Duration
 	// MaintenanceDue counts replicas whose weekly maintenance is overdue.
 	MaintenanceDue int
+	// SharedHost counts live repos with two replicas on one host, and ZoneShort those spanning
+	// fewer zones than they could (design §7, "Placement"). The reconciler moves them when it
+	// can; what stays counted needs more hosts or zones.
+	SharedHost, ZoneShort int
 	// Nodes is every node with its state and heartbeat age.
 	Nodes []NodeStatus
 	// Findings counts secret findings by state.
@@ -61,6 +65,7 @@ type StatusStore interface {
 
 type statusMetrics struct {
 	belowQuorum, lost, behindAge, maintDue *prometheus.GaugeVec
+	misplaced                              *prometheus.GaugeVec
 	heartbeat, nodes, findings             *prometheus.GaugeVec
 	standbys, pgLag, pgLagBytes            *prometheus.GaugeVec
 	archiveAge, archiveFailed              *prometheus.GaugeVec
@@ -75,12 +80,14 @@ func newStatusMetrics() statusMetrics {
 		lost:        g("gitdb_repos_lost", "Repos with no healthy replica left that is on disk and on a node that isn't dead: only backups hold them."),
 		behindAge:   g("gitdb_replicas_behind_max_age_seconds", "How long the longest-lagging replica has been behind (since the first commit it hasn't applied)."),
 		maintDue:    g("gitdb_maintenance_due_replicas", "Replicas whose weekly maintenance is overdue: the maintenance queue depth."),
-		heartbeat:   g("gitdb_node_heartbeat_age_seconds", "Seconds since each node's last heartbeat.", "node_id"),
-		nodes:       g("gitdb_nodes", "Nodes by state.", "state"),
-		findings:    g("gitdb_secret_findings", "Secret findings by state (design §11.9).", "state"),
-		standbys:    g("gitdb_pg_standbys", "Streaming standbys attached to the PostgreSQL primary."),
-		pgLag:       g("gitdb_pg_replication_lag_seconds", "Replay lag of each standby (needs pg_read_all_stats).", "standby"),
-		pgLagBytes:  g("gitdb_pg_replication_lag_bytes", "WAL bytes each standby has yet to replay (needs pg_read_all_stats).", "standby"),
+		misplaced: g("gitdb_repos_misplaced",
+			"Repos with two replicas on one host (domain=host), or spanning fewer zones than they could (domain=zone).", "domain"),
+		heartbeat:  g("gitdb_node_heartbeat_age_seconds", "Seconds since each node's last heartbeat.", "node_id"),
+		nodes:      g("gitdb_nodes", "Nodes by state.", "state"),
+		findings:   g("gitdb_secret_findings", "Secret findings by state (design §11.9).", "state"),
+		standbys:   g("gitdb_pg_standbys", "Streaming standbys attached to the PostgreSQL primary."),
+		pgLag:      g("gitdb_pg_replication_lag_seconds", "Replay lag of each standby (needs pg_read_all_stats).", "standby"),
+		pgLagBytes: g("gitdb_pg_replication_lag_bytes", "WAL bytes each standby has yet to replay (needs pg_read_all_stats).", "standby"),
 		archiveAge: g("gitdb_pg_wal_archive_age_seconds",
 			"Seconds since PostgreSQL last archived a WAL segment (absent with archive_mode off): the PITR alert."),
 		archiveFailed: g("gitdb_pg_wal_archive_failed_count", "archive_command failures since PostgreSQL's stats were reset."),
@@ -88,7 +95,7 @@ func newStatusMetrics() statusMetrics {
 }
 
 func (s statusMetrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{s.belowQuorum, s.lost, s.behindAge, s.maintDue, s.heartbeat, s.nodes, s.findings,
+	return []prometheus.Collector{s.belowQuorum, s.lost, s.behindAge, s.maintDue, s.misplaced, s.heartbeat, s.nodes, s.findings,
 		s.standbys, s.pgLag, s.pgLagBytes, s.archiveAge, s.archiveFailed}
 }
 
@@ -107,6 +114,8 @@ func (r *Reconciler) Status(ctx context.Context) error {
 	m.lost.WithLabelValues().Set(float64(st.Lost))
 	m.behindAge.WithLabelValues().Set(st.BehindMaxAge.Seconds())
 	m.maintDue.WithLabelValues().Set(float64(st.MaintenanceDue))
+	m.misplaced.WithLabelValues("host").Set(float64(st.SharedHost))
+	m.misplaced.WithLabelValues("zone").Set(float64(st.ZoneShort))
 	m.heartbeat.Reset()
 	states := map[string]int{"active": 0, "draining": 0, "dead": 0}
 	for _, n := range st.Nodes {

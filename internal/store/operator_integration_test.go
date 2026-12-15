@@ -55,6 +55,14 @@ func TestOperatorStore(t *testing.T) {
 		t.Errorf("BelowQuorum = %d, %v; want 1", n, err)
 	}
 
+	// Failure domains (migration 0023).
+	if err := op.SetNodeDomain(ctx(t), "k1", "zone-a", "host-1"); err != nil {
+		t.Fatal(err)
+	}
+	if nodes, err := op.Nodes(ctx(t)); err != nil || nodes[0].Zone != "zone-a" || nodes[0].Host != "host-1" {
+		t.Fatalf("domain not written: %+v, %v", nodes, err)
+	}
+
 	if prev, err := op.SetNodeState(ctx(t), "k2", "drain"); err != nil || prev != "active" {
 		t.Fatalf("drain: %q, %v", prev, err)
 	}

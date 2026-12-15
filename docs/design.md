@@ -82,7 +82,11 @@ CREATE TABLE nodes (
   used_bytes      bigint NOT NULL DEFAULT 0,
   -- Advisory load, written with each heartbeat (§7.1). Used only to rank read replicas.
   active_upload_packs  int NOT NULL DEFAULT 0,
-  bulk_queue_depth     int NOT NULL DEFAULT 0
+  bulk_queue_depth     int NOT NULL DEFAULT 0,
+  -- Failure domains (§7, Placement); '' is unknown. The node's zone and host settings, or
+  -- gitdb-operator on Kubernetes.
+  zone            text NOT NULL DEFAULT '',
+  host            text NOT NULL DEFAULT ''
 );
 
 -- HMAC keys for protocol v2 session tokens (§6, §10.3). Rotated by the reconciler.
@@ -346,7 +350,11 @@ For each such replica it sends `Heal(repo, target=G, sibling)` to the lagging no
 
 A replica that is already at `G'` but whose refs differ (left by a crash, F8) is repaired by the same steps without moving its generation.
 
-**Replace replicas.** This applies to each repo with a replica on a `dead` node (past `heartbeat_ttl` plus `dead_after`, default 15m, or marked by an operator) or on a `draining` node, and with fewer than RF replicas on `active` nodes. For each, it inserts a new `replicas` row (`state='healing'`, `applied_generation=0`) on an alive `active` node that holds no row for the repo. That is anti-affinity by node until failure domains exist, picking the most free space. A target takes at most `replace_concurrency` healing rows at a time. The heal loop picks the row up like any lagging replica, and Heal seeds the repo from a sibling. When the row is current, one transaction flips it to `healthy` and moves one replica on a dead node (or else a draining one) to `removing`. Repos with fewer than Q current replicas go first. A `healing` replica is not a write target until it flips. A draining node keeps serving until its replicas are moved.
+**Replace replicas.** This applies to each repo with a replica on a `dead` node (past `heartbeat_ttl` plus `dead_after`, default 15m, or marked by an operator) or on a `draining` node, and with fewer than RF replicas on `active` nodes. For each, it inserts a new `replicas` row (`state='healing'`, `applied_generation=0`) on an alive `active` node that holds no row for the repo, chosen as Placement (below) chooses against the replicas that stay. A target takes at most `replace_concurrency` healing rows at a time. The heal loop picks the row up like any lagging replica, and Heal seeds the repo from a sibling. When the row is current, one transaction flips it to `healthy` and moves one replica on a dead node (or else a draining one) to `removing`. Repos with fewer than Q current replicas go first. A `healing` replica is not a write target until it flips. A draining node keeps serving until its replicas are moved.
+
+**Placement.** A push is acknowledged once Q replicas have it, so it survives the loss of anything that doesn't hold all Q of them. Replicas on one host share its fate, and replicas in one zone share the zone's. So every choice of a replica's node (a new repo's RF nodes, a fork's among its pool's, a replacement) takes, one at a time, the node in the zone holding fewest of the repo's replicas, then on the host holding fewest, then with the most free space. `nodes.zone` and `nodes.host` come from each node's `zone` and `host` settings, or on Kubernetes from gitdb-operator (the pod's Kubernetes node and its `topology.kubernetes.io/zone` label). An empty host counts as a host of its own, so nodes that say nothing are spread by node, as before. Host names are per zone.
+
+Spreading is a preference, never a refusal: with two hosts, a repo's three replicas still land, two on one host. When a node appears that would spread a repo further (two of its replicas share a host while another host has room, or it spans fewer zones than it could), Replace adds a healing replica there, at most once a minute and `replace_concurrency` seeds per target as above. When that replica is current, one transaction flips it to `healthy` and moves the worst-placed of the others to `removing`: the one whose loss leaves the widest spread. A repo is never below RF on the way. `gitdb_repos_misplaced{domain}` counts what can't be fixed, and GitDBReposMisplaced fires after an hour of it. No replica moves for free space alone (rebalancing).
 
 **Sweep transactions.** `txns` rows stuck in `preparing` or `promoted` longer than `txn_ttl` (default 1h) are marked `aborted`. Nodes delete `incoming/<txid>` for any txid that isn't live. Promoted but uncommitted objects are left for maintenance to prune once the grace period is up.
 

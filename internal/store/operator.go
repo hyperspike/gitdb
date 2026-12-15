@@ -29,6 +29,8 @@ type OperatorNode struct {
 	Replicas int
 	// Behind counts its replicas that aren't removing and are healing or lack a generation.
 	Behind int
+	// Zone and Host are its failure domain (design §7, "Placement").
+	Zone, Host string
 }
 
 // Nodes lists every node, in id order.
@@ -37,7 +39,8 @@ func (s OperatorStore) Nodes(ctx context.Context) ([]OperatorNode, error) {
 		  (SELECT count(*) FROM replicas r WHERE r.node_id = n.id AND r.state <> 'removing'),
 		  (SELECT count(*) FROM replicas r JOIN repos p ON p.id = r.repo_id
 		    WHERE r.node_id = n.id AND r.state <> 'removing' AND p.deleted_at IS NULL
-		      AND (r.state = 'healing' OR r.applied_generation < p.generation))
+		      AND (r.state = 'healing' OR r.applied_generation < p.generation)),
+		  n.zone, n.host
 		FROM nodes n ORDER BY n.id`)
 	if err != nil {
 		return nil, err
@@ -48,11 +51,18 @@ func (s OperatorStore) Nodes(ctx context.Context) ([]OperatorNode, error) {
 			secs        float64
 			reps, behnd int64
 		)
-		err := r.Scan(&n.ID, &n.State, &secs, &reps, &behnd)
+		err := r.Scan(&n.ID, &n.State, &secs, &reps, &behnd, &n.Zone, &n.Host)
 		n.HeartbeatAge = time.Duration(secs * float64(time.Second))
 		n.Replicas, n.Behind = int(reps), int(behnd)
 		return n, err
 	})
+}
+
+// SetNodeDomain writes where a node runs (design §7, "Placement"; migration 0023).
+func (s OperatorStore) SetNodeDomain(ctx context.Context, id, zone, host string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE nodes SET zone = $2, host = $3
+		WHERE id = $1 AND (zone, host) IS DISTINCT FROM ($2, $3)`, id, zone, host)
+	return err
 }
 
 // BelowQuorum counts hot repos with fewer than quorum healthy replicas on active nodes whose

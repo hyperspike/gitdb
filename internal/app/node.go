@@ -202,6 +202,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 
 	hb := &node.Heartbeater{
 		ID: cfg.NodeID, ControlAddr: advertise(cfg.ControlAdvertise, ctl), BulkAddr: advertise(cfg.BulkAdvertise, bulk),
+		Zone: cfg.Zone, Host: cfg.Host,
 		Store: db.New(pool), Clock: d.Clock, Interval: cfg.HeartbeatInterval.D(), Log: log,
 		Load: func() (node.Load, error) {
 			l, err := node.DiskLoad(cfg.DataDir)

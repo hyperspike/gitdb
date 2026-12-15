@@ -250,4 +250,7 @@ type NodeStatus struct {
 	Replicas int32 `json:"replicas"`
 	// +optional
 	Host string `json:"host,omitempty"`
+	// Zone is the host's topology.kubernetes.io/zone, as published for placement.
+	// +optional
+	Zone string `json:"zone,omitempty"`
 }

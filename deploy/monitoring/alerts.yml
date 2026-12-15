@@ -35,6 +35,18 @@ groups:
           description: Heal should catch replicas up within seconds; a replica stuck behind is not counted toward quorum for new pushes.
           runbook: docs/ops/runbooks.md#gitdbreplicasbehind
 
+      - alert: GitDBReposMisplaced
+        # Replicas of a repo share a host, or span fewer zones than they could, and the
+        # reconciler's spread moves haven't fixed it: there is no better place for them
+        # (design §7, Placement).
+        expr: max by (domain) (gitdb_repos_misplaced) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} repos have replicas sharing a {{ $labels.domain }}"
+          description: Losing that one {{ $labels.domain }} can lose pushes only its replicas had. Add nodes on other hosts or zones.
+          runbook: docs/ops/runbooks.md#gitdbreposmisplaced
+
       - alert: GitDBBackupRPO
         # Twice backup_interval (1h): a change this old is in no backup (design §9.2, F21, F32).
         expr: max(gitdb_backup_oldest_unbacked_seconds) > 7200

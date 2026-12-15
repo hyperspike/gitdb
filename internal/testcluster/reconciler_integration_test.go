@@ -303,6 +303,37 @@ func TestDrainMovesReplicas(t *testing.T) {
 	})
 }
 
+// Placement (design §7, migration 0023): a repo with two replicas on one host is moved to a
+// node on another host, seeded like any replacement, and one of the two is given up. It keeps
+// taking pushes throughout.
+func TestSpreadMovesReplica(t *testing.T) {
+	c := New(t, Options{Nodes: 4, Routers: 1, Reconciler: true, Env: reconcilerEnv})
+	c.SeedOn("acme/api", false, "n1", "n2", "n3")
+	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE nodes SET host = CASE id
+		WHEN 'n1' THEN 'h1' WHEN 'n2' THEN 'h1' WHEN 'n3' THEN 'h2' ELSE 'h3' END`); err != nil {
+		t.Fatal(err)
+	}
+	g := newGitClient(t)
+	u := c.RepoURL(0, "acme/api", c.Token("alice", "acme", "write"))
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	g.commit(src, "a", "1")
+	g.run(src, "push", "-q", u, "main")
+	tick(t, c, time.Second, "a replica moved off h1 onto n4", func() bool {
+		s := replicaStates(t, c)
+		gone := 0
+		for _, n := range []string{"n1", "n2"} {
+			if strings.HasPrefix(s[n], "removing@") {
+				gone++
+			}
+		}
+		return s["n4"] == "healthy@1/1" && gone == 1 && s["n3"] == "healthy@1/1"
+	})
+	g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main")
+	eventually(t, "n4 to apply the next push", func() bool { return replicaStates(t, c)["n4"] == "healthy@2/2" })
+}
+
 // M2.L1: the operator's node states, as `gitdb-admin node` sets them.
 func TestSetNodeState(t *testing.T) {
 	c := New(t, Options{Nodes: 2, Routers: 1})

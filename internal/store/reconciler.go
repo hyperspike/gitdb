@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/hyperspike/gitdb/internal/placement"
 	"github.com/hyperspike/gitdb/internal/reconciler"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -127,10 +128,10 @@ func (s ReconcilerStore) Lagging(ctx context.Context, lag, alive time.Duration, 
 
 // AddReplacements implements reconciler.Store (M2.C3, design §7 "Replace replicas"). For each
 // repo with a replica on a dead or draining node and fewer than rf replicas on active nodes,
-// it adds one healing replica on an active node that is alive and holds no row for the repo,
-// choosing the node with the most free space that has fewer than perTarget seeds in flight.
-// Repos below quorum go first. Nodes are assumed to be on distinct hosts (anti-affinity by
-// node until failure domains exist).
+// it adds one healing replica on an active node that is alive, holds no row for the repo and
+// has fewer than perTarget seeds in flight, chosen by placement.Pick against the replicas
+// that stay: another zone, then another host, then the most free space. Repos below quorum
+// go first.
 func (s ReconcilerStore) AddReplacements(ctx context.Context, rf, quorum, perTarget int, alive time.Duration, limit int) ([]reconciler.Placement, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -153,8 +154,7 @@ func (s ReconcilerStore) AddReplacements(ctx context.Context, rf, quorum, perTar
 		         WHERE r.repo_id = p.id AND r.state <> 'removing' AND n.state = 'active') AS good,
 		       (SELECT count(*) FROM replicas r JOIN nodes n ON n.id = r.node_id
 		         WHERE r.repo_id = p.id AND r.state = 'healthy' AND n.state <> 'dead'
-		           AND r.applied_generation = p.generation) AS current,
-		       (SELECT array_agg(r.node_id) FROM replicas r WHERE r.repo_id = p.id) AS held
+		           AND r.applied_generation = p.generation) AS current
 		  FROM needy JOIN repos p ON p.id = needy.repo_id
 		 WHERE p.deleted_at IS NULL
 		 ORDER BY 3 < $1 DESC, p.id
@@ -162,91 +162,220 @@ func (s ReconcilerStore) AddReplacements(ctx context.Context, rf, quorum, perTar
 	if err != nil {
 		return nil, err
 	}
-	type want struct {
-		repo int64
-		held map[string]bool
-	}
-	var wants []want
+	var repos []int64
 	for rows.Next() {
 		var repo, good, current int64
-		var held []string
-		if err := rows.Scan(&repo, &good, &current, &held); err != nil {
+		if err := rows.Scan(&repo, &good, &current); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if good >= int64(rf) {
-			continue
+		if good < int64(rf) {
+			repos = append(repos, repo)
 		}
-		w := want{repo: repo, held: map[string]bool{}}
-		for _, h := range held {
-			w.held[h] = true
-		}
-		wants = append(wants, w)
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil || len(wants) == 0 {
+	if err := rows.Err(); err != nil || len(repos) == 0 {
 		return nil, err
 	}
-	type target struct {
-		id       string
-		free     int64
-		inflight int
-	}
-	trows, err := tx.Query(ctx, `
-		SELECT n.id, n.capacity_bytes - n.used_bytes,
-		       (SELECT count(*) FROM replicas r WHERE r.node_id = n.id AND r.state = 'healing')
-		  FROM nodes n
-		 WHERE n.state = 'active' AND n.last_heartbeat > now() - $1 * interval '1 microsecond'`, alive.Microseconds())
+	p, err := loadPlanner(ctx, tx, alive, repos)
 	if err != nil {
 		return nil, err
 	}
-	var targets []*target
-	for trows.Next() {
-		t := &target{}
-		if err := trows.Scan(&t.id, &t.free, &t.inflight); err != nil {
-			trows.Close()
-			return nil, err
-		}
-		targets = append(targets, t)
-	}
-	trows.Close()
-	if err := trows.Err(); err != nil {
-		return nil, err
-	}
 	var placed []reconciler.Placement
-	for _, w := range wants {
-		var best *target
-		for _, t := range targets {
-			if w.held[t.id] || t.inflight >= perTarget {
-				continue
-			}
-			if best == nil || t.free > best.free || (t.free == best.free && t.id < best.id) {
-				best = t
-			}
-		}
-		if best == nil {
+	for _, repo := range repos {
+		c, ok := p.pick(repo, perTarget)
+		if !ok {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES ($1, $2, 'healing', 0)`,
-			w.repo, best.id); err != nil {
+		if err := p.place(ctx, tx, repo, c); err != nil {
 			return nil, err
 		}
-		// A fork's new node joins its pool's replica set (design §8.2); the pool sync loop
-		// builds the pool there. Until then the fork heals with its own full copy.
-		if _, err := tx.Exec(ctx, `INSERT INTO pool_replicas (pool_id, node_id)
-			SELECT pool_id, $2 FROM repos WHERE id = $1 AND pool_id IS NOT NULL ON CONFLICT DO NOTHING`, w.repo, best.id); err != nil {
-			return nil, err
-		}
-		best.inflight++
-		placed = append(placed, reconciler.Placement{Repo: transport.RepoID(w.repo), Node: transport.NodeID(best.id)})
+		placed = append(placed, reconciler.Placement{Repo: transport.RepoID(repo), Node: transport.NodeID(c.ID)})
 	}
 	return placed, tx.Commit(ctx)
 }
 
+// hostKey is placement's host key in SQL: the host qualified by its zone, or the node's own id
+// when its host is unknown.
+const hostKey = `CASE WHEN n.host = '' THEN n.zone || chr(1) || chr(1) || n.id ELSE n.zone || chr(1) || n.host END`
+
+// AddSpreadMoves implements reconciler.Store (design §7, "Placement"). It finds repos whose
+// replicas on active nodes share a host, or span fewer zones than they could, where a live
+// node would spread them further, and adds one healing replica there for each (placement.
+// Better). Once it is current, FinishSeed gives up the worst-placed replica. Repos with a seed
+// already in flight, or a replica on a dead or draining node (AddReplacements' work), wait.
+func (s ReconcilerStore) AddSpreadMoves(ctx context.Context, perTarget int, alive time.Duration, limit int) ([]reconciler.Placement, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Nothing can be misplaced unless two active nodes share a host or there are two zones:
+	// the case for every cluster that sets neither, at the cost of one small query.
+	var shared bool
+	if err := tx.QueryRow(ctx, `SELECT count(DISTINCT `+hostKey+`) < count(*) OR count(DISTINCT n.zone) > 1
+		FROM nodes n WHERE n.state = 'active'`).Scan(&shared); err != nil || !shared {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE replicas IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
+		WITH live AS (
+		  SELECT n.zone, `+hostKey+` AS hk FROM nodes n
+		   WHERE n.state = 'active' AND n.last_heartbeat > now() - $1 * interval '1 microsecond'
+		), nzones AS (
+		  SELECT count(DISTINCT zone) AS n FROM live
+		), spread AS (
+		  SELECT r.repo_id, count(*) AS c, array_agg(DISTINCT `+hostKey+`) AS hosts,
+		         array_agg(DISTINCT n.zone) AS zones, bool_or(r.state = 'healing') AS busy
+		    FROM replicas r JOIN nodes n ON n.id = r.node_id JOIN repos p ON p.id = r.repo_id
+		   WHERE r.state <> 'removing' AND n.state = 'active' AND p.deleted_at IS NULL
+		   GROUP BY r.repo_id
+		)
+		SELECT s.repo_id FROM spread s, nzones z
+		 WHERE NOT s.busy
+		   AND NOT EXISTS (SELECT 1 FROM replicas r JOIN nodes n ON n.id = r.node_id
+		                    WHERE r.repo_id = s.repo_id AND r.state <> 'removing' AND n.state <> 'active')
+		   AND ((cardinality(s.hosts) < s.c AND EXISTS (SELECT 1 FROM live t WHERE t.hk <> ALL (s.hosts)))
+		     OR (cardinality(s.zones) < least(s.c, z.n) AND EXISTS (SELECT 1 FROM live t WHERE t.zone <> ALL (s.zones))))
+		 ORDER BY s.repo_id
+		 LIMIT $2`, alive.Microseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(repos) == 0 {
+		return nil, err
+	}
+	p, err := loadPlanner(ctx, tx, alive, repos)
+	if err != nil {
+		return nil, err
+	}
+	var placed []reconciler.Placement
+	for _, repo := range repos {
+		c, ok := p.pick(repo, perTarget)
+		if !ok || !placement.Better(p.keep(repo), c) {
+			continue
+		}
+		if err := p.place(ctx, tx, repo, c); err != nil {
+			return nil, err
+		}
+		placed = append(placed, reconciler.Placement{Repo: transport.RepoID(repo), Node: transport.NodeID(c.ID)})
+	}
+	return placed, tx.Commit(ctx)
+}
+
+// planner holds what placing replicas for a batch of repos needs: every node, and each repo's
+// replica rows.
+type planner struct {
+	nodes map[string]*planNode
+	ids   []string // nodes' ids, sorted, for a stable candidate order
+	held  map[int64][]heldReplica
+}
+
+type planNode struct {
+	placement.Node
+	active, alive bool
+	inflight      int // healing replicas on it
+}
+
+type heldReplica struct {
+	node, state string
+}
+
+func loadPlanner(ctx context.Context, tx pgx.Tx, alive time.Duration, repos []int64) (*planner, error) {
+	p := &planner{nodes: map[string]*planNode{}, held: map[int64][]heldReplica{}}
+	rows, err := tx.Query(ctx, `
+		SELECT n.id, n.zone, n.host, n.capacity_bytes - n.used_bytes, n.state = 'active',
+		       n.last_heartbeat > now() - $1 * interval '1 microsecond',
+		       (SELECT count(*) FROM replicas r WHERE r.node_id = n.id AND r.state = 'healing')
+		  FROM nodes n ORDER BY n.id`, alive.Microseconds())
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		n := &planNode{}
+		if err := rows.Scan(&n.ID, &n.Zone, &n.Host, &n.Free, &n.active, &n.alive, &n.inflight); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		p.nodes[n.ID] = n
+		p.ids = append(p.ids, n.ID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, `SELECT repo_id, node_id, state FROM replicas WHERE repo_id = ANY ($1)`, repos)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var repo int64
+		var h heldReplica
+		if err := rows.Scan(&repo, &h.node, &h.state); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		p.held[repo] = append(p.held[repo], h)
+	}
+	rows.Close()
+	return p, rows.Err()
+}
+
+// keep is the repo's replicas that stay: not removing, on active nodes.
+func (p *planner) keep(repo int64) []placement.Node {
+	var out []placement.Node
+	for _, h := range p.held[repo] {
+		if n := p.nodes[h.node]; n != nil && n.active && h.state != "removing" {
+			out = append(out, n.Node)
+		}
+	}
+	return out
+}
+
+// pick chooses the repo's next node: alive, active, with no row for the repo, under perTarget
+// seeds.
+func (p *planner) pick(repo int64, perTarget int) (placement.Node, bool) {
+	var cands []placement.Node
+	for _, id := range p.ids {
+		n := p.nodes[id]
+		if !n.active || !n.alive || n.inflight >= perTarget ||
+			slices.ContainsFunc(p.held[repo], func(h heldReplica) bool { return h.node == id }) {
+			continue
+		}
+		cands = append(cands, n.Node)
+	}
+	got := placement.Pick(cands, p.keep(repo), 1)
+	if len(got) == 0 {
+		return placement.Node{}, false
+	}
+	return got[0], true
+}
+
+// place adds the healing replica, and counts it against its node.
+func (p *planner) place(ctx context.Context, tx pgx.Tx, repo int64, c placement.Node) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES ($1, $2, 'healing', 0)`,
+		repo, c.ID); err != nil {
+		return err
+	}
+	// A fork's new node joins its pool's replica set (design §8.2); the pool sync loop builds
+	// the pool there. Until then the fork heals with its own full copy.
+	if _, err := tx.Exec(ctx, `INSERT INTO pool_replicas (pool_id, node_id)
+		SELECT pool_id, $2 FROM repos WHERE id = $1 AND pool_id IS NOT NULL ON CONFLICT DO NOTHING`, repo, c.ID); err != nil {
+		return err
+	}
+	p.nodes[c.ID].inflight++
+	p.held[repo] = append(p.held[repo], heldReplica{node: c.ID, state: "healing"})
+	return nil
+}
+
 // FinishSeed implements reconciler.Store: once a healing replica is current, it becomes
-// healthy and one replica of the repo on a dead (first) or draining node becomes removing,
-// in one transaction.
-func (s ReconcilerStore) FinishSeed(ctx context.Context, repo transport.RepoID, node transport.NodeID) (bool, error) {
+// healthy, and in the same transaction one replica of the repo is given up: one on a dead
+// (first) or draining node, or else, when the repo now has more than rf replicas on active
+// nodes (a spread move's seed), the worst-placed of the others (placement.Worst).
+func (s ReconcilerStore) FinishSeed(ctx context.Context, repo transport.RepoID, node transport.NodeID, rf int) (bool, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -259,12 +388,36 @@ func (s ReconcilerStore) FinishSeed(ctx context.Context, repo transport.RepoID, 
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE replicas SET state = 'removing', updated_at = now()
+	tag, err = tx.Exec(ctx, `UPDATE replicas SET state = 'removing', updated_at = now()
 		 WHERE (repo_id, node_id) = (
 		   SELECT r.repo_id, r.node_id FROM replicas r JOIN nodes n ON n.id = r.node_id
 		    WHERE r.repo_id = $1 AND r.state <> 'removing' AND n.state IN ('dead', 'draining')
-		    ORDER BY n.state = 'dead' DESC, r.node_id LIMIT 1)`, int64(repo)); err != nil {
+		    ORDER BY n.state = 'dead' DESC, r.node_id LIMIT 1)`, int64(repo))
+	if err != nil {
 		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		rows, err := tx.Query(ctx, `SELECT n.id, n.zone, n.host, n.capacity_bytes - n.used_bytes
+			  FROM replicas r JOIN nodes n ON n.id = r.node_id
+			 WHERE r.repo_id = $1 AND r.state <> 'removing' AND n.state = 'active'
+			 ORDER BY n.id`, int64(repo))
+		if err != nil {
+			return false, err
+		}
+		set, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (placement.Node, error) {
+			var n placement.Node
+			err := r.Scan(&n.ID, &n.Zone, &n.Host, &n.Free)
+			return n, err
+		})
+		if err != nil {
+			return false, err
+		}
+		if w := placement.Worst(set, string(node)); len(set) > rf && w >= 0 {
+			if _, err := tx.Exec(ctx, `UPDATE replicas SET state = 'removing', updated_at = now()
+				 WHERE repo_id = $1 AND node_id = $2`, int64(repo), set[w].ID); err != nil {
+				return false, err
+			}
+		}
 	}
 	return true, tx.Commit(ctx)
 }

@@ -109,7 +109,9 @@ images:
 chart-check:
 	@helm lint deploy/helm/gitdb --set router.https.dnsNames='{git.example.com}'
 	@helm template gitdb deploy/helm/gitdb --set router.https.dnsNames='{git.example.com}' >/dev/null
-	@cd internal/operator/api/v1alpha1 && go generate . && git diff --exit-code -- . ../../../../deploy/helm/gitdb/crds
+	@sum() { cat deploy/helm/gitdb/crds/*.yaml internal/operator/api/v1alpha1/zz_generated.deepcopy.go | shasum; }; \
+		before=$$(sum); (cd internal/operator/api/v1alpha1 && go generate .); \
+		[ "$$before" = "$$(sum)" ] || { echo "chart-check: the NodeSet CRD or deepcopy was stale; regenerated, review and commit" >&2; exit 1; }
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

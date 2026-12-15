@@ -11,9 +11,9 @@ A node needs four things, all named after its id (say `n4`):
 1. **A PostgreSQL login.** Create `node_n4` in role `gitdb_node`: `CREATE ROLE node_n4 LOGIN IN ROLE gitdb_node`. Production authenticates it with a client certificate whose CN is `node_n4` (pg_hba `cert`). The per-node row-level security policies key on this login. If the login doesn't match `node_id`, the node refuses to start (M2.L4). A row written under another node's login is refused and alerts (F35, GitDBNodeIdentityViolation).
 2. **An mTLS certificate** from the cluster CA, with `serverAuth` and `clientAuth` and the URI SAN `spiffe://gitdb/node/<node id>` ([service identities](keys-and-certificates.md#service-identities)). Routers, the reconciler and other nodes check it against the id they dial.
 3. **Object store credentials:** the nodes' write-only user, which can only put under `repos/` and `pools/` (design §9.1). See [Backup and restore](backup-restore.md).
-4. **Settings:** `node_id`, `data_dir` on its own disk, `control_advertise` and `bulk_advertise` (the addresses peers dial), and the common `tls.*`, `pg.dsn` and `object_store.*`.
+4. **Settings:** `node_id`, `data_dir` on its own disk, `control_advertise` and `bulk_advertise` (the addresses peers dial), and the common `tls.*`, `pg.dsn` and `object_store.*`. Set `zone` (rack, room or cloud zone) and `host` (the machine) so a repo's replicas spread across them ([design §7, Placement](../design.md)); `host` matters most when several nodes share a machine. A node that sets neither counts as a host of its own.
 
-Start it. It registers on its first heartbeat and is `active` at once. New repos and replacement replicas can land on it. Existing replicas don't move: there is no rebalancing, so a new node fills as repos are created and as other nodes are drained or replaced.
+Start it. It registers on its first heartbeat and is `active` at once. New repos and replacement replicas can land on it. Existing replicas move to it only to spread a repo that has two replicas on one host, or fewer zones than it could span; there is no rebalancing for space, so otherwise a new node fills as repos are created and as other nodes are drained or replaced.
 
 ## Draining and removing a node
 

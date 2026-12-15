@@ -18,6 +18,7 @@ In compose, `docker compose -f deploy/compose/docker-compose.yml --profile monit
 | GitDBReposBelowQuorum | a repo has fewer healthy replicas on live active nodes than the write quorum, for 2m | critical |
 | GitDBRepoReplicasLost | a repo has no healthy replica left that is on disk and on a node that isn't dead, for 2m | critical |
 | GitDBReplicasBehind | a replica has been behind for over 10m (the age of the first commit it lacks), for 5m | warning |
+| GitDBReposMisplaced | a repo has two replicas on one host, or spans fewer zones than it could, for 1h | warning |
 | GitDBBackupRPO | a pushed change has been in no backup for over 2h (twice `backup_interval`), for 10m | critical |
 | GitDBRestoreTestFailed | a daily restore test failed in the last day | critical |
 | GitDBKEKErrors | the KEK store failed a get, wrap, unwrap, rotate or destroy, for 15m | warning |
@@ -55,6 +56,7 @@ Here are the key metrics of design §13 and the names they export under. All car
 | Reads | `gitdb_reads_total{kind,outcome}`, `gitdb_read_seconds{kind}`, `gitdb_read_replica_retries_total` | router |
 | Repos below Q | `gitdb_repos_below_quorum` | reconciler |
 | Repos lost (no replica on disk) | `gitdb_repos_lost` | reconciler |
+| Repos with replicas sharing a host or short of a zone | `gitdb_repos_misplaced{domain}`, `gitdb_reconciler_replicas_moved_total` | reconciler |
 | Replicas missing from a node's disk | `gitdb_node_replicas_missing` | node |
 | Quarantine bytes | `gitdb_node_quarantine_bytes` | node |
 | Maintenance queue depth | `gitdb_maintenance_due_replicas` | reconciler |

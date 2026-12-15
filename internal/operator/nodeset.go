@@ -48,6 +48,7 @@ type DB interface {
 	SetNodeState(ctx context.Context, id, action string) (string, error)
 	EnsureNodeLogin(ctx context.Context, id string) (bool, error)
 	DisableNodeLogin(ctx context.Context, id string) error
+	SetNodeDomain(ctx context.Context, id, zone, host string) error
 }
 
 // Reconciler reconciles NodeSets.
@@ -358,7 +359,7 @@ func (r *Reconciler) ensure(ctx context.Context, ns *v1alpha1.NodeSet, m *member
 			// Evicted or otherwise finished: make room for a new one.
 			return client.IgnoreNotFound(r.Client.Delete(ctx, m.pod))
 		}
-		return nil
+		return r.publishDomain(ctx, m)
 	}
 	if m.phase == PhaseRetiring && m.db != nil && m.db.Replicas == 0 {
 		return nil // done; finishRetired removes it
@@ -371,6 +372,30 @@ func (r *Reconciler) ensure(ctx context.Context, ns *v1alpha1.NodeSet, m *member
 		return fmt.Errorf("create pod: %w", err)
 	}
 	m.pod = pod
+	return nil
+}
+
+// publishDomain writes where a node runs into its nodes row, for the reconciler to spread
+// replicas by (design §7, "Placement"): its pod's Kubernetes node as the host, and that
+// node's topology.kubernetes.io/zone label as the zone. A local disk pins the pod to its host,
+// so this changes only when a node is first scheduled or its Kubernetes node is relabelled.
+func (r *Reconciler) publishDomain(ctx context.Context, m *member) error {
+	host := m.pod.Spec.NodeName
+	if host == "" || m.db == nil || m.db.State == "dead" {
+		return nil
+	}
+	var kn corev1.Node
+	if err := r.Client.Get(ctx, types.NamespacedName{Name: host}, &kn); err != nil {
+		return client.IgnoreNotFound(err) // gone: markLost's business
+	}
+	zone := kn.Labels[corev1.LabelTopologyZone]
+	if m.db.Zone == zone && m.db.Host == host {
+		return nil
+	}
+	if err := r.DB.SetNodeDomain(ctx, m.id, zone, host); err != nil {
+		return fmt.Errorf("failure domain: %w", err)
+	}
+	m.db.Zone, m.db.Host = zone, host
 	return nil
 }
 
@@ -554,7 +579,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, ns *v1alpha1.NodeSet, befo
 		}
 		s := v1alpha1.NodeStatus{ID: m.id, Phase: m.phase, Ready: m.ready()}
 		if m.db != nil {
-			s.State, s.Replicas = m.db.State, int32(m.db.Replicas) // #nosec G115
+			s.State, s.Replicas, s.Zone = m.db.State, int32(m.db.Replicas), m.db.Zone // #nosec G115
 		}
 		if m.pod != nil {
 			s.Version, s.Host = m.pod.Annotations[AnnVersion], m.pod.Spec.NodeName

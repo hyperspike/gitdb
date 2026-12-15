@@ -49,9 +49,18 @@ func TestNodeQueries(t *testing.T) {
 	d := srv.NewDB(t)
 	q := db.New(d.Pool(t, d.CreateNodeLogin(t, "q1")))
 
-	st, err := q.RegisterNode(ctx(t), db.RegisterNodeParams{ID: "q1", ControlAddr: "c:1", BulkAddr: "b:1", CapacityBytes: 100})
+	st, err := q.RegisterNode(ctx(t), db.RegisterNodeParams{ID: "q1", ControlAddr: "c:1", BulkAddr: "b:1", CapacityBytes: 100,
+		Zone: "z1", Host: "h1"})
 	if err != nil || st != "active" {
 		t.Fatalf("register: %q, %v", st, err)
+	}
+	// Re-registering without a domain keeps the row's (gitdb-operator's, on Kubernetes).
+	if _, err := q.RegisterNode(ctx(t), db.RegisterNodeParams{ID: "q1", ControlAddr: "c:1", BulkAddr: "b:1", CapacityBytes: 100}); err != nil {
+		t.Fatal(err)
+	}
+	var zone, host string
+	if err := d.Super.QueryRow(ctx(t), `SELECT zone, host FROM nodes WHERE id = 'q1'`).Scan(&zone, &host); err != nil || zone+"/"+host != "z1/h1" {
+		t.Fatalf("domain after re-register = %s/%s, %v; want z1/h1 kept", zone, host, err)
 	}
 	if _, err := q.RegisterNode(ctx(t), db.RegisterNodeParams{ID: "other", ControlAddr: "c", BulkAddr: "b", CapacityBytes: 1}); err == nil {
 		t.Fatal("node registered another node's id")

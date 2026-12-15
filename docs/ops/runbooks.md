@@ -61,6 +61,23 @@ A single lost replica, where other replicas of the repo are still on disk, doesn
 
 **Act.** Fix what heal reports: a full disk, an unreachable sibling, or a node that refuses its mTLS identity. If one replica is beyond repair, drain its node or mark it dead, and the reconciler replaces it.
 
+## GitDBReposMisplaced
+
+**Meaning.** For over an hour, some repos have had two replicas on one host (`domain="host"`), or spanned fewer zones than they could (`domain="zone"`). A push is acknowledged once the write quorum of replicas has it, so if those replicas are the quorum, losing that host or zone loses the push. The reconciler moves a misplaced replica as soon as a node on another host or zone has room for it ([design §7, Placement](../design.md)); this alert means there is none.
+
+**Look at.** Each node's failure domain, and which repos share one:
+
+```sql
+SELECT id, state, zone, host FROM nodes ORDER BY zone, host, id;
+SELECT p.path, array_agg(n.id || '@' || n.zone || '/' || n.host ORDER BY n.id)
+  FROM replicas r JOIN nodes n ON n.id = r.node_id AND n.state = 'active' JOIN repos p ON p.id = r.repo_id
+ WHERE r.state <> 'removing' AND p.deleted_at IS NULL
+ GROUP BY p.path HAVING count(DISTINCT n.zone || '/' || coalesce(nullif(n.host, ''), n.id)) < count(*)
+ LIMIT 20;
+```
+
+**Act.** Add nodes on more hosts (or zones) than the replication factor, or move nodes so no two share a host. Check the domains are right: an empty `host` counts as a host of its own, so nodes that share a machine but don't say so look spread. On Kubernetes, keep the chart's required anti-affinity ([Kubernetes](kubernetes.md)). `gitdb_reconciler_replicas_moved_total` counts the moves the reconciler makes once there is room.
+
 ## GitDBBackupRPO
 
 **Meaning.** Some pushed change has been in no backup for over twice `backup_interval`. Losing every replica of that repo now would lose more than the RPO.
