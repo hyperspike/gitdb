@@ -236,3 +236,45 @@ func (g *GRPC) GetUser(ctx context.Context, req *adminv1.GetUserRequest) (*admin
 	}
 	return &adminv1.GetUserResponse{User: userPB(u)}, nil
 }
+
+func issuerPB(i Issuer) *adminv1.Issuer {
+	return &adminv1.Issuer{Id: i.ID, Issuer: i.Issuer, Audience: i.Audience, Login: i.Login,
+		UserTokens: i.UserTokens, AutoProvision: i.AutoProvision, Disabled: i.Disabled}
+}
+
+// GetIssuer implements adminv1.AdminServiceServer.
+func (g *GRPC) GetIssuer(ctx context.Context, req *adminv1.GetIssuerRequest) (*adminv1.GetIssuerResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	i, err := g.API.GetIssuer(ctx, p, req.GetIssuer())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "GetIssuer", err)
+	}
+	return &adminv1.GetIssuerResponse{Issuer: issuerPB(i)}, nil
+}
+
+// LinkIdentity implements adminv1.AdminServiceServer.
+func (g *GRPC) LinkIdentity(ctx context.Context, req *adminv1.LinkIdentityRequest) (*adminv1.LinkIdentityResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.LinkIdentity(ctx, p, req.GetUser(), req.GetIssuer(), req.GetSubject()); err != nil {
+		return nil, g.grpcErr(ctx, "LinkIdentity", err)
+	}
+	return &adminv1.LinkIdentityResponse{Identity: &adminv1.Identity{User: req.GetUser(), Issuer: req.GetIssuer(), Subject: req.GetSubject()}}, nil
+}
+
+// UnlinkIdentity implements adminv1.AdminServiceServer.
+func (g *GRPC) UnlinkIdentity(ctx context.Context, req *adminv1.UnlinkIdentityRequest) (*adminv1.UnlinkIdentityResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.UnlinkIdentity(ctx, p, req.GetIssuer(), req.GetSubject()); err != nil {
+		return nil, g.grpcErr(ctx, "UnlinkIdentity", err)
+	}
+	return &adminv1.UnlinkIdentityResponse{}, nil
+}

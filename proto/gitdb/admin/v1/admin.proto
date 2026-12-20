@@ -45,6 +45,21 @@ service AdminService {
   // GetUser looks a user up by login, for a sync that created one but lost its id. Erased
   // users, and names that aren't users, are NOT_FOUND.
   rpc GetUser(GetUserRequest) returns (GetUserResponse);
+
+  // GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
+  // gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
+  // gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
+  // otherwise. Registering issuers stays on the CLI and REST: it's a one-time ops step.
+  rpc GetIssuer(GetIssuerRequest) returns (GetIssuerResponse);
+  // LinkIdentity links (issuer, subject) to a user: a JWT from a user-token or login issuer
+  // with that sub then authenticates as the user (M5.A2). Linking it again to the same user is
+  // OK; ALREADY_EXISTS if it's linked to another user (unlink it first). The issuer must be an
+  // enabled login or user-token issuer. Site admins only.
+  rpc LinkIdentity(LinkIdentityRequest) returns (LinkIdentityResponse);
+  // UnlinkIdentity removes a link; the subject's tokens stop authenticating from the next
+  // request (an auto-provisioning issuer would then provision a new user for it). NOT_FOUND if
+  // there's no such link. Site admins only.
+  rpc UnlinkIdentity(UnlinkIdentityRequest) returns (UnlinkIdentityResponse);
 }
 
 message Org {
@@ -68,6 +83,28 @@ message User {
   string name = 2;
   bool site_admin = 3;
   bool disabled = 4;
+}
+
+message Issuer {
+  int64 id = 1;
+  // issuer is the iss claim, the URL tokens carry.
+  string issuer = 2;
+  string audience = 3;
+  // login: users sign in through it (gitdb login).
+  bool login = 4;
+  // user_tokens: its JWTs authenticate linked users directly (M5.A2).
+  bool user_tokens = 5;
+  // auto_provision: an unlinked subject becomes a new user, named by the token's username.
+  bool auto_provision = 6;
+  bool disabled = 7;
+}
+
+message Identity {
+  // user is the linked user's login.
+  string user = 1;
+  // issuer is the issuer's URL.
+  string issuer = 2;
+  string subject = 3;
 }
 
 message CreateOrgRequest {
@@ -154,3 +191,31 @@ message GetUserRequest {
 message GetUserResponse {
   User user = 1;
 }
+
+message GetIssuerRequest {
+  // issuer is the issuer's URL.
+  string issuer = 1;
+}
+
+message GetIssuerResponse {
+  Issuer issuer = 1;
+}
+
+message LinkIdentityRequest {
+  // user is the login to link to.
+  string user = 1;
+  // issuer is the issuer's URL.
+  string issuer = 2;
+  string subject = 3;
+}
+
+message LinkIdentityResponse {
+  Identity identity = 1;
+}
+
+message UnlinkIdentityRequest {
+  string issuer = 1;
+  string subject = 2;
+}
+
+message UnlinkIdentityResponse {}

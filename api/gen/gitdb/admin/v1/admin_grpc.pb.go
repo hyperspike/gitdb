@@ -19,16 +19,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AdminService_CreateOrg_FullMethodName  = "/gitdb.admin.v1.AdminService/CreateOrg"
-	AdminService_GetOrg_FullMethodName     = "/gitdb.admin.v1.AdminService/GetOrg"
-	AdminService_ListOrgs_FullMethodName   = "/gitdb.admin.v1.AdminService/ListOrgs"
-	AdminService_CreateRepo_FullMethodName = "/gitdb.admin.v1.AdminService/CreateRepo"
-	AdminService_GetRepo_FullMethodName    = "/gitdb.admin.v1.AdminService/GetRepo"
-	AdminService_ListRepos_FullMethodName  = "/gitdb.admin.v1.AdminService/ListRepos"
-	AdminService_RenameRepo_FullMethodName = "/gitdb.admin.v1.AdminService/RenameRepo"
-	AdminService_DeleteRepo_FullMethodName = "/gitdb.admin.v1.AdminService/DeleteRepo"
-	AdminService_CreateUser_FullMethodName = "/gitdb.admin.v1.AdminService/CreateUser"
-	AdminService_GetUser_FullMethodName    = "/gitdb.admin.v1.AdminService/GetUser"
+	AdminService_CreateOrg_FullMethodName      = "/gitdb.admin.v1.AdminService/CreateOrg"
+	AdminService_GetOrg_FullMethodName         = "/gitdb.admin.v1.AdminService/GetOrg"
+	AdminService_ListOrgs_FullMethodName       = "/gitdb.admin.v1.AdminService/ListOrgs"
+	AdminService_CreateRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/CreateRepo"
+	AdminService_GetRepo_FullMethodName        = "/gitdb.admin.v1.AdminService/GetRepo"
+	AdminService_ListRepos_FullMethodName      = "/gitdb.admin.v1.AdminService/ListRepos"
+	AdminService_RenameRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/RenameRepo"
+	AdminService_DeleteRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/DeleteRepo"
+	AdminService_CreateUser_FullMethodName     = "/gitdb.admin.v1.AdminService/CreateUser"
+	AdminService_GetUser_FullMethodName        = "/gitdb.admin.v1.AdminService/GetUser"
+	AdminService_GetIssuer_FullMethodName      = "/gitdb.admin.v1.AdminService/GetIssuer"
+	AdminService_LinkIdentity_FullMethodName   = "/gitdb.admin.v1.AdminService/LinkIdentity"
+	AdminService_UnlinkIdentity_FullMethodName = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -73,6 +76,20 @@ type AdminServiceClient interface {
 	// GetUser looks a user up by login, for a sync that created one but lost its id. Erased
 	// users, and names that aren't users, are NOT_FOUND.
 	GetUser(ctx context.Context, in *GetUserRequest, opts ...grpc.CallOption) (*GetUserResponse, error)
+	// GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
+	// gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
+	// gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
+	// otherwise. Registering issuers stays on the CLI and REST: it's a one-time ops step.
+	GetIssuer(ctx context.Context, in *GetIssuerRequest, opts ...grpc.CallOption) (*GetIssuerResponse, error)
+	// LinkIdentity links (issuer, subject) to a user: a JWT from a user-token or login issuer
+	// with that sub then authenticates as the user (M5.A2). Linking it again to the same user is
+	// OK; ALREADY_EXISTS if it's linked to another user (unlink it first). The issuer must be an
+	// enabled login or user-token issuer. Site admins only.
+	LinkIdentity(ctx context.Context, in *LinkIdentityRequest, opts ...grpc.CallOption) (*LinkIdentityResponse, error)
+	// UnlinkIdentity removes a link; the subject's tokens stop authenticating from the next
+	// request (an auto-provisioning issuer would then provision a new user for it). NOT_FOUND if
+	// there's no such link. Site admins only.
+	UnlinkIdentity(ctx context.Context, in *UnlinkIdentityRequest, opts ...grpc.CallOption) (*UnlinkIdentityResponse, error)
 }
 
 type adminServiceClient struct {
@@ -183,6 +200,36 @@ func (c *adminServiceClient) GetUser(ctx context.Context, in *GetUserRequest, op
 	return out, nil
 }
 
+func (c *adminServiceClient) GetIssuer(ctx context.Context, in *GetIssuerRequest, opts ...grpc.CallOption) (*GetIssuerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetIssuerResponse)
+	err := c.cc.Invoke(ctx, AdminService_GetIssuer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) LinkIdentity(ctx context.Context, in *LinkIdentityRequest, opts ...grpc.CallOption) (*LinkIdentityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LinkIdentityResponse)
+	err := c.cc.Invoke(ctx, AdminService_LinkIdentity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) UnlinkIdentity(ctx context.Context, in *UnlinkIdentityRequest, opts ...grpc.CallOption) (*UnlinkIdentityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UnlinkIdentityResponse)
+	err := c.cc.Invoke(ctx, AdminService_UnlinkIdentity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -225,6 +272,20 @@ type AdminServiceServer interface {
 	// GetUser looks a user up by login, for a sync that created one but lost its id. Erased
 	// users, and names that aren't users, are NOT_FOUND.
 	GetUser(context.Context, *GetUserRequest) (*GetUserResponse, error)
+	// GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
+	// gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
+	// gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
+	// otherwise. Registering issuers stays on the CLI and REST: it's a one-time ops step.
+	GetIssuer(context.Context, *GetIssuerRequest) (*GetIssuerResponse, error)
+	// LinkIdentity links (issuer, subject) to a user: a JWT from a user-token or login issuer
+	// with that sub then authenticates as the user (M5.A2). Linking it again to the same user is
+	// OK; ALREADY_EXISTS if it's linked to another user (unlink it first). The issuer must be an
+	// enabled login or user-token issuer. Site admins only.
+	LinkIdentity(context.Context, *LinkIdentityRequest) (*LinkIdentityResponse, error)
+	// UnlinkIdentity removes a link; the subject's tokens stop authenticating from the next
+	// request (an auto-provisioning issuer would then provision a new user for it). NOT_FOUND if
+	// there's no such link. Site admins only.
+	UnlinkIdentity(context.Context, *UnlinkIdentityRequest) (*UnlinkIdentityResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -264,6 +325,15 @@ func (UnimplementedAdminServiceServer) CreateUser(context.Context, *CreateUserRe
 }
 func (UnimplementedAdminServiceServer) GetUser(context.Context, *GetUserRequest) (*GetUserResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetUser not implemented")
+}
+func (UnimplementedAdminServiceServer) GetIssuer(context.Context, *GetIssuerRequest) (*GetIssuerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetIssuer not implemented")
+}
+func (UnimplementedAdminServiceServer) LinkIdentity(context.Context, *LinkIdentityRequest) (*LinkIdentityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LinkIdentity not implemented")
+}
+func (UnimplementedAdminServiceServer) UnlinkIdentity(context.Context, *UnlinkIdentityRequest) (*UnlinkIdentityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnlinkIdentity not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -466,6 +536,60 @@ func _AdminService_GetUser_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_GetIssuer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetIssuerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetIssuer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetIssuer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetIssuer(ctx, req.(*GetIssuerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_LinkIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LinkIdentityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).LinkIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_LinkIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).LinkIdentity(ctx, req.(*LinkIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_UnlinkIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UnlinkIdentityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).UnlinkIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_UnlinkIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).UnlinkIdentity(ctx, req.(*UnlinkIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -512,6 +636,18 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetUser",
 			Handler:    _AdminService_GetUser_Handler,
+		},
+		{
+			MethodName: "GetIssuer",
+			Handler:    _AdminService_GetIssuer_Handler,
+		},
+		{
+			MethodName: "LinkIdentity",
+			Handler:    _AdminService_LinkIdentity_Handler,
+		},
+		{
+			MethodName: "UnlinkIdentity",
+			Handler:    _AdminService_UnlinkIdentity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

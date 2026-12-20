@@ -197,3 +197,49 @@ func (a *API) DeleteRepo(ctx context.Context, actor *auth.Principal, id int64, p
 	}
 	return a.cfg.Store.DeleteRepo(ctx, actor, o.ID, rp.ID)
 }
+
+// GetIssuer returns the OIDC issuer registered under this URL, if actor can list it.
+func (a *API) GetIssuer(ctx context.Context, actor *auth.Principal, issuer string) (Issuer, error) {
+	if issuer == "" {
+		return Issuer{}, bad("issuer: its URL")
+	}
+	all, err := a.cfg.Store.ListIssuers(ctx, actor)
+	if err != nil {
+		return Issuer{}, err
+	}
+	for _, i := range all {
+		if i.Kind == "oidc" && i.Issuer == issuer {
+			return i, nil
+		}
+	}
+	return Issuer{}, fmt.Errorf("%w: no issuer %q", ErrNotFound, issuer)
+}
+
+// LinkIdentity links (issuer, subject), the issuer named by its URL, to user. Site admins.
+func (a *API) LinkIdentity(ctx context.Context, actor *auth.Principal, user, issuer, subject string) error {
+	if user == "" || subject == "" {
+		return bad("want user, issuer and subject")
+	}
+	iss, err := a.GetIssuer(ctx, actor, issuer)
+	if err != nil {
+		return err
+	}
+	pid, err := a.cfg.Store.PrincipalID(ctx, actor, user)
+	if err != nil {
+		return err
+	}
+	return a.cfg.Store.LinkIdentity(ctx, actor, pid, iss.ID, subject)
+}
+
+// UnlinkIdentity removes the link of (issuer, subject), the issuer named by its URL. Site
+// admins.
+func (a *API) UnlinkIdentity(ctx context.Context, actor *auth.Principal, issuer, subject string) error {
+	if subject == "" {
+		return bad("want issuer and subject")
+	}
+	iss, err := a.GetIssuer(ctx, actor, issuer)
+	if err != nil {
+		return err
+	}
+	return a.cfg.Store.UnlinkIdentity(ctx, actor, iss.ID, subject)
+}

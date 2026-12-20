@@ -414,3 +414,81 @@ func TestAdminService(t *testing.T) {
 	_, err = forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: byID})
 	want(err, codes.NotFound, "GetRepo after delete")
 }
+
+// Identity links over AdminService: a forge links its users to the subjects of the tokens it
+// issues (M5.A2), with the issuer named by its URL.
+func TestAdminServiceIdentities(t *testing.T) {
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t)})
+	ctx := context.Background()
+	forge := g.Client(t, g.ForgeToken).Admin
+	want := func(err error, c codes.Code, what string) {
+		t.Helper()
+		if status.Code(err) != c {
+			t.Fatalf("%s: %v, want %v", what, err, c)
+		}
+	}
+	idp := oidctest.New(t)
+	g.Admin(t, "issuer", "add", "--oidc", idp.Issuer(), "--audience", "gitdb", "--user-tokens")
+	g.CreateOrg(t, "acme")
+	g.CreateRepo(t, "acme/api")
+	for _, u := range []string{"alice", "bob"} {
+		if _, err := forge.CreateUser(ctx, &adminv1.CreateUserRequest{Name: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.Admin(t, "grant", "add", "acme", "--principal", "alice", "--role", "read")
+
+	// The forge checks gitdb trusts it.
+	iss, err := forge.GetIssuer(ctx, &adminv1.GetIssuerRequest{Issuer: idp.Issuer()})
+	if err != nil || !iss.GetIssuer().GetUserTokens() || iss.GetIssuer().GetAudience() != "gitdb" || iss.GetIssuer().GetDisabled() {
+		t.Fatalf("GetIssuer: %v %v", iss, err)
+	}
+	_, err = forge.GetIssuer(ctx, &adminv1.GetIssuerRequest{Issuer: "https://elsewhere.example"})
+	want(err, codes.NotFound, "GetIssuer of an unknown issuer")
+
+	tok := idp.Token(map[string]any{"aud": "gitdb", "sub": "u-1"})
+	if _, err := g.LsRemote(t, tok, "acme/api"); err == nil {
+		t.Fatal("an unlinked subject authenticated")
+	}
+	link := &adminv1.LinkIdentityRequest{User: "alice", Issuer: idp.Issuer(), Subject: "u-1"}
+	l, err := forge.LinkIdentity(ctx, link)
+	if err != nil || l.GetIdentity().GetUser() != "alice" {
+		t.Fatalf("LinkIdentity: %v %v", l, err)
+	}
+	if _, err := forge.LinkIdentity(ctx, link); err != nil {
+		t.Fatalf("LinkIdentity again, same user: %v", err)
+	}
+	_, err = forge.LinkIdentity(ctx, &adminv1.LinkIdentityRequest{User: "bob", Issuer: idp.Issuer(), Subject: "u-1"})
+	want(err, codes.AlreadyExists, "LinkIdentity of a subject linked to another user")
+	_, err = forge.LinkIdentity(ctx, &adminv1.LinkIdentityRequest{User: "carol", Issuer: idp.Issuer(), Subject: "u-3"})
+	want(err, codes.NotFound, "LinkIdentity to an unknown user")
+	_, err = forge.LinkIdentity(ctx, &adminv1.LinkIdentityRequest{User: "alice", Issuer: "https://elsewhere.example", Subject: "u-1"})
+	want(err, codes.NotFound, "LinkIdentity with an unknown issuer")
+	if _, err := g.LsRemote(t, tok, "acme/api"); err != nil {
+		t.Fatalf("ls-remote with alice's linked token: %v", err)
+	}
+
+	// A non-admin sees the issuer (as gitdb issuer list shows it) but can't link or unlink.
+	bob := g.Client(t, g.CreateUser(t, "bobby", "acme", "")).Admin
+	if _, err := bob.GetIssuer(ctx, &adminv1.GetIssuerRequest{Issuer: idp.Issuer()}); err != nil {
+		t.Fatalf("GetIssuer by a non-admin: %v", err)
+	}
+	_, err = bob.LinkIdentity(ctx, &adminv1.LinkIdentityRequest{User: "bobby", Issuer: idp.Issuer(), Subject: "u-9"})
+	want(err, codes.PermissionDenied, "LinkIdentity by a non-admin")
+	_, err = bob.UnlinkIdentity(ctx, &adminv1.UnlinkIdentityRequest{Issuer: idp.Issuer(), Subject: "u-1"})
+	want(err, codes.PermissionDenied, "UnlinkIdentity by a non-admin")
+
+	// Unlinked: the token stops authenticating at once.
+	if _, err := forge.UnlinkIdentity(ctx, &adminv1.UnlinkIdentityRequest{Issuer: idp.Issuer(), Subject: "u-1"}); err != nil {
+		t.Fatalf("UnlinkIdentity: %v", err)
+	}
+	if _, err := g.LsRemote(t, tok, "acme/api"); err == nil {
+		t.Fatal("an unlinked token still authenticated")
+	}
+	_, err = forge.UnlinkIdentity(ctx, &adminv1.UnlinkIdentityRequest{Issuer: idp.Issuer(), Subject: "u-1"})
+	want(err, codes.NotFound, "UnlinkIdentity twice")
+	// Now free to move to bob.
+	if _, err := forge.LinkIdentity(ctx, &adminv1.LinkIdentityRequest{User: "bob", Issuer: idp.Issuer(), Subject: "u-1"}); err != nil {
+		t.Fatalf("LinkIdentity to bob after the unlink: %v", err)
+	}
+}
