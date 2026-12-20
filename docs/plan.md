@@ -1,8 +1,8 @@
 # GitDB Build Plan
 
-Status: **Draft** · Last updated: 2026-12-06 · Design: [design.md](design.md)
+Status: **Draft** · Last updated: 2026-12-20 · Design: [design.md](design.md)
 
-This plan turns [design.md](design.md) into code. It sets the repo layout and tooling, the testing strategy, five milestones (M0–M4) with exit criteria, the order in which the failure modes (design §12) get tests, and which open questions (design §14) must be settled before which milestone.
+This plan turns [design.md](design.md) into code. It sets the repo layout and tooling, the testing strategy, six milestones (M0–M5) with exit criteria, the order in which the failure modes (design §12) get tests, and which open questions (design §14) must be settled before which milestone.
 
 Milestones are ordered by dependency, not by date. Each one ends with a working, tested system that is a strict superset of the one before.
 
@@ -305,7 +305,63 @@ Detail: [milestones/m4-production-readiness.md](milestones/m4-production-readine
 - Game day on production-shaped hardware: kill a node, a router and the PG primary under load; wipe a node's disk; restore one repo from backup. Measured RPO and RTO match design §9.2.
 - A rolling upgrade from the previous build, under load, with no failed pushes beyond clients retrying.
 
-### v2 (after M4)
+### M5 — Public git API for the forge
+
+Source: the SDLC architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6, stages S1 and S3; research/gitdb.md, "Forge-relevant gaps"). Detail doc: to be written (`milestones/m5-public-api.md`).
+
+**Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. This milestone reverses the v1 non-goal "a server-side merge or edit API" (design §1). The rest of v1's non-goals stand.
+
+**Gates:**
+- M4's hardware validation (soak, B1, LazyFS, game day) must finish before anyone outside this team uses M5. Design work and the read API can start now, in parallel.
+- The read RPCs are designed together with the forge's OpenAPI operations (SDLC spike 3, "page-shaped gitdb RPCs"), so they aren't designed here alone.
+- The token issuer (SDLC §8, open 2) must be settled before M5.A1.
+
+**Phase 1: reads, events and single-node mode (SDLC stage S1)**
+
+- **M5.R1 API package and serving path.** A versioned public gRPC package, `gitdb.git.v1`, kept separate from `gitdb.node.v1` and checked by `buf breaking`. It is a public contract, unlike the node protocol. *To decide in the detail doc:* where it is served. The suggestion is that the router terminates it (authn, authz, routing to a current replica) and the node executes it on a read listener with its own cgroup budget, so it can't starve the control plane (the tee spike) or `upload-pack`.
+- **M5.R2 Read services**, built on `internal/gitexec` (the `cat-file --batch` ObjectReader, IsAncestor and NewObjects):
+  - `RepositoryService`: Exists, Size, Languages, ObjectFormat, plus the existing Create, Delete and Fork (pools) moved behind the public API;
+  - `RefService`: ListRefs (paginated, by prefix), FindBranch, FindTag, FindDefaultBranch, RefExists;
+  - `CommitService`: GetCommit(s), ListCommits (path, range, author, pagination), CountCommits, IsAncestor, MergeBase, LastCommitForPaths;
+  - `TreeService` and `BlobService`: GetTreeEntries (recursive, paginated), GetBlob(s) (streamed, size-capped), path at revision;
+  - `DiffService`: CommitDiff, CompareDiff, DiffStats, RawPatch, FileList with renames;
+  - `BlameService`: Blame (range-limited, streamed);
+  - `ArchiveService`: GetArchive (tar or zip, streamed, cached by tree id).
+- **M5.R3 Page-shaped composite RPCs**, such as `GetTreeWithLastCommits` and `GetPullRequestView`, defined with the forge's operations for the repo home, tree, PR files and blame pages. The aim is a few coarse calls per page.
+- **M5.R4 Read consistency.** Reads go only to replicas whose `applied_generation` equals the repo's generation, as fetches already do (I3). Every response carries that generation. The forge caches by `(repo, generation)` and derives HTTP `ETag`s from it. Requests may pass a minimum generation for read-your-writes after an API write or a push.
+- **M5.E1 Event stream.** Add a global sequence column to `ref_log` (a forward-only migration; see the §8 working agreements). `EventService.StreamRefUpdates` streams from a cursor equal to that sequence; within one repo the events are ordered by generation. Delivery is at least once, consumers resume from their cursor, and NOTIFY is only a wake-up. `ref_log` is the outbox: there are no post-receive hooks. Each event carries the updates, `principal_id`, `auth_method` and `committed_at`.
+- **M5.S1 Single-node mode.** One replica with write quorum 1, for development and small installs, and the forge's only storage path in that shape. It has its own config profile, a compose target and a `NodeSet` of one. The docs say plainly that one disk loss loses every push since the last backup, so RPO is `backup_interval`.
+
+**Phase 2: server-side writes (SDLC stage S3)**
+
+- **M5.W1 Write path for computed objects.** One current node computes the objects, using `merge-tree --write-tree` and `commit-tree` in a quarantine. The other replicas get them over `InternalFetch` until the quorum is met. The update then goes through the same RunHooks (ref rules, the force-push check, secret scanning, PolicyHook) and the same Postgres ref CAS as a push. The expected old oid makes every write idempotent, so a client retry is safe.
+- **M5.W2 `RefService.UpdateRefs`** (a multi-ref CAS) and **`RepositoryService.SetHead`**. gitdb has no endpoint for setting HEAD today.
+- **M5.W3 `OperationService`:**
+  - MergeBranch (merge, squash, rebase, ff-only);
+  - CherryPick and Revert;
+  - CommitFiles, for web edits, wikis and bot commits;
+  - CreateBranchFromCommit;
+  - **speculative merge** for the merge queue: a batch of merges computed and reported, with nothing published until the forge asks for it (SDLC spike 4).
+- **M5.W4 `ConflictService`:** CheckMergeable, ListConflicts and ResolveConflicts. Conflicts come back as structured data that an agent can act on.
+- **M5.W5 Fault rows** for the new write path, added to design §12 from F36 on: the computing node dies before the fetch; quorum fetch fails partway; the router dies between the quorum and the CAS; the CAS loses to a concurrent push. API writes join the linearizability workload (§4.5) next to pushes.
+
+**Phase 3: identity and the repo model (SDLC stages S2 and S3)**
+
+- **M5.A1 `AuthzProvider` plugin** in the router, on the same lines as PolicyHook. It asks the forge `can(principal, repo, op, ref)`, caches the answer, and invalidates the cache from events. With the plugin set, the forge is the only authz source. gitdb's own grants, teams and tokens remain only for standalone gitdb.
+- **M5.A2 Tokens.** gitdb verifies the tokens of the issuer chosen in SDLC §8 open 2 (the forge, or the IdP directly). SPIFFE JWT-SVIDs for workloads come through the existing trust policies.
+- **M5.A3 Acting on behalf of a user.** API writes carry both the forge's service identity and the user it acts for. Both go into `ref_log` and `audit_log`.
+- **M5.M1 Repo model.** `refs/pull/*` is a namespace only the forge can write, enforced by ref rules. Wikis are ordinary sibling repos. Forks keep using object pools.
+
+**Exit criteria**
+
+- A forge built only on this API renders the repo home, tree, blob, commit, compare, PR files and blame pages from single-node gitdb, within the latency budgets that SDLC spike 3 sets.
+- On a 3-replica cluster, API reads keep working through the loss of a node, and read-your-writes holds across a mix of `git push` and API writes.
+- The linearizability checker passes with API writes and pushes on the same refs, under the fault rows of M5.W5.
+- A `StreamRefUpdates` consumer survives a router restart and a PG failover, resumes from its cursor, and loses no event.
+- Diff, blame and merge output match the `git` CLI in differential tests (§4.7), including renames, binary files and conflicts.
+- Under the M2 load mix, API reads raise `upload-pack` p99 by no more than 25% (a starting target, like M3's).
+
+### v2 (after M5)
 
 Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URIs (§9.4). Planned separately once M4 numbers exist.
 
@@ -321,6 +377,11 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (versitygw in compose until then) |
 | M4 | Open question 7: retention defaults (audit 1y, access logs 90d, PG backups 30d) | Open |
 | M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Front door chosen 2026-12-13: Kubernetes with Cilium (M4.D1). Packaging chosen 2026-12-14: Kubernetes only, a Helm chart plus an operator for node lifecycle (M4.K1); bare metal not supported |
+| M5 | Read API designed together with the forge's OpenAPI operations (SDLC spike 3) | Open |
+| M5 | Where the public API is served: the router terminates it and the node executes it (proposed), or a separate API tier | Open |
+| M5.A1 | Token issuer: the forge issues the tokens gitdb verifies, or both trust the IdP (SDLC §8 open 2; the forge is recommended there) | Open |
+| M5 | Event transport: Postgres outbox plus gRPC streams (recommended), or NATS (SDLC §8 open 7) | Open |
+| M5 | Licence for gitdb's public API and clients (SDLC §8 open 8) | Open |
 | after v1 | Open questions 2 (ref advertisement from PG), 3 (scaling past 100k repos), 4 (SHA-256) | Deferred |
 
 ---
@@ -338,7 +399,12 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | Row-level security slows the push CAS or large ls-refs | Push latency, or index loss on `ref-prefix` | Simple org equality on a denormalised column only; no functions in policies. Measured in M2 (RLS on vs off). |
 | The secret scanner can't keep up with a 2 GiB push | Scans skipped on `standard`, retryable rejections on `restricted` | Scan new blobs only, size caps, benchmark both engines in M3, rescan asynchronously |
 | Crypto-shredding fails silently because plaintext survives elsewhere | Erasure promise broken | No paths or ref names in telemetry (lint plus test), short KEK-store snapshot retention, crypto-shred test in M4 |
-| Scope creep from v2 features | M4 slips | v2 items stay out of M0–M4 except where the schema already reserves them |
+| Scope creep from v2 features | M4 slips | v2 items stay out of M0–M5 except where the schema already reserves them |
+| Public API reads (blame, diff, archive) compete with `upload-pack` and the control plane for node CPU | Fetch latency, or `Apply` and heartbeat stalls | A separate read listener and cgroup on the node (M5.R1), size caps and range limits, archive caching by tree id, and a p99 exit criterion |
+| The public API grows into a copy of Gitaly | M5 slips, and the contract becomes hard to evolve | Only RPCs a forge page or operation needs, designed with the forge's OpenAPI; composite RPCs before fine-grained ones; `buf breaking` from the first release |
+| Server-side writes skip a check that pushes get | A policy bypass (protection, secret scanning) | API writes go through the same RunHooks and CAS as a push (M5.W1); tests show each check rejects an API write |
+| Single-node mode ends up in production without its durability limits being understood | Lost pushes on one disk failure | Documented RPO, a startup warning, and a metric or alert when `write_quorum=1` |
+| The `ref_log` sequence and stream consumers add load to Postgres | Push latency (already the named bottleneck) | Sequence assigned inside the existing CAS transaction; consumers read in batches from a replica where possible; measure against the M2 benchmark |
 
 ---
 

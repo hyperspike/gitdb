@@ -25,7 +25,8 @@ GitDB is a distributed Git storage service for a single region holding tens of t
 
 - Running across regions or availability zones with locality-aware placement.
 - Serving millions of repositories. That scale changes the metadata design (see §14).
-- Git LFS and a server-side merge or edit API.
+- Git LFS.
+- A server-side merge or edit API. *Revised 2026-12-20:* a public gRPC git API with server-side writes is now planned after v1, as M5 (plan.md §5), for the Hyperspike forge.
 - Cold-repo archival and bundle-URI clone offload. These are designed in §9.3–§9.4 but ship in v2.
 - Moving individual packs of a hot repository to object storage (§9.5).
 - Replacing `git` with a library for pack handling.
