@@ -1,6 +1,12 @@
 # M5 — Public git API for the forge
 
-Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, without cross-org transfers) built the same day, and T1's differential tests. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress**. Built 2026-12-20 and tested end to end:
+- Phase 1 (R1, R2, R4, E1, S1): the public API's reads, the ref event stream and single-node mode;
+- Phase 2 (W1–W5, with W3 except SpeculativeMerge): server-side writes through the push path;
+- Phase 3: A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, except transfers between orgs);
+- T1, the differential tests.
+
+Still open, each waiting on something outside the code: R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4; A2 waits on the token-issuer decision; transfers between orgs wait on a decision (see Open decisions); T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
