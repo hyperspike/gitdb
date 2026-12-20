@@ -68,7 +68,11 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 		return fatal(internalMsg(err))
 	}
 	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaSSH, p)
-	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+	role, err := r.role(ctx, repo, p)
+	if errors.Is(err, ErrAuthzUnavailable) {
+		r.cfg.Log.WarnContext(ctx, "ssh: authorize", "err", err)
+		return fatal(msgAuthzRetry + "\n")
+	}
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "ssh: authorize", "err", err)
 		return fatal(internalMsg(err))

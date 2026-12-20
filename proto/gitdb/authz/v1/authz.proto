@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package gitdb.authz.v1;
+
+import "google/protobuf/duration.proto";
+
+// AuthzProviderService is implemented by the forge (M5.A1), on the same lines as
+// PolicyHookService: with a provider configured, the router asks it instead of gitdb's own
+// grants, teams and ref rules, on git transport and on the public API. gitdb's identity model
+// stays for standalone gitdb. Branch protection still runs on the hook runner through
+// PolicyHook.
+//
+// Answers are cached for their TTL. When the provider is unreachable, cached answers are used
+// until their TTL runs out and then the router fails closed with a retryable error: a write
+// never fails open.
+service AuthzProviderService {
+  // Check decides one operation.
+  rpc Check(CheckRequest) returns (CheckResponse);
+  // Watch streams invalidations: the router drops matching cached answers at once, so a
+  // revoked membership or grant applies before its TTL ends. On (re)connect the router
+  // drops everything, since events may have been missed.
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+}
+
+// Op is what the caller wants to do.
+enum Op {
+  OP_UNSPECIFIED = 0;
+  // OP_READ: fetch, clone, and the public API's reads.
+  OP_READ = 1;
+  // OP_WRITE: push to ref (or any ref, when ref is empty), and API writes.
+  OP_WRITE = 2;
+  // OP_FORCE_PUSH: a non-fast-forward update of ref. A deny doesn't refuse the push at
+  // admission: the hook runner refuses it if the update turns out not to fast-forward.
+  OP_FORCE_PUSH = 3;
+  // OP_DELETE_REF: delete ref.
+  OP_DELETE_REF = 4;
+  // OP_ADMIN: administer the repo (SetHead).
+  OP_ADMIN = 5;
+}
+
+message CheckRequest {
+  // principal_id is gitdb's principal; 0 for an anonymous caller.
+  int64 principal_id = 1;
+  // credential_id is the token or session used, 0 for SSH certificates and federated JWTs;
+  // a provider enforces any scopes it binds to credentials.
+  int64 credential_id = 2;
+  // auth_method: token, ssh_key, ssh_cert, oidc_session or federated.
+  string auth_method = 3;
+  int64 org_id = 4;
+  int64 repository_id = 5;
+  // repository_path is "org/name".
+  string repository_path = 6;
+  Op op = 7;
+  // ref is the full ref for ref ops; empty for repo-wide ones.
+  string ref = 8;
+  // acting_for_principal_id is the user a service acts for (M5.A3); 0 when none.
+  int64 acting_for_principal_id = 9;
+}
+
+message CheckResponse {
+  bool allow = 1;
+  // ttl is how long the router may reuse this answer; zero or unset means not at all. The
+  // router caps it (authz_provider_max_ttl).
+  google.protobuf.Duration ttl = 2;
+  // reason is shown to the caller on a deny.
+  string reason = 3;
+}
+
+message WatchRequest {}
+
+message WatchResponse {
+  Invalidation invalidation = 1;
+}
+
+// Invalidation names cached answers to drop: every answer for any principal, repo or org
+// listed, or everything when all is set.
+message Invalidation {
+  bool all = 1;
+  repeated int64 principal_ids = 2;
+  repeated int64 repository_ids = 3;
+  repeated int64 org_ids = 4;
+}

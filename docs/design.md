@@ -733,6 +733,7 @@ Custom policy (file-size limits and the like) stays a hook. Hooks are plug-in RP
 ### 11.4 On the hot path
 
 - **Caching.** Each router caches credential → principal and (principal, repo) → effective role, for `authz_cache_ttl`. Changes to grants, team membership, credentials and principals `NOTIFY gitdb_authz` with the affected ids, so routers usually drop entries within milliseconds. The TTL is the upper bound if a notification is missed, for example across a reconnect.
+- **With an AuthzProvider (M5.A1).** When the forge runs gitdb, it decides authorization: the router asks its `AuthzProviderService` instead of these grants, teams and ref rules, caches each answer for the TTL the forge gives (capped by `authz_provider_max_ttl`), and drops answers when the forge's `Watch` stream says so. The commit-time re-check asks the provider afresh, just before the CAS. Past the cache, an unreachable provider fails closed with a retryable error. Identity (§11.1–11.3) is unchanged.
 - **Checked when it matters.** Over HTTPS, every request is authorized. Over SSH, the check runs when the `git-upload-pack` or `git-receive-pack` command starts. A long clone finishes even if access is revoked partway through it. A push can't: the CAS transaction (§4.1) re-checks write access inside the same PostgreSQL transaction that moves the refs. A push started before a revocation commits only if it reaches PG before the revocation does.
 - **Brute force.** Authentication failures are rate-limited per source address (from PROXY protocol, §10.3) and per presented key or token prefix, in each router.
 - **Audit.** `ref_log` records the principal, the credential and the auth method of every committed push. Every change to an identity or access table is written to `audit_log` in the same transaction. Reads are logged to the router's access log, not to PG, because of their volume.
@@ -1075,6 +1076,7 @@ Replication factor is 3 and Q = 2.
 | F37 | Router fails between an API write's compute and the push path | A scratch quarantine, removed when the call ends | The write fails retryably; no txn was opened. | Nothing committed |
 | F38 | Router dies between an API write's quorum and its CAS | As F4 or F5 | As F4 or F5: the sweeper aborts the txn. The caller's retry with its idempotency key commits as a fresh write. | Nothing committed |
 | F39 | An API write's CAS loses to a concurrent push | Promoted objects no ref names | The write fails with ABORTED on its old target. The objects are unreachable and pruned later. | I3, F5 |
+| F40 | AuthzProvider unreachable (M5.A1) | Authorization can't be decided | Cached answers serve until their TTL; writes, which re-ask afresh, and then every request fail closed and retryable (503, UNAVAILABLE). Watch reconnects with backoff and flushes the cache | Never fails open |
 
 ---
 

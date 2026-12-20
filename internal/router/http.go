@@ -112,7 +112,13 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaHTTP, p)
-	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+	role, err := r.role(ctx, repo, p)
+	if errors.Is(err, ErrAuthzUnavailable) {
+		r.cfg.Log.WarnContext(ctx, "authorize", "err", err)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "authorization is unavailable; retry", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		r.internal(w, req, "authorize", err)
 		return

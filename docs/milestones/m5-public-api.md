@@ -1,6 +1,6 @@
 # M5 — Public git API for the forge
 
-Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider) built the same day. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -197,6 +197,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 *As built (W2), 2026-12-20:*
 - **UpdateRefs** is a compute that builds nothing. The node checks names (full `refs/...`, each once, at most 1000), expected targets, and that each new target is a commit some ref reaches or an annotated tag some ref points at (F5). An object id the repo doesn't serve is NOT_FOUND. The changes then go through the push path with an empty pack, so ref rules and hooks see them as a push. `CreateBranchFromCommit` is the same with one created ref.
 - **SetHead** is answered by the router from PostgreSQL: one transaction under the `repos` row lock. It checks read-only, `expected_head` (ABORTED), the admin role (re-checked in the transaction, like the CAS) and that the branch exists. It sets `repos.head`, bumps the generation, and writes a `ref_log` row whose updates are one `{"name":"HEAD","head":"refs/heads/x"}` entry. The router then calls Apply on the replicas that were current, and a node applies a HEAD entry with `git symbolic-ref`. Heal sets HEAD from PG's snapshot (`RepoSnapshot` now returns `head`), so a replica healed past it converges too. Every reader of `ref_log` that undoes or replays refs skips HEAD entries (`reflog.Refs`): RefLogAfter, the invariant checker, restore and recovery's rewind. The event stream shows the change as `RefEvent.head`. Deleting the default branch is FAILED_PRECONDITION, as in git.
+- **Admission.** SetHead first waits, as a push's admission does (up to `read_wait`), for Q replicas to be current at PG's generation. Without the wait, a replica still applying the previous write when HEAD commits can't apply HEAD's generation, which has to be applied in order, and is left for heal. Under full-suite load this showed up as the next push finding 1 of 3 replicas current. A write landing between the wait and the commit can still leave replicas for heal, as with any concurrent writes.
 - Tested in `TestPublicAPIWrites`: only admins may set HEAD; a missing branch and a moved `expected_head` are refused; `FindDefaultBranch` at the new generation; three clones (one per replica in turn) check out the new default branch; a retry with its key is already applied.
 
 #### M5.W3 Operations
@@ -250,6 +251,10 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - **Not rows of their own:** "the quorum fetch fails partway" no longer exists, since the pack goes through the tee, whose partial failures are F2 and F3. "The compute node is partitioned from PG" fails its Pin (applied generation), and the router moves to another replica.
 - **Linearizability:** one write in four in the workload is an `UpdateRefs` through either router's API, on the same refs as the pushes, moving a ref to a commit another ref holds, or deleting it. UNAVAILABLE counts as unknown. `TestLinearizable` (1000 ops) and `TestLinearizableNemesis` pass with API writes in the history.
 - The invariant checker runs at the end of `TestPublicAPIWrites`.
+- **Heal bug it found.** The nemesis run left a replica that could never heal: "pack signature mismatch" on every retry. The API writes leave refs sharing tips, and heal sent its tips as haves without deduplicating them. Stock upload-pack, without multi_ack, ACKs a repeat of the first common have a second time, and heal read one line and gave index-pack the second ACK.
+  - Fixed in `internal/node/heal.go`: haves are deduplicated, and any number of ACK/NAK lines before the pack signature are skipped.
+  - `TestHealSharedTips` reproduces it, and fails without the fix.
+  - The bug dates from M2.C2 heal, so it may be one cause of the unexplained one-off nemesis failures noted in M2.F3.
 
 ### Phase 3: identity and the repo model
 
@@ -261,6 +266,37 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - The router calls it on git transport and on the public API. Answers are cached for their TTL, and the cache is invalidated by a forge event (membership, grants, protection) as well as by TTL.
 - **Failure mode:** if the provider is unreachable, cached answers are used until their TTL runs out, and then the router fails closed with a retryable error. Writes never fail open.
 - With a provider configured, gitdb's own grants, teams and ref-rule admission are bypassed for authz. The forge is the single source. Branch protection still runs on the hook runner through PolicyHook, which the forge also implements. gitdb's own identity model stays for **standalone gitdb only**.
+
+*As built (A1), 2026-12-20:*
+- **Service.** `gitdb.authz.v1.AuthzProviderService` (`proto/gitdb/authz/v1/authz.proto`) has `Check` and `Watch`.
+  - `Check` takes the principal, credential, auth method, org, repo id and path, op (`READ`, `WRITE`, `FORCE_PUSH`, `DELETE_REF`, `ADMIN`), ref, and the acting-for principal, which is reserved for A3. It returns allow, a TTL and a reason.
+  - `Watch` streams invalidations by principal, repo or org, or all at once. On every (re)connect the router clears its whole cache, since events may have been missed. A watcher that falls behind has its stream ended, so it never misses one silently.
+  - The Go client and a server helper for providers written in Go are in `internal/authzprovider`.
+- **Config.**
+  - The router settings are `authz_provider_addr`, `authz_provider_ca_file`, `authz_provider_timeout` (default 2s) and `authz_provider_max_ttl` (default 5m, which caps every TTL).
+  - Plaintext is refused except over a unix socket, so a decision can't be forged on the wire.
+  - Metrics: `gitdb_router_authz_provider_{cache_hits,calls,errors}_total`.
+- **Where it's asked.** The router asks in `role()` (`internal/router/authz.go`). Every repo-level decision goes through `role()`: git over HTTPS and SSH, and every public API call. It asks for admin, write and read in turn and takes the highest allowed.
+  - A principal's `OrgLimit` (org CA certificates) and its credential or trust-policy scope still narrow the answer.
+  - Anonymous callers are asked as principal 0, so public-read is the forge's call too.
+- **Ref admission** (`providerAdmit`) replaces `admitRefs`, and gitdb's ref rules aren't read.
+  - Each command needs `WRITE` on its ref, and a delete also needs `DELETE_REF`.
+  - An update the provider won't let `FORCE_PUSH` goes to the hook runner's force-push check, as `block_force` does, since only a quarantine can tell whether it fast-forwards.
+  - A deny shows the provider's reason when it gives one.
+- **Commit-time re-check** (design §11.4). PostgreSQL's `gitdb_effective_role` can't speak for the forge, so the router asks again with `Fresh`, bypassing the cache, after the hooks and right before the CAS: `WRITE` on every ref about to commit, or `ADMIN` for SetHead. The commit then runs with `Authorized`, which skips the PG grant check.
+  - A revocation the forge didn't announce still stops the next write. It only waits out the TTL for reads.
+  - This is a deviation: the check sits just before the commit transaction, not inside it.
+- **Failure.**
+  - An unreachable provider serves cached answers until they expire, and after that fails closed. Git over HTTPS gets 503 with `Retry-After`; SSH and push get "gitdb: authorization is unavailable, retry"; the API gets UNAVAILABLE.
+  - Writes need the fresh check, so they fail at once.
+- **Not under the provider.** These stay on gitdb's roles: the org-wide event stream (an org admin, which is the forge's own service principal in practice), the REST admin API, and site-admin checks.
+- **Test.** `TestAuthzProvider` (testcluster) covers:
+  - pushes on the forge's word alone, while a gitdb admin grant counts for nothing;
+  - a delete refused with the forge's reason, and a force push refused by the hook runner;
+  - UpdateRefs, and SetHead only once the forge grants admin and invalidates;
+  - a silent revocation caught by the fresh re-check, then reads cut off by an invalidation;
+  - with the provider stopped: cached reads, writes failing at once over git and the API, and reads failing with 503 past the capped TTL.
+  - Unit tests in `internal/authzprovider` cover the cache, the TTL cap, fail-closed and Watch.
 
 #### M5.A2 Tokens
 

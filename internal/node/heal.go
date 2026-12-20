@@ -143,7 +143,10 @@ func (n *Node) converge(ctx context.Context, repo transport.RepoID, repoDir stri
 		if sibling == "" || n.cfg.Peers == nil {
 			return fmt.Errorf("%w: repo %d needs objects and has no sibling to fetch them from", transport.ErrUnavailable, repo)
 		}
-		if err := n.fetch(ctx, repo, repoDir, sibling, missing, slices.Collect(maps.Values(have))); err != nil {
+		// Refs often share a tip: each have goes once, since stock upload-pack ACKs a repeat
+		// of the first common one again.
+		haves := slices.Compact(slices.Sorted(maps.Values(have)))
+		if err := n.fetch(ctx, repo, repoDir, sibling, missing, haves); err != nil {
 			return err
 		}
 		if still, err := n.cfg.Git.Missing(ctx, repoDir, nil, missing); err != nil {
@@ -221,29 +224,35 @@ func (n *Node) fetch(ctx context.Context, repo transport.RepoID, repoDir string,
 	if err := rw.Close(); err != nil { // a half-close: the response stays readable
 		return err
 	}
-	// Without multi_ack, upload-pack answers "done" with one ACK or NAK, then the pack. Read
-	// it unbuffered so the pack stays in rw for index-pack.
-	line, err := readPkt(rw)
-	switch {
-	case err != nil:
-		return fmt.Errorf("%w: fetch from %s: %v", transport.ErrUnavailable, sibling, err)
-	case strings.HasPrefix(line, "ERR "):
-		return fmt.Errorf("%w: sibling %s: %s", transport.ErrConflict, sibling, strings.TrimSpace(line[4:]))
-	case !strings.HasPrefix(line, "NAK") && !strings.HasPrefix(line, "ACK "):
-		return fmt.Errorf("%w: sibling %s answered %q", transport.ErrConflict, sibling, line)
+	// Without multi_ack, upload-pack answers with ACK or NAK lines, then the pack. Read them
+	// unbuffered, up to the pack's signature, so the pack stays in rw for index-pack. There is
+	// normally one line, but a repeated have gets a second ACK, so any number are skipped.
+	var sig [4]byte
+	for {
+		if _, err := io.ReadFull(rw, sig[:]); err != nil {
+			return fmt.Errorf("%w: fetch from %s: %v", transport.ErrUnavailable, sibling, err)
+		}
+		if string(sig[:]) == "PACK" {
+			break
+		}
+		line, err := readPktBody(rw, sig)
+		switch {
+		case err != nil:
+			return fmt.Errorf("%w: fetch from %s: %v", transport.ErrUnavailable, sibling, err)
+		case strings.HasPrefix(line, "ERR "):
+			return fmt.Errorf("%w: sibling %s: %s", transport.ErrConflict, sibling, strings.TrimSpace(line[4:]))
+		case !strings.HasPrefix(line, "NAK") && !strings.HasPrefix(line, "ACK "):
+			return fmt.Errorf("%w: sibling %s answered %q", transport.ErrConflict, sibling, line)
+		}
 	}
-	if _, err := n.cfg.Git.IndexPack(ctx, repoDir, nil, rw, 0); err != nil {
+	if _, err := n.cfg.Git.IndexPack(ctx, repoDir, nil, io.MultiReader(strings.NewReader("PACK"), rw), 0); err != nil {
 		return fmt.Errorf("index pack from %s: %w", sibling, err)
 	}
 	return nil
 }
 
-// readPkt reads one pkt-line without buffering past it.
-func readPkt(r io.Reader) (string, error) {
-	var hdr [4]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return "", err
-	}
+// readPktBody reads the rest of a pkt-line whose length header is hdr.
+func readPktBody(r io.Reader, hdr [4]byte) (string, error) {
 	size, err := strconv.ParseUint(string(hdr[:]), 16, 16)
 	if err != nil || size < 4 {
 		return string(hdr[:]), fmt.Errorf("bad pkt-line header %q", hdr)

@@ -294,7 +294,11 @@ func (r *Router) apiRepoRole(ctx context.Context, p *auth.Principal, which *gitv
 		return ctx, Repo{}, 0, r.apiInternal(ctx, "resolve repo", err)
 	}
 	ctx = telemetry.WithRepoID(ctx, int64(repo.ID))
-	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+	role, err := r.role(ctx, repo, p)
+	if errors.Is(err, ErrAuthzUnavailable) {
+		r.cfg.Log.WarnContext(ctx, "api: authorize", "err", err)
+		return ctx, Repo{}, 0, status.Error(codes.Unavailable, "authorization is unavailable; retry")
+	}
 	if err != nil {
 		return ctx, Repo{}, 0, r.apiInternal(ctx, "authorize", err)
 	}

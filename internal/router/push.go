@@ -37,6 +37,7 @@ const (
 	msgInternal    = "gitdb: internal error, retry the push"
 	msgHook        = "gitdb: rejected by policy"
 	msgDeleteFirst = "deletion of the current branch prohibited"
+	msgAuthzRetry  = "gitdb: authorization is unavailable, retry"
 )
 
 // precheck sets each command's result from PG's refs at one generation and returns the
@@ -138,10 +139,13 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		cur        []Replica
 		replicas   []Replica
 	)
-	rules, err := r.cfg.Store.RefRules(actx, repo)
-	if err != nil {
-		r.cfg.Log.ErrorContext(ctx, "push: read ref rules", "err", err)
-		return failAll(msgInternal)
+	var rules []RefRule
+	if r.cfg.Provider == nil { // a provider replaces ref rules (M5.A1)
+		var err error
+		if rules, err = r.cfg.Store.RefRules(actx, repo); err != nil {
+			r.cfg.Log.ErrorContext(ctx, "push: read ref rules", "err", err)
+			return failAll(msgInternal)
+		}
 	}
 	for {
 		var refs []Ref
@@ -152,7 +156,12 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 			return failAll(msgInternal)
 		}
 		live = precheck(repo, req.Commands, refs)
-		live, blockForce = admitRefs(rules, role, p, live)
+		if r.cfg.Provider == nil {
+			live, blockForce = admitRefs(rules, role, p, live)
+		} else if live, blockForce, err = r.providerAdmit(actx, repo, p, live); err != nil {
+			r.cfg.Log.WarnContext(ctx, "push: authorize refs", "err", err)
+			return failAll(msgAuthzRetry)
+		}
 		known = known[:0]
 		for _, ref := range refs {
 			known = append(known, ref.Target)
@@ -377,6 +386,22 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic, Secrets: secrets, Via: req.Via, IdempotencyKey: req.IdempotencyKey}
 	for _, c := range live {
 		creq.Commands = append(creq.Commands, CommitCommand{Name: c.Name, Old: nilIfZero(c.Old), New: nilIfZero(c.New)})
+	}
+	if r.cfg.Provider != nil {
+		// The commit-time re-check (design §11.4), asked of the provider afresh.
+		names := make([]string, len(live))
+		for i, c := range live {
+			names[i] = c.Name
+		}
+		ok, err := r.providerRecheck(ctx, repo, p, names)
+		switch {
+		case err != nil:
+			r.cfg.Log.WarnContext(ctx, "push: re-check access", "err", err)
+			return failAll(msgAuthzRetry)
+		case !ok:
+			return failAll(msgForbidden)
+		}
+		creq.Authorized = true
 	}
 	cstart := r.cfg.Clock.Now()
 	// Past promote, a client hanging up must not leave the commit's outcome undecided: the

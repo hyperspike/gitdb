@@ -292,7 +292,7 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 		if err := tx.QueryRow(ctx, `SELECT gitdb_effective_role($1, $2, $3)`, req.Principal.ID, cred, int64(req.Repo.ID)).Scan(&role); err != nil {
 			return err
 		}
-		if role == nil || req.Principal.CapScope(int64(req.Repo.ID), auth.ParseRole(*role)) < auth.Write {
+		if !req.Authorized && (role == nil || req.Principal.CapScope(int64(req.Repo.ID), auth.ParseRole(*role)) < auth.Write) {
 			return router.ErrForbidden
 		}
 

@@ -72,6 +72,25 @@ func TestHealLaggingReplica(t *testing.T) {
 	tick(t, c, time.Second, "n3 healed", func() bool { return applied(t, c, "n3") == generation(t, c) })
 }
 
+// Heal of a replica whose refs share a tip (two branches at one commit, as API writes often
+// leave them): its haves go to the sibling once each. A repeated have drew a second ACK from
+// upload-pack, which heal then fed to index-pack ("pack signature mismatch") on every retry.
+func TestHealSharedTips(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Env: reconcilerEnv})
+	g, u, src := pushSetup(t, c)
+	g.run(src, "branch", "copy")
+	g.run(src, "branch", "other")
+	g.run(src, "push", "-q", u, "main", "copy", "other")
+	c.Failpoints(rule(t, "n3", failpoint.NodeControlRPC, "error"))
+	g.commit(src, "b", "2")
+	g.run(src, "push", "-q", u, "main")
+	c.Failpoints(rule(t, "n3", failpoint.NodeControlRPC, "off"))
+	if a, gen := applied(t, c, "n3"), generation(t, c); a >= gen {
+		t.Fatalf("n3 at %d, repo at %d: the failpoint didn't leave it behind", a, gen)
+	}
+	tick(t, c, time.Second, "n3 healed", func() bool { return applied(t, c, "n3") == generation(t, c) })
+}
+
 // M2.C2: a commit whose Apply ran nowhere (the router stopped right after the CAS, F6/F7)
 // leaves every replica behind and no sibling at the target. The promoted objects are on every
 // replica, so each heals from its own disk.

@@ -200,6 +200,13 @@ type Router struct {
 	ClockSkew            Duration `key:"clock_skew" design:"clock_skew"`
 	JWKSRefresh          Duration `key:"jwks_refresh" design:"jwks_refresh"`
 	AccessLogRetention   Duration `key:"access_log_retention" design:"access_log_retention"`
+
+	// The forge's AuthzProviderService (M5.A1): with one, it decides authorization instead of
+	// gitdb's grants, teams and ref rules.
+	AuthzProviderAddr    string   `key:"authz_provider_addr" help:"AuthzProviderService gRPC target; unset uses gitdb's own grants"`
+	AuthzProviderCAFile  string   `key:"authz_provider_ca_file" help:"CA for the authz provider's TLS certificate; unset dials in plaintext (unix sockets)"`
+	AuthzProviderTimeout Duration `key:"authz_provider_timeout" default:"2s" help:"bound on one authz provider call"`
+	AuthzProviderMaxTTL  Duration `key:"authz_provider_max_ttl" default:"5m" help:"cap on how long an authz provider answer is cached"`
 }
 
 // Node configures gitdb-node (design §3, §5.1, §7.1, §8, §11.9).

@@ -1,0 +1,118 @@
+package router
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/authzprovider"
+)
+
+// AuthzProvider is the forge's authorization (M5.A1); *authzprovider.Client satisfies it.
+// With one configured, it replaces gitdb's grants, teams and ref-rule admission everywhere
+// the router authorizes: git over HTTPS and SSH, and the public API.
+type AuthzProvider interface {
+	// Check decides, from a cached answer while it is valid.
+	Check(ctx context.Context, r authzprovider.Request) (authzprovider.Decision, error)
+	// Fresh decides with the provider itself, for the commit-time re-check.
+	Fresh(ctx context.Context, r authzprovider.Request) (authzprovider.Decision, error)
+}
+
+// ErrAuthzUnavailable means the provider couldn't answer and nothing cached could. Callers report
+// it as retryable, never as a decision.
+var ErrAuthzUnavailable = errors.New("router: authorization provider unavailable")
+
+func providerRequest(repo Repo, p *auth.Principal, op authzprovider.Op, ref string) authzprovider.Request {
+	r := authzprovider.Request{Org: repo.Org, Repo: int64(repo.ID), RepoPath: repo.Path, Op: op, Ref: ref}
+	if p != nil {
+		r.Principal, r.Credential, r.AuthMethod = p.ID, p.CredentialID, p.Method
+	}
+	return r
+}
+
+// role is p's effective role on repo: from gitdb's grants, or with a provider, the highest of
+// admin, write and read it allows.
+func (r *Router) role(ctx context.Context, repo Repo, p *auth.Principal) (auth.Role, error) {
+	if r.cfg.Provider == nil {
+		return r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+	}
+	if p != nil && p.OrgLimit != 0 && p.OrgLimit != repo.Org {
+		return auth.NoAccess, nil // an org CA's certificate is for that org only (design §11.5)
+	}
+	for _, x := range []struct {
+		op   authzprovider.Op
+		role auth.Role
+	}{{authzprovider.Admin, auth.Admin}, {authzprovider.Write, auth.Write}, {authzprovider.Read, auth.Read}} {
+		d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, x.op, ""))
+		if err != nil {
+			return auth.NoAccess, errors.Join(ErrAuthzUnavailable, err)
+		}
+		if d.Allow {
+			return p.CapScope(int64(repo.ID), x.role), nil
+		}
+	}
+	return auth.NoAccess, nil
+}
+
+// providerAdmit is admitRefs with a provider (M5.A1): each command needs write on its ref,
+// a delete needs delete-ref, and an update the provider won't let force goes to the hook
+// runner's force-push check. A credential's or trust policy's ref patterns still narrow it.
+func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal, cmds []*command) (live []*command, blockForce []string, err error) {
+	deny := func(c *command, d authzprovider.Decision, fallback string) {
+		c.Result = fallback
+		if d.Reason != "" {
+			c.Result = msgHook + ": " + d.Reason
+		}
+	}
+	for _, c := range cmds {
+		if p != nil && len(p.Scope.RefPatterns) > 0 && !auth.MatchAnyRef(p.Scope.RefPatterns, c.Name) {
+			c.Result = msgRefScope
+			continue
+		}
+		d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, authzprovider.Write, c.Name))
+		if err != nil {
+			return nil, nil, errors.Join(ErrAuthzUnavailable, err)
+		}
+		if !d.Allow {
+			deny(c, d, msgForbidden)
+			continue
+		}
+		switch {
+		case c.isDelete():
+			d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, authzprovider.DeleteRef, c.Name))
+			if err != nil {
+				return nil, nil, errors.Join(ErrAuthzUnavailable, err)
+			}
+			if !d.Allow {
+				deny(c, d, msgRefNoDelete)
+			}
+		case !c.isCreate():
+			d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, authzprovider.ForcePush, c.Name))
+			if err != nil {
+				return nil, nil, errors.Join(ErrAuthzUnavailable, err)
+			}
+			if !d.Allow {
+				blockForce = append(blockForce, c.Name)
+			}
+		}
+	}
+	live = slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" })
+	return live, blockForce, nil
+}
+
+// providerRecheck is the commit-time access re-check with a provider (design §11.4): write on
+// every ref about to commit, asked afresh, so a revocation is never outlived by a cached
+// answer. allowed is false on a deny; an unreachable provider is an error.
+func (r *Router) providerRecheck(ctx context.Context, repo Repo, p *auth.Principal, refs []string) (allowed bool, err error) {
+	for _, ref := range refs {
+		d, err := r.cfg.Provider.Fresh(ctx, providerRequest(repo, p, authzprovider.Write, ref))
+		if err != nil {
+			return false, errors.Join(ErrAuthzUnavailable, err)
+		}
+		if !d.Allow {
+			return false, nil
+		}
+	}
+	return true, nil
+}

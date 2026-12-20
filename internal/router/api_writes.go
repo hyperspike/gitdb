@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/authzprovider"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
@@ -274,7 +275,7 @@ func pushStatus(pr pushResult) error {
 	case reason == "", reason == msgFetchFirst, reason == msgStale:
 		// Every command atomic-failed at the CAS: a ref moved after admission.
 		return status.Error(codes.Aborted, "a ref is no longer at its expected target")
-	case strings.HasPrefix(reason, msgRetry), reason == msgInternal:
+	case strings.HasPrefix(reason, msgRetry), reason == msgInternal, reason == msgAuthzRetry:
 		return status.Error(codes.Unavailable, reason)
 	case reason == msgReadOnly:
 		return status.Error(codes.FailedPrecondition, "repository is read-only")
@@ -424,6 +425,31 @@ func (s refServer) UpdateRefs(ctx context.Context, req *gitv1.UpdateRefsRequest)
 	return &gitv1.UpdateRefsResponse{Header: out}, nil
 }
 
+// headAdmit waits up to read_wait for Q replicas to be current at PG's generation and returns
+// the replicas as read then.
+func (r *Router) headAdmit(ctx context.Context, repo Repo) ([]Replica, error) {
+	q := max(r.cfg.WriteQuorum, repo.WriteQuorum)
+	deadline := time.Now().Add(r.cfg.ReadWait)
+	for {
+		gen, reps, err := r.cfg.Store.Replicas(ctx, repo)
+		if err != nil {
+			return nil, r.apiInternal(ctx, "read replicas", err)
+		}
+		cur := len(r.currentReplicas(reps, gen))
+		if cur >= q {
+			return reps, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, status.Errorf(codes.Unavailable, "%d of %d replicas current, %d needed; retry", cur, len(reps), q)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 // SetHead implements gitv1.RepositoryServiceServer (M5.W2): HEAD moves in PostgreSQL in a
 // generation of its own, which the current replicas then apply (git symbolic-ref).
 func (s repositoryServer) SetHead(ctx context.Context, req *gitv1.SetHeadRequest) (resp *gitv1.SetHeadResponse, err error) {
@@ -442,12 +468,27 @@ func (s repositoryServer) SetHead(ctx context.Context, req *gitv1.SetHeadRequest
 		return nil, status.Errorf(codes.InvalidArgument, "bad branch %q", req.GetBranch())
 	}
 	w := &write{r: r, repo: repo, p: p, key: req.GetHeader().GetIdempotencyKey()}
-	_, before, err := r.cfg.Store.Replicas(ctx, repo)
+	// Admission, as for a push (design §5.1 step 1): Q replicas current at the generation
+	// HEAD commits on top of, so they can apply it. One still applying the last write when
+	// SetHead commits would otherwise be left for heal.
+	before, err := r.headAdmit(ctx, repo)
 	if err != nil {
-		return nil, r.apiInternal(ctx, "read replicas", err)
+		return nil, err
 	}
-	gen, err := r.cfg.Store.SetHead(ctx, HeadRequest{Repo: repo, Principal: p, Head: head, Expected: req.GetExpectedHead(),
-		IdempotencyKey: w.key})
+	hreq := HeadRequest{Repo: repo, Principal: p, Head: head, Expected: req.GetExpectedHead(), IdempotencyKey: w.key}
+	if r.cfg.Provider != nil {
+		// The commit-time re-check (design §11.4), asked of the provider afresh.
+		d, err := r.cfg.Provider.Fresh(ctx, providerRequest(repo, p, authzprovider.Admin, ""))
+		if err != nil {
+			r.cfg.Log.WarnContext(ctx, "api: re-check access", "err", err)
+			return nil, status.Error(codes.Unavailable, "authorization is unavailable; retry")
+		}
+		if !d.Allow {
+			return nil, status.Error(codes.PermissionDenied, "permission denied")
+		}
+		hreq.Authorized = true
+	}
+	gen, err := r.cfg.Store.SetHead(ctx, hreq)
 	switch {
 	case errors.Is(err, ErrHeadMoved):
 		err = w.keyed(ctx, status.Error(codes.Aborted, "HEAD is not at expected_head"), []*gitv1.RefChange{{Name: "HEAD"}})

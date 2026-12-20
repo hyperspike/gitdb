@@ -35,8 +35,10 @@ type Config struct {
 	Tee   *tee.Tee
 	Auth  *auth.Authenticator
 	Authz *auth.Authorizer
-	Clock clockwork.Clock
-	Log   *slog.Logger
+	// Provider, when set, decides authorization instead of Authz and ref rules (M5.A1).
+	Provider AuthzProvider
+	Clock    clockwork.Clock
+	Log      *slog.Logger
 	// AccessLog receives one record per read exchange (M4.O3); nil logs none.
 	AccessLog *slog.Logger
 	// Registerer receives the router's metrics; nil skips them.

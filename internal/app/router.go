@@ -23,6 +23,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/authzprovider"
 	"github.com/hyperspike/gitdb/internal/certs"
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/failpoint"
@@ -163,6 +164,12 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	rt, err := newRouter(cfg, d, instance, pool, reg)
 	if err != nil {
 		return err
+	}
+	if rt.provider != nil {
+		defer func() { _ = rt.provider.Close() }()
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		defer stopWatch()
+		go rt.provider.Watch(watchCtx)
 	}
 	sshSrv, err := newSSH(cfg, d, rt)
 	if err != nil {
@@ -470,6 +477,8 @@ type frontDoor struct {
 	git     *router.Router
 	authn   *auth.Authenticator
 	authz   *auth.Authorizer
+	// provider is the forge's AuthzProvider (M5.A1), nil without one.
+	provider *authzprovider.Client
 }
 
 // newSSH returns the SSH front door, or nil when no host keys are configured.
@@ -529,11 +538,15 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		ClockSkew: cfg.ClockSkew.D(), MaxTTL: cfg.FederatedTokenMaxTTL.D(),
 	})
 	authz := auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock)
+	provider, err := dialAuthzProvider(cfg, d)
+	if err != nil {
+		return frontDoor{}, err
+	}
 	var accessLog *slog.Logger
 	if d.AccessLog != nil {
 		accessLog = telemetry.NewAccessLogger("gitdb-router", instance, d.AccessLog)
 	}
-	git := router.New(router.Config{
+	cfgR := router.Config{
 		ID: instance, Store: store.RouterStore{Pool: pool}, Nodes: reg, Tee: t,
 		Auth:  authn,
 		Authz: authz,
@@ -542,14 +555,48 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
 		BreakerFailures:  cfg.BreakerFailures, BreakerCooldown: cfg.BreakerCooldown.D(),
-	})
+	}
+	if provider != nil {
+		cfgR.Provider = provider
+	}
+	git := router.New(cfgR)
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", adminapi.New(adminapi.Config{
 		Store: store.AdminStore{Pool: pool}, Nodes: reg, Auth: authn, Clock: d.Clock, Log: d.Log,
 		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(), SessionTTL: cfg.SessionTTL.D(),
 	}))
 	mux.Handle("/", git)
-	return frontDoor{handler: mux, git: git, authn: authn, authz: authz}, nil
+	return frontDoor{handler: mux, git: git, authn: authn, authz: authz, provider: provider}, nil
+}
+
+// dialAuthzProvider connects to the configured AuthzProvider (M5.A1), or returns nil. Plaintext
+// is allowed only over a unix socket: authorization answers must not be forgeable on the wire.
+func dialAuthzProvider(cfg config.Router, d RouterDeps) (*authzprovider.Client, error) {
+	if cfg.AuthzProviderAddr == "" {
+		return nil, nil
+	}
+	var tls credentials.TransportCredentials
+	switch {
+	case cfg.AuthzProviderCAFile != "":
+		var err error
+		if tls, err = credentials.NewClientTLSFromFile(cfg.AuthzProviderCAFile, ""); err != nil {
+			return nil, fmt.Errorf("authz provider: %w", err)
+		}
+	case !strings.HasPrefix(cfg.AuthzProviderAddr, "unix:"):
+		return nil, fmt.Errorf("authz provider %q: set authz_provider_ca_file, or use a unix socket", cfg.AuthzProviderAddr)
+	}
+	c, err := authzprovider.Dial(cfg.AuthzProviderAddr, tls, authzprovider.Options{
+		Timeout: cfg.AuthzProviderTimeout.D(), MaxTTL: cfg.AuthzProviderMaxTTL.D(), Clock: d.Clock, Log: d.Log})
+	if err != nil {
+		return nil, err
+	}
+	_ = d.Registry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_router_authz_provider_cache_hits_total",
+		Help: "AuthzProvider answers served from the router's cache (M5.A1)."}, func() float64 { return float64(c.Hits.Load()) }))
+	_ = d.Registry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_router_authz_provider_calls_total",
+		Help: "AuthzProvider Check calls (M5.A1)."}, func() float64 { return float64(c.Calls.Load()) }))
+	_ = d.Registry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_router_authz_provider_errors_total",
+		Help: "AuthzProvider calls that failed; past the cache, these fail closed (M5.A1)."}, func() float64 { return float64(c.Errors.Load()) }))
+	return c, nil
 }
 
 // refreshRing reloads router_keys into ring (M2.C5). On failure the ring keeps its keys: they

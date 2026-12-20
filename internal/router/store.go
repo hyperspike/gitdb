@@ -73,6 +73,9 @@ type CommitRequest struct {
 	// Via is "git" (the default) or "api"; IdempotencyKey is an API write's key.
 	Via            string
 	IdempotencyKey string
+	// Authorized: the AuthzProvider re-checked access just now (M5.A1), so PostgreSQL's
+	// grants, which the forge doesn't keep, aren't consulted.
+	Authorized bool
 }
 
 // HeadRequest is SetHead's commit (M5.W2): HEAD moves to Head, which must be an existing
@@ -82,6 +85,8 @@ type HeadRequest struct {
 	Principal      *auth.Principal
 	Head, Expected string
 	IdempotencyKey string
+	// Authorized is CommitRequest.Authorized.
+	Authorized bool
 }
 
 // KeyedWrite is the API write committed with an idempotency key: its generation and the
