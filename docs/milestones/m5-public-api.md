@@ -1,6 +1,6 @@
 # M5 — Public git API for the forge
 
-Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, without cross-org transfers) built the same day. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, without cross-org transfers) built the same day, and T1's differential tests. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -373,6 +373,27 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 
 - Compare the output of Diff, Blame, MergeBase, LastCommitForPaths, archive contents and every M5.W3 operation with the `git` CLI on a corpus. The corpus covers renames, copies, binary files, submodules, symlinks, mode changes, very large files, non-UTF-8 paths and every conflict type.
 - This extends §4.7's compatibility suite.
+
+*As built (T1), 2026-12-20:* `internal/gitapi/differential_test.go` runs against an in-memory API server.
+- **References.** Each reference comes from a different git command than the one the API runs, parsed independently, so the comparisons test the API's parsing and presentation:
+  - CompareDiff and DiffStats against `git diff --raw/--numstat -z -M`, and each file's patch against the hunks of a blob-to-blob `git diff`;
+  - Blame against `git blame --line-porcelain`;
+  - MergeBase against `git merge-base`;
+  - LastCommitForPaths against `git log -1 -- <path>`, path by path;
+  - tar and zip archives, unpacked, against `ls-tree -r` and `cat-file`;
+  - merge, squash, rebase, cherry-pick and revert against the porcelain in a clone;
+  - CommitFiles against the same edits made in a worktree;
+  - ListConflicts and CheckMergeable against `git merge`'s unmerged stages (`ls-files -u`).
+- **Corpus.**
+  - The read corpus is built with plumbing, with fixed commit dates so walks are reproducible. It holds a rename with an edit, an unchanged copy (git without `-C` lists it as an add, and so does the API), a binary change, a mode change, a symlink retarget, a file turned symlink (type change), a gitlink change, a deletion, a ~1 MiB file past the patch cap, a non-UTF-8 path, a merge, and an unrelated root.
+  - The operations corpus has clean merges with file-level changes, and every conflict type: content, add/add, binary, modify/delete, rename/rename and file/directory.
+- **Bugs it found, fixed:**
+  - Blame's `orig_path` came back C-quoted (`"odd/caf\351.txt"`) for unusual paths: `git blame --porcelain` quotes them, and the parser now decodes them back to the path's bytes.
+  - LastCommitForPaths walked all paths in one `git log`, which simplifies history against all of them together. Past a merge that kept one parent's version of a path, the walk could answer with a change the merge discarded, depending on commit dates. Now, when that walk crossed a merge (`rev-list --merges` between the start and what it found), each path is walked on its own, eight at a time, within the same 10s budget; paths it doesn't reach are left out and `truncated` is set. With one path, or no merge in range, the single walk stands, since it is exact there.
+- **Differences by design:**
+  - A file/directory conflict's file side is named `<path>~<target commit id>`, where the porcelain says `<path>~HEAD`.
+  - Copies are reported as adds, since copy detection is off, as in `git diff`.
+- **Not covered here:** RawPatch (format-patch output), and submodule content, which gitdb doesn't hold.
 
 #### M5.T2 Load
 

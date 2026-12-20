@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,21 @@ type blameLine struct {
 	commit         string
 	orig, final    int
 	origPath, text []byte
+}
+
+// unquotePath decodes a path git printed C-quoted, as it does for one with unusual bytes
+// (non-ASCII, control characters, quotes, backslashes) under core.quotePath. Git's escapes
+// (\ooo octal, \a \b \t \n \v \f \r \" \\) are a subset of Go's, so strconv.Unquote decodes them
+// to the path's exact bytes, UTF-8 or not.
+func unquotePath(b []byte) ([]byte, error) {
+	if len(b) < 2 || b[0] != '"' {
+		return append([]byte(nil), b...), nil
+	}
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return nil, fmt.Errorf("gitapi: blame: bad quoted path %q: %w", b, err)
+	}
+	return []byte(s), nil
 }
 
 // parsePorcelain parses git blame --porcelain. Each line has a header "<id> <orig> <final>
@@ -58,7 +74,11 @@ func parsePorcelain(out []byte) ([]blameLine, error) {
 			cur = blameLine{commit: f[0], orig: atoi(f[1]), final: atoi(f[2])}
 			inHeader = true
 		case bytes.HasPrefix(l, []byte("filename ")):
-			cur.origPath = append([]byte(nil), l[len("filename "):]...)
+			p, err := unquotePath(l[len("filename "):])
+			if err != nil {
+				return nil, err
+			}
+			cur.origPath = p
 			paths[cur.commit] = cur.origPath
 		}
 	}

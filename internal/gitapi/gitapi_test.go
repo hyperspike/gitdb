@@ -55,6 +55,9 @@ var clientGit *gitexec.Runner
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if dir == "" {
+		t.Fatal("git: no directory: git would run in the source tree")
+	}
 	if clientGit == nil {
 		r, err := gitexec.New(context.Background(), gitexec.Options{Home: t.TempDir(), Client: true})
 		if err != nil {
@@ -112,7 +115,13 @@ func newFixture(t *testing.T) *fixture {
 	git(t, work, "commit", "-q", "--allow-empty", "-m", "orphaned")
 	f.ids["orphan"] = git(t, work, "rev-parse", "HEAD")
 	git(t, work, "reset", "-q", "--hard", f.ids["rename"])
+	f.serve()
+	return f
+}
 
+// serve starts the API over f.work's repository, at generation 5, as repo 7.
+func (f *fixture) serve() {
+	t, work := f.t, f.work
 	ctx := context.Background()
 	runner, err := gitexec.New(ctx, gitexec.Options{Home: t.TempDir()})
 	if err != nil {
@@ -135,7 +144,6 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { _ = f.conn.Close() })
 	f.ctx = metadata.AppendToOutgoingContext(ctx, MDHead, "refs/heads/main")
-	return f
 }
 
 func hdr() *gitv1.ReadHeader {

@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"golang.org/x/sync/errgroup"
 
 	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
@@ -306,6 +309,9 @@ func (c commitServer) LastCommitForPaths(ctx context.Context, req *gitv1.LastCom
 		return nil, err
 	}
 	found, truncated, err := c.s.lastCommits(ctx, r, ids[0], paths)
+	if err == nil && !truncated {
+		found, truncated, err = c.s.exactLastCommits(ctx, r, ids[0], paths, found)
+	}
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -413,6 +419,69 @@ func (s *Server) lastCommits(ctx context.Context, r *repo, start string, paths [
 		return found, true, nil
 	}
 	return found, false, err
+}
+
+// exactLastCommits makes lastCommits' answers what git log -1 -- <path> gives for each path.
+// One walk limited to many paths simplifies history against all of them together: a merge
+// that kept one parent's version of a path, but differs from every parent across the set,
+// has both sides walked, and a discarded change on the other side can be found first. So
+// where the walk crossed a merge, each path is walked on its own, a few at a time, within the
+// same budget. A walk with one path, or with no merge between start and the commits it found,
+// is already exact. Paths still unanswered when the budget runs out are left out (truncated).
+func (s *Server) exactLastCommits(ctx context.Context, r *repo, start string, paths [][]byte, found []string) ([]string, bool, error) {
+	if len(paths) <= 1 {
+		return found, false, nil
+	}
+	args := []string{"rev-list", "--merges", "--max-count=1", "--end-of-options", start}
+	seen := map[string]bool{}
+	complete := true
+	for _, id := range found {
+		if id == "" {
+			complete = false // walked to the roots: the whole history is in range
+		} else if !seen[id] {
+			seen[id] = true
+		}
+	}
+	if complete {
+		for id := range seen {
+			args = append(args, "^"+id+"^@") // not reachable from any found commit's parents
+		}
+	}
+	out, err := s.run(ctx, r, "", args...)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return found, false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, lastCommitBudget)
+	defer cancel()
+	exact := make([]string, len(paths))
+	done := make([]bool, len(paths))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	for i, p := range paths {
+		g.Go(func() error {
+			args := []string{"--literal-pathspecs", "log", "-1", "--format=%H", "--end-of-options", start}
+			if len(p) > 0 {
+				args = append(args, "--", string(p))
+			}
+			out, err := s.run(gctx, r, "", args...)
+			if err != nil {
+				if gctx.Err() != nil {
+					return nil // out of budget: this path stays unanswered
+				}
+				return err
+			}
+			exact[i], done[i] = strings.TrimSpace(string(out)), true
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, false, err
+	}
+	truncated := slices.Contains(done, false)
+	return exact, truncated, nil
 }
 
 func (c commitServer) GetTag(ctx context.Context, req *gitv1.GetTagRequest) (*gitv1.GetTagResponse, error) {
