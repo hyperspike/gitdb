@@ -88,6 +88,8 @@ type Server struct {
 	archives  *archiveCache
 	langs     *lruCache[[]*gitv1.Language]
 	mergeable *lruCache[*gitv1.CheckMergeableResponse]
+	// lastCommitCache holds lastCommitIDs' complete answers, by commit and paths.
+	lastCommitCache *lruCache[[]string]
 }
 
 // New returns a Server.
@@ -120,7 +122,7 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), langs: newLRU[[]*gitv1.Language](1024),
-		mergeable: newLRU[*gitv1.CheckMergeableResponse](4096)}
+		mergeable: newLRU[*gitv1.CheckMergeableResponse](4096), lastCommitCache: newLRU[[]string](4096)}
 	if cfg.ArchiveDir != "" {
 		a, err := newArchiveCache(cfg.ArchiveDir, cfg.ArchiveCacheBytes)
 		if err != nil {
@@ -142,6 +144,7 @@ func (s *Server) Register(g grpc.ServiceRegistrar) {
 	gitv1.RegisterBlameServiceServer(g, blameServer{s: s})
 	gitv1.RegisterArchiveServiceServer(g, archiveServer{s: s})
 	gitv1.RegisterConflictServiceServer(g, conflictServer{s: s})
+	gitv1.RegisterViewServiceServer(g, viewServer{s: s})
 	nodev1.RegisterComputeServiceServer(g, computeServer{s: s})
 }
 

@@ -201,6 +201,8 @@ func (o *op) run(ctx context.Context, h *nodev1.ComputeHeader) (*nodev1.ComputeR
 			x.Revert.GetCommit(), true, x.Revert.GetAuthor(), x.Revert.GetCommitter(), x.Revert.GetMessage())
 	case *nodev1.ComputeHeader_ResolveConflicts:
 		res, err = o.resolveConflicts(ctx, gen, x.ResolveConflicts)
+	case *nodev1.ComputeHeader_SpeculativeMerge:
+		res, err = o.speculativeMerge(ctx, gen, x.SpeculativeMerge)
 	default:
 		err = invalid("no operation")
 	}
@@ -543,37 +545,51 @@ const maxRebase = 1000
 // rebase replays src's commits since the merge base onto tip, one merge-tree each, keeping
 // each commit's author and message.
 func (o *op) rebase(ctx context.Context, ref, tip, src, committer string) (*nodev1.ComputeResult, error) {
-	out, err := o.w.git(ctx, nil, false, "rev-list", "--reverse", "--topo-order", "--parents",
-		fmt.Sprintf("--max-count=%d", maxRebase+1), src, "^"+tip)
+	cur, conflicts, _, err := o.replay(ctx, tip, src, committer, maxRebase)
 	if err != nil {
 		return nil, err
 	}
-	lines := strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(out)), " ", ","))
-	if len(lines) > maxRebase {
-		return nil, precondition("rebase replays at most %d commits", maxRebase)
+	if len(conflicts) > 0 {
+		return &nodev1.ComputeResult{Conflicts: conflicts}, nil
 	}
-	cur := tip
+	return &nodev1.ComputeResult{CommitId: cur, Changes: change(ref, tip, cur)}, nil
+}
+
+// replay replays src's commits that onto lacks, oldest first, onto onto, and returns the new
+// tip and how many commits it replayed. More than budget commits, a merge commit or a root
+// commit is a precondition failure; a conflict stops it with the conflicts.
+func (o *op) replay(ctx context.Context, onto, src, committer string, budget int) (string, []*gitv1.Conflict, int, error) {
+	out, err := o.w.git(ctx, nil, false, "rev-list", "--reverse", "--topo-order", "--parents",
+		fmt.Sprintf("--max-count=%d", budget+1), src, "^"+onto)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	lines := strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(out)), " ", ","))
+	if len(lines) > budget {
+		return "", nil, 0, precondition("rebase replays at most %d commits", budget)
+	}
+	cur := onto
 	for _, l := range lines {
 		ids := strings.Split(l, ",")
 		if len(ids) != 2 {
-			return nil, precondition("commit %s is a merge or a root commit; rebase can't replay it", ids[0])
+			return "", nil, 0, precondition("commit %s is a merge or a root commit; rebase can't replay it", ids[0])
 		}
 		c, err := o.w.readCommit(ctx, ids[0])
 		if err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 		m, err := o.w.mergeTree(ctx, ids[1], cur, ids[0])
 		if err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 		if len(m.conflicts) > 0 {
-			return &nodev1.ComputeResult{Conflicts: m.conflicts}, nil
+			return "", m.conflicts, 0, nil
 		}
 		if cur, err = o.w.commit(ctx, m.tree, []string{cur}, c.author, committer, c.msg); err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 	}
-	return &nodev1.ComputeResult{CommitId: cur, Changes: change(ref, tip, cur)}, nil
+	return cur, nil, len(lines), nil
 }
 
 // pick is cherry-pick (revert false) or revert of commit onto branch.

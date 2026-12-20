@@ -377,7 +377,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M4 | Open question 5: object storage provider; replicate the bucket to a second region or not | Open (versitygw in compose until then) |
 | M4 | Open question 7: retention defaults (audit 1y, access logs 90d, PG backups 30d) | Open |
 | M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Front door chosen 2026-12-13: Kubernetes with Cilium (M4.D1). Packaging chosen 2026-12-14: Kubernetes only, a Helm chart plus an operator for node lifecycle (M4.K1); bare metal not supported |
-| M5 | Read API designed together with the forge's OpenAPI operations (Hagane spike 3) | Open |
+| M5 | Read API designed together with the forge's OpenAPI operations (Hagane spike 3) | **Settled** 2026-12-20: `ViewService` plus the R2 reads, with budgets (M5.R3 as-built) |
 | M5 | Where the public API is served: the router terminates it and the node executes it (proposed), or a separate API tier | The router terminates it and forwards reads to a node read listener (built 2026-12-20, M5.R1) |
 | M5.A1 | Token issuer: the forge issues the tokens gitdb verifies, or both trust the IdP (Hagane architecture §8 open 2; the forge is recommended there) | Open |
 | M5 | Event transport: Postgres outbox plus gRPC streams (recommended), or NATS (Hagane architecture §8 open 7) | Open |

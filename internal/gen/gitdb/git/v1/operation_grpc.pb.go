@@ -25,6 +25,7 @@ const (
 	OperationService_CommitFiles_FullMethodName            = "/gitdb.git.v1.OperationService/CommitFiles"
 	OperationService_CreateBranchFromCommit_FullMethodName = "/gitdb.git.v1.OperationService/CreateBranchFromCommit"
 	OperationService_ResolveConflicts_FullMethodName       = "/gitdb.git.v1.OperationService/ResolveConflicts"
+	OperationService_SpeculativeMerge_FullMethodName       = "/gitdb.git.v1.OperationService/SpeculativeMerge"
 )
 
 // OperationServiceClient is the client API for OperationService service.
@@ -32,7 +33,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // OperationService computes commits on the server and writes them through the push path
-// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on Hagane spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
+// (M5.W3, write.proto). Revisions are as in reads: a branch or tag name, a full ref name,
 // or the full id of a commit some ref reaches. Author and committer are the caller's; gitdb
 // doesn't sign commits.
 type OperationServiceClient interface {
@@ -52,6 +53,13 @@ type OperationServiceClient interface {
 	// contents for the conflicted paths. The first message is the header; contents follow, one
 	// per resolution in order.
 	ResolveConflicts(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ResolveConflictsRequest, ResolveConflictsResponse], error)
+	// SpeculativeMerge builds a merge-queue batch (Hagane spike 4): a stack of candidates on
+	// target_branch's tip, candidate i being the tip with entries 0..i merged in order. It
+	// publishes each candidate at its entry's ref, under the forge's namespaces, and never
+	// moves target_branch. CI runs on the candidate refs; the forge lands the longest prefix
+	// that passed with one UpdateRefs, target_branch from expected_target to that candidate,
+	// which is a fast-forward, deleting the batch's refs in the same call.
+	SpeculativeMerge(ctx context.Context, in *SpeculativeMergeRequest, opts ...grpc.CallOption) (*SpeculativeMergeResponse, error)
 }
 
 type operationServiceClient struct {
@@ -128,12 +136,22 @@ func (c *operationServiceClient) ResolveConflicts(ctx context.Context, opts ...g
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type OperationService_ResolveConflictsClient = grpc.ClientStreamingClient[ResolveConflictsRequest, ResolveConflictsResponse]
 
+func (c *operationServiceClient) SpeculativeMerge(ctx context.Context, in *SpeculativeMergeRequest, opts ...grpc.CallOption) (*SpeculativeMergeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SpeculativeMergeResponse)
+	err := c.cc.Invoke(ctx, OperationService_SpeculativeMerge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // OperationServiceServer is the server API for OperationService service.
 // All implementations must embed UnimplementedOperationServiceServer
 // for forward compatibility.
 //
 // OperationService computes commits on the server and writes them through the push path
-// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on Hagane spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
+// (M5.W3, write.proto). Revisions are as in reads: a branch or tag name, a full ref name,
 // or the full id of a commit some ref reaches. Author and committer are the caller's; gitdb
 // doesn't sign commits.
 type OperationServiceServer interface {
@@ -153,6 +171,13 @@ type OperationServiceServer interface {
 	// contents for the conflicted paths. The first message is the header; contents follow, one
 	// per resolution in order.
 	ResolveConflicts(grpc.ClientStreamingServer[ResolveConflictsRequest, ResolveConflictsResponse]) error
+	// SpeculativeMerge builds a merge-queue batch (Hagane spike 4): a stack of candidates on
+	// target_branch's tip, candidate i being the tip with entries 0..i merged in order. It
+	// publishes each candidate at its entry's ref, under the forge's namespaces, and never
+	// moves target_branch. CI runs on the candidate refs; the forge lands the longest prefix
+	// that passed with one UpdateRefs, target_branch from expected_target to that candidate,
+	// which is a fast-forward, deleting the batch's refs in the same call.
+	SpeculativeMerge(context.Context, *SpeculativeMergeRequest) (*SpeculativeMergeResponse, error)
 	mustEmbedUnimplementedOperationServiceServer()
 }
 
@@ -180,6 +205,9 @@ func (UnimplementedOperationServiceServer) CreateBranchFromCommit(context.Contex
 }
 func (UnimplementedOperationServiceServer) ResolveConflicts(grpc.ClientStreamingServer[ResolveConflictsRequest, ResolveConflictsResponse]) error {
 	return status.Error(codes.Unimplemented, "method ResolveConflicts not implemented")
+}
+func (UnimplementedOperationServiceServer) SpeculativeMerge(context.Context, *SpeculativeMergeRequest) (*SpeculativeMergeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SpeculativeMerge not implemented")
 }
 func (UnimplementedOperationServiceServer) mustEmbedUnimplementedOperationServiceServer() {}
 func (UnimplementedOperationServiceServer) testEmbeddedByValue()                          {}
@@ -288,6 +316,24 @@ func _OperationService_ResolveConflicts_Handler(srv interface{}, stream grpc.Ser
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type OperationService_ResolveConflictsServer = grpc.ClientStreamingServer[ResolveConflictsRequest, ResolveConflictsResponse]
 
+func _OperationService_SpeculativeMerge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SpeculativeMergeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OperationServiceServer).SpeculativeMerge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OperationService_SpeculativeMerge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OperationServiceServer).SpeculativeMerge(ctx, req.(*SpeculativeMergeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // OperationService_ServiceDesc is the grpc.ServiceDesc for OperationService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -310,6 +356,10 @@ var OperationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateBranchFromCommit",
 			Handler:    _OperationService_CreateBranchFromCommit_Handler,
+		},
+		{
+			MethodName: "SpeculativeMerge",
+			Handler:    _OperationService_SpeculativeMerge_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

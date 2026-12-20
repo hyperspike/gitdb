@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/diff.proto";
+import "gitdb/git/v1/tree.proto";
+
+// ViewService answers a forge page's first paint in one call (M5.R3, Hagane spike 3). Each
+// RPC is a composite of the R2 reads that the page would otherwise make in sequence, served
+// by one replica under one pin, so every part of the answer is at the same generation and
+// the commit ids it resolved. The pages and their calls:
+//
+//   - repo home and tree:  GetTreeView
+//   - file:                GetBlobView
+//   - compare and PR:      GetCompareView, then DiffService.CompareDiff by page of paths
+//   - commit:              CommitService.GetCommit and DiffService.CommitDiff, in parallel
+//   - blame:               BlameService.Blame
+//
+// Bulky content (patches, blame lines, large files) stays on the streaming RPCs, so a view
+// is bounded and cacheable: a response depends only on (repo, generation) when the request
+// names refs, and only on the commit ids when it names ids.
+service ViewService {
+  // GetTreeView is a directory at a revision: its entries with the last commit to change
+  // each, the last commit to change the directory, its README and the commit count.
+  rpc GetTreeView(GetTreeViewRequest) returns (GetTreeViewResponse);
+  // GetBlobView is a file at a revision: its info, its content up to a limit, its language
+  // and the last commit to change it.
+  rpc GetBlobView(GetBlobViewRequest) returns (GetBlobViewResponse);
+  // GetCompareView is base against head, as a compare page or a pull request shows it: the
+  // merge base, ahead and behind counts, the commits, the changed files with their stats
+  // (no patches), and optionally whether head merges into base.
+  rpc GetCompareView(GetCompareViewRequest) returns (GetCompareViewResponse);
+}
+
+message GetTreeViewRequest {
+  ReadHeader header = 1;
+  // revision is as in CommitService; empty is the default branch.
+  string revision = 2;
+  // path is a directory; empty is the root.
+  bytes path = 3;
+  // page pages the entries (directories first, then files, each in byte order).
+  Page page = 4;
+  // skip_last_commits leaves out each entry's last commit, the costliest part.
+  bool skip_last_commits = 5;
+  // skip_readme leaves out the README.
+  bool skip_readme = 6;
+  // count_commits counts the commits reachable from revision that change path, up to
+  // 100000. It is off by default: the count walks the history.
+  bool count_commits = 7;
+  // readme_limit caps the README's content; 0 means 512 KiB.
+  int64 readme_limit = 8;
+}
+
+message GetTreeViewResponse {
+  ResponseHeader header = 1;
+  // commit is what revision resolved to.
+  Commit commit = 2;
+  string tree_id = 3;
+  // path_commit_id is the last commit to change path: the commit itself for the root.
+  string path_commit_id = 4;
+  // entries are this page's, with last_commit_id set unless skipped or not found in time.
+  repeated ViewTreeEntry entries = 5;
+  // commits are every commit the response names (path_commit_id and the entries'), once
+  // each, so a page with many entries changed by one commit carries it once.
+  repeated Commit commits = 6;
+  // last_commits_truncated says the walk hit its time cap; entries without a
+  // last_commit_id weren't reached.
+  bool last_commits_truncated = 7;
+  // readme is the directory's README, when it has one: README.md, then README, then any
+  // other README.* or readme.*, by byte order. It is looked for among all of the
+  // directory's entries, not only this page's.
+  Blob readme = 8;
+  int64 commit_count = 9;
+  bool commit_count_truncated = 10;
+  // total_entries is the directory's entry count, across pages.
+  int32 total_entries = 11;
+  string next_page_token = 12;
+}
+
+message ViewTreeEntry {
+  TreeEntry entry = 1;
+  string last_commit_id = 2;
+}
+
+message GetBlobViewRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  bytes path = 3;
+  // limit caps the content sent; 0 means 1 MiB, and the cap is 4 MiB. Larger files are
+  // read with BlobService.GetBlob.
+  int64 limit = 4;
+  // skip_last_commit leaves out the last commit to change the file.
+  bool skip_last_commit = 5;
+}
+
+message GetBlobViewResponse {
+  ResponseHeader header = 1;
+  // commit_id is what revision resolved to.
+  string commit_id = 2;
+  BlobInfo info = 3;
+  bytes data = 4;
+  // truncated says the file is over limit and data is its start.
+  bool truncated = 5;
+  // language is by extension or name, as RepositoryService.Languages counts it; empty when
+  // unknown.
+  string language = 6;
+  // lines counts the newline-terminated lines of a text file that wasn't truncated, plus a
+  // last line without one; 0 for binary or truncated files.
+  int32 lines = 7;
+  // last_commit is the last commit to change the file.
+  Commit last_commit = 8;
+}
+
+message GetCompareViewRequest {
+  ReadHeader header = 1;
+  string base = 2;
+  string head = 3;
+  // merge_base compares head against the merge base of the two ("base...head"), as a pull
+  // request does. Otherwise it is base against head directly ("base..head").
+  bool merge_base = 4;
+  // max_commits caps the commits listed, newest first; 0 means 250, the cap is 1000.
+  int32 max_commits = 5;
+  // check_mergeable merges head into base in a scratch quarantine and says whether it is
+  // clean (ConflictService.CheckMergeable, with its cache).
+  bool check_mergeable = 6;
+  // options.paths and options.ignore_whitespace apply to the file list.
+  DiffOptions options = 7;
+}
+
+message GetCompareViewResponse {
+  ResponseHeader header = 1;
+  // base_id and head_id are what base and head resolved to.
+  string base_id = 2;
+  string head_id = 3;
+  // merge_base_id is their merge base; empty for unrelated histories, which only a
+  // request without merge_base can compare.
+  string merge_base_id = 4;
+  // ahead counts head's commits that base lacks, behind base's that head lacks.
+  int32 ahead = 5;
+  int32 behind = 6;
+  // commits are head's commits that base lacks, newest first, up to max_commits.
+  repeated Commit commits = 7;
+  bool commits_truncated = 8;
+  // files are the changes from the diff's base (merge_base_id or base_id) to head, in git's
+  // order. Patches come from DiffService.CompareDiff with the same range, by page of paths.
+  repeated FileStat files = 9;
+  int64 additions = 10;
+  int64 deletions = 11;
+  // mergeable is set when asked for.
+  MergeStatus mergeable = 12;
+}
+
+// MergeStatus is CheckMergeableResponse without its header.
+message MergeStatus {
+  bool mergeable = 1;
+  // tree_id is the merged tree when mergeable.
+  string tree_id = 2;
+  int32 conflicted_paths = 3;
+}

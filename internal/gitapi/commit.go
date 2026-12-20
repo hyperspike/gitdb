@@ -3,6 +3,8 @@ package gitapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"slices"
@@ -308,10 +310,7 @@ func (c commitServer) LastCommitForPaths(ctx context.Context, req *gitv1.LastCom
 	if err != nil {
 		return nil, err
 	}
-	found, truncated, err := c.s.lastCommits(ctx, r, ids[0], paths)
-	if err == nil && !truncated {
-		found, truncated, err = c.s.exactLastCommits(ctx, r, ids[0], paths, found)
-	}
+	found, truncated, err := c.s.lastCommitIDs(ctx, r, ids[0], paths)
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -340,15 +339,20 @@ func (c commitServer) LastCommitForPaths(ctx context.Context, req *gitv1.LastCom
 	return resp, nil
 }
 
-// lastCommits walks history from start once, path-limited to paths (which the commit-graph's
-// changed-path Bloom filters make cheap, design §8.1), and stops as soon as every path has
-// its last commit. A directory's last commit is the last one to change anything under it.
-func (s *Server) lastCommits(ctx context.Context, r *repo, start string, paths [][]byte) ([]string, bool, error) {
+// lastCommits walks history from start once, path-limited to paths, and stops as soon as
+// every path has its last commit, or after depth commits that change one of them (0: no
+// bound). A directory's last commit is the last one to change anything under it. Paths it
+// didn't reach are "".
+func (s *Server) lastCommits(ctx context.Context, r *repo, start string, paths [][]byte, depth int) ([]string, bool, error) {
 	found := make([]string, len(paths))
 	left := len(paths)
 	ctx, cancel := context.WithTimeout(ctx, lastCommitBudget)
 	defer cancel()
-	args := []string{"--literal-pathspecs", "log", "--no-renames", "--no-color", "--format=%x01%H", "--name-only", "-z", "--end-of-options", start, "--"}
+	args := []string{"--literal-pathspecs", "log", "--no-renames", "--no-color", "--format=%x01%H", "--name-only", "-z"}
+	if depth > 0 {
+		args = append(args, "--max-count="+strconv.Itoa(depth))
+	}
+	args = append(args, "--end-of-options", start, "--")
 	for _, p := range paths {
 		if len(p) == 0 {
 			args = args[:len(args)-1] // the root: every commit changes it
@@ -421,46 +425,57 @@ func (s *Server) lastCommits(ctx context.Context, r *repo, start string, paths [
 	return found, false, err
 }
 
-// exactLastCommits makes lastCommits' answers what git log -1 -- <path> gives for each path.
-// One walk limited to many paths simplifies history against all of them together: a merge
-// that kept one parent's version of a path, but differs from every parent across the set,
-// has both sides walked, and a discarded change on the other side can be found first. So
-// where the walk crossed a merge, each path is walked on its own, a few at a time, within the
-// same budget. A walk with one path, or with no merge between start and the commits it found,
-// is already exact. Paths still unanswered when the budget runs out are left out (truncated).
-func (s *Server) exactLastCommits(ctx context.Context, r *repo, start string, paths [][]byte, found []string) ([]string, bool, error) {
-	if len(paths) <= 1 {
-		return found, false, nil
+// combinedDepth bounds lastCommitIDs' combined walk. One walk limited to many paths is the
+// cheapest way to answer the paths changed recently, but every commit matches some path of a
+// big directory, so the changed-path Bloom filters can't skip any and the walk diffs every
+// commit down to the oldest path's last change (9,322 commits for llama.cpp's root, Hagane
+// spike 3). Past the bound, each path left gets its own walk, which the filters make cheap.
+const combinedDepth = 300
+
+// lastCommitIDs is what git log -1 -- <path> gives for each path ("" when the time budget ran
+// out first, with truncated set).
+//
+// It walks once, limited to all the paths and to combinedDepth commits. That walk simplifies
+// history against the paths together: past a merge that kept one parent's version of a path
+// but differs from every parent across the set, both sides are walked, and a change the merge
+// discarded can be found first. So a path's answer from it stands only when no merge lies
+// between start and that answer (rev-list --merges start ^answer^@ is empty), checked once per
+// distinct answer. Every other path, unanswered or crossing a merge, is walked on its own, a
+// few at a time, within the same budget.
+func (s *Server) lastCommitIDs(ctx context.Context, r *repo, start string, paths [][]byte) ([]string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, lastCommitBudget)
+	defer cancel()
+	key := lastCommitKey(start, paths)
+	if v, ok := s.lastCommitCache.get(key); ok {
+		return v, false, nil
 	}
-	args := []string{"rev-list", "--merges", "--max-count=1", "--end-of-options", start}
-	seen := map[string]bool{}
-	complete := true
-	for _, id := range found {
-		if id == "" {
-			complete = false // walked to the roots: the whole history is in range
-		} else if !seen[id] {
-			seen[id] = true
+	if len(paths) == 1 {
+		found, truncated, err := s.lastCommits(ctx, r, start, paths, 0) // exact for one path
+		if err == nil && !truncated {
+			s.lastCommitCache.put(key, found)
 		}
+		return found, truncated, err
 	}
-	if complete {
-		for id := range seen {
-			args = append(args, "^"+id+"^@") // not reachable from any found commit's parents
-		}
+	found, truncated, err := s.lastCommits(ctx, r, start, paths, combinedDepth)
+	if err != nil || truncated {
+		return found, truncated, err
 	}
-	out, err := s.run(ctx, r, "", args...)
+	crossed, err := s.crossedMerges(ctx, r, start, found)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return found, false, nil
+	var redo []int
+	for i, id := range found {
+		if id == "" || crossed[id] {
+			redo = append(redo, i)
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, lastCommitBudget)
-	defer cancel()
-	exact := make([]string, len(paths))
-	done := make([]bool, len(paths))
+	exact := make([]string, len(redo))
+	done := make([]bool, len(redo))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(8)
-	for i, p := range paths {
+	for j, i := range redo {
+		p := paths[i]
 		g.Go(func() error {
 			args := []string{"--literal-pathspecs", "log", "-1", "--format=%H", "--end-of-options", start}
 			if len(p) > 0 {
@@ -473,15 +488,64 @@ func (s *Server) exactLastCommits(ctx context.Context, r *repo, start string, pa
 				}
 				return err
 			}
-			exact[i], done[i] = strings.TrimSpace(string(out)), true
+			exact[j], done[j] = strings.TrimSpace(string(out)), true
 			return nil
 		})
 	}
 	if err := g.Wait(); err != nil {
 		return nil, false, err
 	}
-	truncated := slices.Contains(done, false)
-	return exact, truncated, nil
+	for j, i := range redo {
+		found[i] = exact[j]
+	}
+	if slices.Contains(done, false) {
+		return found, true, nil
+	}
+	s.lastCommitCache.put(key, found)
+	return found, false, nil
+}
+
+// crossedMerges says, for each distinct answer of a combined walk, whether a merge lies
+// between start and it, so that the walk may have simplified history differently from the
+// path's own walk.
+func (s *Server) crossedMerges(ctx context.Context, r *repo, start string, found []string) (map[string]bool, error) {
+	var ids []string
+	seen := map[string]bool{}
+	for _, id := range found {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	crossed := make([]bool, len(ids))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	for i, id := range ids {
+		g.Go(func() error {
+			out, err := s.run(gctx, r, "", "rev-list", "--merges", "--max-count=1", "--end-of-options", start, "^"+id+"^@")
+			crossed[i] = len(bytes.TrimSpace(out)) > 0
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(ids))
+	for i, id := range ids {
+		out[id] = crossed[i]
+	}
+	return out, nil
+}
+
+// lastCommitKey is the cache key of an answer: the commit and the paths, which fix it.
+func lastCommitKey(start string, paths [][]byte) string {
+	h := sha256.New()
+	h.Write([]byte(start))
+	for _, p := range paths {
+		h.Write([]byte{0})
+		h.Write(p)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (c commitServer) GetTag(ctx context.Context, req *gitv1.GetTagRequest) (*gitv1.GetTagResponse, error) {

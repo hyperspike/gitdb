@@ -1374,11 +1374,356 @@ func (x *ResolveConflictsResponse) GetCommitId() string {
 	return ""
 }
 
+type SpeculativeMergeRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *WriteHeader           `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	// target_branch is the branch the batch is for; it is read, never written.
+	TargetBranch string `protobuf:"bytes,2,opt,name=target_branch,json=targetBranch,proto3" json:"target_branch,omitempty"`
+	// expected_target is target_branch's tip, the batch's base. A moved branch is ABORTED.
+	ExpectedTarget string `protobuf:"bytes,3,opt,name=expected_target,json=expectedTarget,proto3" json:"expected_target,omitempty"`
+	// entries are merged in order, at most 100. A rebase entry counts its commits towards
+	// the 1000 a whole call replays.
+	Entries       []*SpeculativeEntry `protobuf:"bytes,4,rep,name=entries,proto3" json:"entries,omitempty"`
+	Committer     *Signature          `protobuf:"bytes,5,opt,name=committer,proto3" json:"committer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeculativeMergeRequest) Reset() {
+	*x = SpeculativeMergeRequest{}
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeculativeMergeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeculativeMergeRequest) ProtoMessage() {}
+
+func (x *SpeculativeMergeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeculativeMergeRequest.ProtoReflect.Descriptor instead.
+func (*SpeculativeMergeRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_operation_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SpeculativeMergeRequest) GetHeader() *WriteHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *SpeculativeMergeRequest) GetTargetBranch() string {
+	if x != nil {
+		return x.TargetBranch
+	}
+	return ""
+}
+
+func (x *SpeculativeMergeRequest) GetExpectedTarget() string {
+	if x != nil {
+		return x.ExpectedTarget
+	}
+	return ""
+}
+
+func (x *SpeculativeMergeRequest) GetEntries() []*SpeculativeEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *SpeculativeMergeRequest) GetCommitter() *Signature {
+	if x != nil {
+		return x.Committer
+	}
+	return nil
+}
+
+// SpeculativeEntry is one pull request in a batch.
+type SpeculativeEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// source is the revision to merge: the pull request's head commit id, so that the batch
+	// merges exactly what was reviewed, whatever its branch does meanwhile.
+	Source string      `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Method MergeMethod `protobuf:"varint,2,opt,name=method,proto3,enum=gitdb.git.v1.MergeMethod" json:"method,omitempty"`
+	// author is the merge or squash commit's author; empty is the committer.
+	Author *Signature `protobuf:"bytes,3,opt,name=author,proto3" json:"author,omitempty"`
+	// message is the merge or squash commit's message; empty is "Merge <source> into <branch>"
+	// or "Squashed <source> into <branch>".
+	Message []byte `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// ref is where the candidate is published: a full ref under refs/merge-queue/ or
+	// refs/pull/<n>/merge. Empty publishes nothing for this entry. A call with no refs
+	// publishes nothing at all: a dry run, whose candidates are reported and then discarded.
+	Ref string `protobuf:"bytes,5,opt,name=ref,proto3" json:"ref,omitempty"`
+	// ref_old_target is ref's current target, so that a pull request's merge ref can be
+	// moved; empty means ref must not exist (a batch's refs are new). A mismatch is ABORTED.
+	// A skipped entry leaves its ref as it was.
+	RefOldTarget  string `protobuf:"bytes,6,opt,name=ref_old_target,json=refOldTarget,proto3" json:"ref_old_target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeculativeEntry) Reset() {
+	*x = SpeculativeEntry{}
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeculativeEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeculativeEntry) ProtoMessage() {}
+
+func (x *SpeculativeEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeculativeEntry.ProtoReflect.Descriptor instead.
+func (*SpeculativeEntry) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_operation_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *SpeculativeEntry) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SpeculativeEntry) GetMethod() MergeMethod {
+	if x != nil {
+		return x.Method
+	}
+	return MergeMethod_MERGE_METHOD_UNSPECIFIED
+}
+
+func (x *SpeculativeEntry) GetAuthor() *Signature {
+	if x != nil {
+		return x.Author
+	}
+	return nil
+}
+
+func (x *SpeculativeEntry) GetMessage() []byte {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *SpeculativeEntry) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *SpeculativeEntry) GetRefOldTarget() string {
+	if x != nil {
+		return x.RefOldTarget
+	}
+	return ""
+}
+
+type SpeculativeMergeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// header.generation is the one the candidates were published at, or the one they were
+	// computed at when nothing was published.
+	Header *WriteResponseHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	// base_id is expected_target.
+	BaseId string `protobuf:"bytes,2,opt,name=base_id,json=baseId,proto3" json:"base_id,omitempty"`
+	// results are one per entry, in order.
+	Results       []*SpeculativeResult `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeculativeMergeResponse) Reset() {
+	*x = SpeculativeMergeResponse{}
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeculativeMergeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeculativeMergeResponse) ProtoMessage() {}
+
+func (x *SpeculativeMergeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeculativeMergeResponse.ProtoReflect.Descriptor instead.
+func (*SpeculativeMergeResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_operation_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SpeculativeMergeResponse) GetHeader() *WriteResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *SpeculativeMergeResponse) GetBaseId() string {
+	if x != nil {
+		return x.BaseId
+	}
+	return ""
+}
+
+func (x *SpeculativeMergeResponse) GetResults() []*SpeculativeResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+// SpeculativeResult is one entry's outcome.
+type SpeculativeResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// source_id is what source resolved to.
+	SourceId string `protobuf:"bytes,1,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
+	// commit_id is the candidate: the base with every entry up to this one merged, except
+	// skipped ones. For a skipped entry it is the previous candidate (or the base), so the
+	// stack can be read at any index.
+	CommitId string `protobuf:"bytes,2,opt,name=commit_id,json=commitId,proto3" json:"commit_id,omitempty"`
+	TreeId   string `protobuf:"bytes,3,opt,name=tree_id,json=treeId,proto3" json:"tree_id,omitempty"`
+	// skipped says this entry is left out of the stack, and why; later entries are merged
+	// without it. A skipped entry's ref is not published.
+	Skipped bool `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	// conflicts are why a conflicting entry was skipped: as ListConflicts gives them, without
+	// hunks.
+	Conflicts []*Conflict `protobuf:"bytes,5,rep,name=conflicts,proto3" json:"conflicts,omitempty"`
+	// reason explains any other skip, e.g. a fast-forward entry that isn't one, or a rebase
+	// over a merge commit.
+	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	// up_to_date says source was already in the stack: the entry adds nothing, and
+	// commit_id is the previous candidate.
+	UpToDate      bool `protobuf:"varint,7,opt,name=up_to_date,json=upToDate,proto3" json:"up_to_date,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeculativeResult) Reset() {
+	*x = SpeculativeResult{}
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeculativeResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeculativeResult) ProtoMessage() {}
+
+func (x *SpeculativeResult) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_operation_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeculativeResult.ProtoReflect.Descriptor instead.
+func (*SpeculativeResult) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_operation_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *SpeculativeResult) GetSourceId() string {
+	if x != nil {
+		return x.SourceId
+	}
+	return ""
+}
+
+func (x *SpeculativeResult) GetCommitId() string {
+	if x != nil {
+		return x.CommitId
+	}
+	return ""
+}
+
+func (x *SpeculativeResult) GetTreeId() string {
+	if x != nil {
+		return x.TreeId
+	}
+	return ""
+}
+
+func (x *SpeculativeResult) GetSkipped() bool {
+	if x != nil {
+		return x.Skipped
+	}
+	return false
+}
+
+func (x *SpeculativeResult) GetConflicts() []*Conflict {
+	if x != nil {
+		return x.Conflicts
+	}
+	return nil
+}
+
+func (x *SpeculativeResult) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *SpeculativeResult) GetUpToDate() bool {
+	if x != nil {
+		return x.UpToDate
+	}
+	return false
+}
+
 var File_gitdb_git_v1_operation_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"\n" +
-	"\x1cgitdb/git/v1/operation.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x18gitdb/git/v1/write.proto\"\xe2\x02\n" +
+	"\x1cgitdb/git/v1/operation.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1bgitdb/git/v1/conflict.proto\x1a\x18gitdb/git/v1/write.proto\"\xe2\x02\n" +
 	"\x12MergeBranchRequest\x121\n" +
 	"\x06header\x18\x01 \x01(\v2\x19.gitdb.git.v1.WriteHeaderR\x06header\x12#\n" +
 	"\rtarget_branch\x18\x02 \x01(\tR\ftargetBranch\x12'\n" +
@@ -1482,13 +1827,39 @@ const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"executable\"r\n" +
 	"\x18ResolveConflictsResponse\x129\n" +
 	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\x12\x1b\n" +
-	"\tcommit_id\x18\x02 \x01(\tR\bcommitId*\x94\x01\n" +
+	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\"\x8b\x02\n" +
+	"\x17SpeculativeMergeRequest\x121\n" +
+	"\x06header\x18\x01 \x01(\v2\x19.gitdb.git.v1.WriteHeaderR\x06header\x12#\n" +
+	"\rtarget_branch\x18\x02 \x01(\tR\ftargetBranch\x12'\n" +
+	"\x0fexpected_target\x18\x03 \x01(\tR\x0eexpectedTarget\x128\n" +
+	"\aentries\x18\x04 \x03(\v2\x1e.gitdb.git.v1.SpeculativeEntryR\aentries\x125\n" +
+	"\tcommitter\x18\x05 \x01(\v2\x17.gitdb.git.v1.SignatureR\tcommitter\"\xe0\x01\n" +
+	"\x10SpeculativeEntry\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x121\n" +
+	"\x06method\x18\x02 \x01(\x0e2\x19.gitdb.git.v1.MergeMethodR\x06method\x12/\n" +
+	"\x06author\x18\x03 \x01(\v2\x17.gitdb.git.v1.SignatureR\x06author\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\fR\amessage\x12\x10\n" +
+	"\x03ref\x18\x05 \x01(\tR\x03ref\x12$\n" +
+	"\x0eref_old_target\x18\x06 \x01(\tR\frefOldTarget\"\xa9\x01\n" +
+	"\x18SpeculativeMergeResponse\x129\n" +
+	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\x12\x17\n" +
+	"\abase_id\x18\x02 \x01(\tR\x06baseId\x129\n" +
+	"\aresults\x18\x03 \x03(\v2\x1f.gitdb.git.v1.SpeculativeResultR\aresults\"\xec\x01\n" +
+	"\x11SpeculativeResult\x12\x1b\n" +
+	"\tsource_id\x18\x01 \x01(\tR\bsourceId\x12\x1b\n" +
+	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x12\x17\n" +
+	"\atree_id\x18\x03 \x01(\tR\x06treeId\x12\x18\n" +
+	"\askipped\x18\x04 \x01(\bR\askipped\x124\n" +
+	"\tconflicts\x18\x05 \x03(\v2\x16.gitdb.git.v1.ConflictR\tconflicts\x12\x16\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\x12\x1c\n" +
+	"\n" +
+	"up_to_date\x18\a \x01(\bR\bupToDate*\x94\x01\n" +
 	"\vMergeMethod\x12\x1c\n" +
 	"\x18MERGE_METHOD_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12MERGE_METHOD_MERGE\x10\x01\x12\x17\n" +
 	"\x13MERGE_METHOD_SQUASH\x10\x02\x12\x17\n" +
 	"\x13MERGE_METHOD_REBASE\x10\x03\x12\x1d\n" +
-	"\x19MERGE_METHOD_FAST_FORWARD\x10\x042\xac\x04\n" +
+	"\x19MERGE_METHOD_FAST_FORWARD\x10\x042\x8f\x05\n" +
 	"\x10OperationService\x12R\n" +
 	"\vMergeBranch\x12 .gitdb.git.v1.MergeBranchRequest\x1a!.gitdb.git.v1.MergeBranchResponse\x12O\n" +
 	"\n" +
@@ -1496,7 +1867,8 @@ const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"\x06Revert\x12\x1b.gitdb.git.v1.RevertRequest\x1a\x1c.gitdb.git.v1.RevertResponse\x12T\n" +
 	"\vCommitFiles\x12 .gitdb.git.v1.CommitFilesRequest\x1a!.gitdb.git.v1.CommitFilesResponse(\x01\x12s\n" +
 	"\x16CreateBranchFromCommit\x12+.gitdb.git.v1.CreateBranchFromCommitRequest\x1a,.gitdb.git.v1.CreateBranchFromCommitResponse\x12c\n" +
-	"\x10ResolveConflicts\x12%.gitdb.git.v1.ResolveConflictsRequest\x1a&.gitdb.git.v1.ResolveConflictsResponse(\x01B\xb1\x01\n" +
+	"\x10ResolveConflicts\x12%.gitdb.git.v1.ResolveConflictsRequest\x1a&.gitdb.git.v1.ResolveConflictsResponse(\x01\x12a\n" +
+	"\x10SpeculativeMerge\x12%.gitdb.git.v1.SpeculativeMergeRequest\x1a&.gitdb.git.v1.SpeculativeMergeResponseB\xb1\x01\n" +
 	"\x10com.gitdb.git.v1B\x0eOperationProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
@@ -1512,7 +1884,7 @@ func file_gitdb_git_v1_operation_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_git_v1_operation_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_gitdb_git_v1_operation_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_gitdb_git_v1_operation_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_gitdb_git_v1_operation_proto_goTypes = []any{
 	(MergeMethod)(0),                       // 0: gitdb.git.v1.MergeMethod
 	(FileAction_Kind)(0),                   // 1: gitdb.git.v1.FileAction.Kind
@@ -1533,57 +1905,72 @@ var file_gitdb_git_v1_operation_proto_goTypes = []any{
 	(*ResolveConflictsHeader)(nil),         // 16: gitdb.git.v1.ResolveConflictsHeader
 	(*Resolution)(nil),                     // 17: gitdb.git.v1.Resolution
 	(*ResolveConflictsResponse)(nil),       // 18: gitdb.git.v1.ResolveConflictsResponse
-	(*WriteHeader)(nil),                    // 19: gitdb.git.v1.WriteHeader
-	(*Signature)(nil),                      // 20: gitdb.git.v1.Signature
-	(*WriteResponseHeader)(nil),            // 21: gitdb.git.v1.WriteResponseHeader
+	(*SpeculativeMergeRequest)(nil),        // 19: gitdb.git.v1.SpeculativeMergeRequest
+	(*SpeculativeEntry)(nil),               // 20: gitdb.git.v1.SpeculativeEntry
+	(*SpeculativeMergeResponse)(nil),       // 21: gitdb.git.v1.SpeculativeMergeResponse
+	(*SpeculativeResult)(nil),              // 22: gitdb.git.v1.SpeculativeResult
+	(*WriteHeader)(nil),                    // 23: gitdb.git.v1.WriteHeader
+	(*Signature)(nil),                      // 24: gitdb.git.v1.Signature
+	(*WriteResponseHeader)(nil),            // 25: gitdb.git.v1.WriteResponseHeader
+	(*Conflict)(nil),                       // 26: gitdb.git.v1.Conflict
 }
 var file_gitdb_git_v1_operation_proto_depIdxs = []int32{
-	19, // 0: gitdb.git.v1.MergeBranchRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	23, // 0: gitdb.git.v1.MergeBranchRequest.header:type_name -> gitdb.git.v1.WriteHeader
 	0,  // 1: gitdb.git.v1.MergeBranchRequest.method:type_name -> gitdb.git.v1.MergeMethod
-	20, // 2: gitdb.git.v1.MergeBranchRequest.author:type_name -> gitdb.git.v1.Signature
-	20, // 3: gitdb.git.v1.MergeBranchRequest.committer:type_name -> gitdb.git.v1.Signature
-	21, // 4: gitdb.git.v1.MergeBranchResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
-	19, // 5: gitdb.git.v1.CherryPickRequest.header:type_name -> gitdb.git.v1.WriteHeader
-	20, // 6: gitdb.git.v1.CherryPickRequest.committer:type_name -> gitdb.git.v1.Signature
-	21, // 7: gitdb.git.v1.CherryPickResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
-	19, // 8: gitdb.git.v1.RevertRequest.header:type_name -> gitdb.git.v1.WriteHeader
-	20, // 9: gitdb.git.v1.RevertRequest.author:type_name -> gitdb.git.v1.Signature
-	20, // 10: gitdb.git.v1.RevertRequest.committer:type_name -> gitdb.git.v1.Signature
-	21, // 11: gitdb.git.v1.RevertResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	24, // 2: gitdb.git.v1.MergeBranchRequest.author:type_name -> gitdb.git.v1.Signature
+	24, // 3: gitdb.git.v1.MergeBranchRequest.committer:type_name -> gitdb.git.v1.Signature
+	25, // 4: gitdb.git.v1.MergeBranchResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	23, // 5: gitdb.git.v1.CherryPickRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	24, // 6: gitdb.git.v1.CherryPickRequest.committer:type_name -> gitdb.git.v1.Signature
+	25, // 7: gitdb.git.v1.CherryPickResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	23, // 8: gitdb.git.v1.RevertRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	24, // 9: gitdb.git.v1.RevertRequest.author:type_name -> gitdb.git.v1.Signature
+	24, // 10: gitdb.git.v1.RevertRequest.committer:type_name -> gitdb.git.v1.Signature
+	25, // 11: gitdb.git.v1.RevertResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
 	9,  // 12: gitdb.git.v1.CommitFilesRequest.header:type_name -> gitdb.git.v1.CommitFilesHeader
 	11, // 13: gitdb.git.v1.CommitFilesRequest.content:type_name -> gitdb.git.v1.FileContent
-	19, // 14: gitdb.git.v1.CommitFilesHeader.header:type_name -> gitdb.git.v1.WriteHeader
-	20, // 15: gitdb.git.v1.CommitFilesHeader.author:type_name -> gitdb.git.v1.Signature
-	20, // 16: gitdb.git.v1.CommitFilesHeader.committer:type_name -> gitdb.git.v1.Signature
+	23, // 14: gitdb.git.v1.CommitFilesHeader.header:type_name -> gitdb.git.v1.WriteHeader
+	24, // 15: gitdb.git.v1.CommitFilesHeader.author:type_name -> gitdb.git.v1.Signature
+	24, // 16: gitdb.git.v1.CommitFilesHeader.committer:type_name -> gitdb.git.v1.Signature
 	10, // 17: gitdb.git.v1.CommitFilesHeader.actions:type_name -> gitdb.git.v1.FileAction
 	1,  // 18: gitdb.git.v1.FileAction.kind:type_name -> gitdb.git.v1.FileAction.Kind
-	21, // 19: gitdb.git.v1.CommitFilesResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
-	19, // 20: gitdb.git.v1.CreateBranchFromCommitRequest.header:type_name -> gitdb.git.v1.WriteHeader
-	21, // 21: gitdb.git.v1.CreateBranchFromCommitResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	25, // 19: gitdb.git.v1.CommitFilesResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	23, // 20: gitdb.git.v1.CreateBranchFromCommitRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	25, // 21: gitdb.git.v1.CreateBranchFromCommitResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
 	16, // 22: gitdb.git.v1.ResolveConflictsRequest.header:type_name -> gitdb.git.v1.ResolveConflictsHeader
 	11, // 23: gitdb.git.v1.ResolveConflictsRequest.content:type_name -> gitdb.git.v1.FileContent
-	19, // 24: gitdb.git.v1.ResolveConflictsHeader.header:type_name -> gitdb.git.v1.WriteHeader
-	20, // 25: gitdb.git.v1.ResolveConflictsHeader.author:type_name -> gitdb.git.v1.Signature
-	20, // 26: gitdb.git.v1.ResolveConflictsHeader.committer:type_name -> gitdb.git.v1.Signature
+	23, // 24: gitdb.git.v1.ResolveConflictsHeader.header:type_name -> gitdb.git.v1.WriteHeader
+	24, // 25: gitdb.git.v1.ResolveConflictsHeader.author:type_name -> gitdb.git.v1.Signature
+	24, // 26: gitdb.git.v1.ResolveConflictsHeader.committer:type_name -> gitdb.git.v1.Signature
 	17, // 27: gitdb.git.v1.ResolveConflictsHeader.resolutions:type_name -> gitdb.git.v1.Resolution
-	21, // 28: gitdb.git.v1.ResolveConflictsResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
-	2,  // 29: gitdb.git.v1.OperationService.MergeBranch:input_type -> gitdb.git.v1.MergeBranchRequest
-	4,  // 30: gitdb.git.v1.OperationService.CherryPick:input_type -> gitdb.git.v1.CherryPickRequest
-	6,  // 31: gitdb.git.v1.OperationService.Revert:input_type -> gitdb.git.v1.RevertRequest
-	8,  // 32: gitdb.git.v1.OperationService.CommitFiles:input_type -> gitdb.git.v1.CommitFilesRequest
-	13, // 33: gitdb.git.v1.OperationService.CreateBranchFromCommit:input_type -> gitdb.git.v1.CreateBranchFromCommitRequest
-	15, // 34: gitdb.git.v1.OperationService.ResolveConflicts:input_type -> gitdb.git.v1.ResolveConflictsRequest
-	3,  // 35: gitdb.git.v1.OperationService.MergeBranch:output_type -> gitdb.git.v1.MergeBranchResponse
-	5,  // 36: gitdb.git.v1.OperationService.CherryPick:output_type -> gitdb.git.v1.CherryPickResponse
-	7,  // 37: gitdb.git.v1.OperationService.Revert:output_type -> gitdb.git.v1.RevertResponse
-	12, // 38: gitdb.git.v1.OperationService.CommitFiles:output_type -> gitdb.git.v1.CommitFilesResponse
-	14, // 39: gitdb.git.v1.OperationService.CreateBranchFromCommit:output_type -> gitdb.git.v1.CreateBranchFromCommitResponse
-	18, // 40: gitdb.git.v1.OperationService.ResolveConflicts:output_type -> gitdb.git.v1.ResolveConflictsResponse
-	35, // [35:41] is the sub-list for method output_type
-	29, // [29:35] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	25, // 28: gitdb.git.v1.ResolveConflictsResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	23, // 29: gitdb.git.v1.SpeculativeMergeRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	20, // 30: gitdb.git.v1.SpeculativeMergeRequest.entries:type_name -> gitdb.git.v1.SpeculativeEntry
+	24, // 31: gitdb.git.v1.SpeculativeMergeRequest.committer:type_name -> gitdb.git.v1.Signature
+	0,  // 32: gitdb.git.v1.SpeculativeEntry.method:type_name -> gitdb.git.v1.MergeMethod
+	24, // 33: gitdb.git.v1.SpeculativeEntry.author:type_name -> gitdb.git.v1.Signature
+	25, // 34: gitdb.git.v1.SpeculativeMergeResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	22, // 35: gitdb.git.v1.SpeculativeMergeResponse.results:type_name -> gitdb.git.v1.SpeculativeResult
+	26, // 36: gitdb.git.v1.SpeculativeResult.conflicts:type_name -> gitdb.git.v1.Conflict
+	2,  // 37: gitdb.git.v1.OperationService.MergeBranch:input_type -> gitdb.git.v1.MergeBranchRequest
+	4,  // 38: gitdb.git.v1.OperationService.CherryPick:input_type -> gitdb.git.v1.CherryPickRequest
+	6,  // 39: gitdb.git.v1.OperationService.Revert:input_type -> gitdb.git.v1.RevertRequest
+	8,  // 40: gitdb.git.v1.OperationService.CommitFiles:input_type -> gitdb.git.v1.CommitFilesRequest
+	13, // 41: gitdb.git.v1.OperationService.CreateBranchFromCommit:input_type -> gitdb.git.v1.CreateBranchFromCommitRequest
+	15, // 42: gitdb.git.v1.OperationService.ResolveConflicts:input_type -> gitdb.git.v1.ResolveConflictsRequest
+	19, // 43: gitdb.git.v1.OperationService.SpeculativeMerge:input_type -> gitdb.git.v1.SpeculativeMergeRequest
+	3,  // 44: gitdb.git.v1.OperationService.MergeBranch:output_type -> gitdb.git.v1.MergeBranchResponse
+	5,  // 45: gitdb.git.v1.OperationService.CherryPick:output_type -> gitdb.git.v1.CherryPickResponse
+	7,  // 46: gitdb.git.v1.OperationService.Revert:output_type -> gitdb.git.v1.RevertResponse
+	12, // 47: gitdb.git.v1.OperationService.CommitFiles:output_type -> gitdb.git.v1.CommitFilesResponse
+	14, // 48: gitdb.git.v1.OperationService.CreateBranchFromCommit:output_type -> gitdb.git.v1.CreateBranchFromCommitResponse
+	18, // 49: gitdb.git.v1.OperationService.ResolveConflicts:output_type -> gitdb.git.v1.ResolveConflictsResponse
+	21, // 50: gitdb.git.v1.OperationService.SpeculativeMerge:output_type -> gitdb.git.v1.SpeculativeMergeResponse
+	44, // [44:51] is the sub-list for method output_type
+	37, // [37:44] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_operation_proto_init() }
@@ -1592,6 +1979,7 @@ func file_gitdb_git_v1_operation_proto_init() {
 		return
 	}
 	file_gitdb_git_v1_common_proto_init()
+	file_gitdb_git_v1_conflict_proto_init()
 	file_gitdb_git_v1_write_proto_init()
 	file_gitdb_git_v1_operation_proto_msgTypes[6].OneofWrappers = []any{
 		(*CommitFilesRequest_Header)(nil),
@@ -1607,7 +1995,7 @@ func file_gitdb_git_v1_operation_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_operation_proto_rawDesc), len(file_gitdb_git_v1_operation_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   17,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

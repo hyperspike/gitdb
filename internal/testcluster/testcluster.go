@@ -622,7 +622,8 @@ func (c *Cluster) Check(t testing.TB) {
 func (c *Cluster) CheckReport(ctx context.Context, full bool) (invariant.Report, error) {
 	var cfg config.Reconciler
 	c.loadConfig(&cfg, "GITDB_PG_DSN=unused")
-	env := invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history}
+	// Quorum is the cluster's write_quorum: 1 in the single-node profile (M5.S1).
+	env := invariant.Env{DB: c.DB.Super, TxnTTL: cfg.TxnTTL.D(), History: c.history, Quorum: cfg.WriteQuorum}
 	if full {
 		git, err := gitexec.New(ctx, gitexec.Options{Home: c.t.TempDir()})
 		if err != nil {

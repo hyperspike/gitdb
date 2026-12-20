@@ -2,11 +2,12 @@
 
 Status: **In progress**. Built 2026-12-20 and tested end to end:
 - Phase 1 (R1, R2, R4, E1, S1): the public API's reads, the ref event stream and single-node mode;
-- Phase 2 (W1–W5, with W3 except SpeculativeMerge): server-side writes through the push path;
+- Phase 2 (W1–W5): server-side writes through the push path, with SpeculativeMerge from Hagane spike 4;
 - Phase 3: A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, with transfers between orgs);
-- T1, the differential tests.
+- T1, the differential tests;
+- R3 (the page views, with their latency budgets), from Hagane spike 3.
 
-Still open, each waiting on something outside the code: R3 waits on Hagane spike 3 and SpeculativeMerge on spike 4; A2 waits on the token-issuer decision; T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Still open, each waiting on something outside the code: A2 waits on the token-issuer decision; T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. Hagane, the Hyperspike forge, is new code, built API-first. Its architecture draft (`hagane/docs/README.md` §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -102,6 +103,34 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
   - `GetBlobView` (blob, last commit, size and language).
 - They are defined together with the forge's OpenAPI operations for the repo home, tree, blob, commit, compare, PR files and blame pages.
 - Each page gets a latency budget on single-node gitdb, and the budgets go into the exit criteria.
+
+*As built (R3), 2026-12-20, with Hagane spike 3 (`hagane/docs/spikes/page-views`):* a read service, `ViewService` (`proto/gitdb/git/v1/view.proto`, `internal/gitapi/view.go`), forwarded to a replica like the R2 reads. Three RPCs cover the pages that would otherwise take several calls; the rest are one or two existing RPCs.
+
+| Page | RPCs |
+|---|---|
+| Repo home, tree | `GetTreeView`: the commit, one page of entries (directories first) with each entry's last commit, the commits those name (deduplicated), the README (`README.md`, `README`, `README.*`; up to `readme_limit`, 512 KiB by default) and, with `count_commits`, the commits that change the path (capped at 100,000). Each part can be skipped. |
+| Blob | `GetBlobView`: content up to `limit` (1 MiB by default, 4 MiB at most), binary or not, line count, a language from the extension, and the last commit. |
+| Compare, PR overview | `GetCompareView`: the merge base, ahead and behind, up to `max_commits` commits (250 by default), the file list with stats, and optionally `CheckMergeable`. |
+| PR files | `CompareDiff`, by page |
+| Commit | `GetCommit` ∥ `CommitDiff` |
+| Blame | `BlameService.Blame` |
+
+- Last commits come from `lastCommitIDs` (`commit.go`), shared with `LastCommitForPaths`. It runs one walk limited to all the paths, bounded to 300 commits, then a walk of its own for each path left (8 at a time). The bound exists because changed-path Bloom filters can't skip a commit that changes *some* path of a big directory: on llama.cpp's root, the unbounded combined walk went 9,322 commits deep for its oldest file and took 494 ms, against 40 ms now.
+- The spike found a bug in the combined walk's merge check, now fixed. A walk limited to many paths simplifies history against all of them together, so a merge that kept one side of path p while changing path q is not TREESAME for {p, q}. Both sides then get walked, and a change to p that the merge discarded can come first. The old check asked whether any merge lay outside the ancestry of every answer's parents, so it missed such a merge whenever it sat below another path's newer answer. Now each distinct answer is checked on its own (`rev-list --merges start ^answer^@`), and a path whose answer crosses a merge is walked by itself. The regression test is `TestLastCommitAcrossDiscardingMerge`.
+- Complete answers are cached by (commit, paths) in a 4096-entry LRU, so a repeated view is answered without a walk. A view by branch is the same commit until a push.
+- **Latency budgets** (single node, one router, Postgres in a container, a laptop's SSD), for repos up to llama.cpp's size (11,711 commits, 58 root entries) with a commit-graph. Cold is the first call after the node starts; warm is p95 of repeats.
+
+| Page | Cold budget | Warm p95 budget | llama.cpp, cold / warm p95 |
+|---|---|---|---|
+| Repo home (`GetTreeView`, count) | 400 ms | 100 ms | 165 / 44 ms |
+| Tree | 400 ms | 100 ms | 110 / 32 ms (forge-operator's `internal/controller`: 256 / 29 ms) |
+| Blob | 100 ms | 50 ms | 31 / 26 ms |
+| Commit | 150 ms | 100 ms | 50 / 48 ms |
+| Compare, PR overview (200 commits, mergeable) | 250 ms | 200 ms | 111 / 116 ms |
+| PR files (50 patches) | 300 ms | 250 ms | 132 / 176 ms |
+| Blame (5,000 lines) | 500 ms | 500 ms | 238 / 242 ms |
+
+  The numbers come from `TestPageLatency` (`internal/testcluster/pages_integration_test.go`, gated on `GITDB_PAGE_REPO`), run with Xcode's git binary first on `PATH`. Through Apple's `/usr/bin/git` shim, each spawn costs about 9.5 ms against about 4 ms direct, which adds 10 to 60 ms per page. Without a commit-graph, the repo home is 310 ms cold and 96 ms warm, so maintenance's commit-graph matters for cold pages above all.
 
 #### M5.R4 Read consistency
 
@@ -216,12 +245,13 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | `CherryPick`, `Revert` | onto a branch, or into a new branch |
 | `CommitFiles` | create, update, delete, move and chmod actions against a base commit, for web edits, wikis and bot commits. Large content is streamed. |
 | `CreateBranchFromCommit` | an `UpdateRefs` shorthand |
-| `SpeculativeMerge` | for the merge queue. It computes a stack of merges (base, PR 1, PR 1 and 2, …) into the quarantine and returns their tree and commit ids, **publishing nothing**. CI runs against a temporary ref the forge creates under a namespace only it can write, such as `refs/merge-queue/*`. Landing the stack is a single `UpdateRefs` with the expected old oid of the base. |
+| `SpeculativeMerge` | for the merge queue. It computes a stack of merges (base, PR 1, PR 1 and 2, …) and returns their tree and commit ids. It publishes each candidate at a ref the caller names under a namespace only the forge can write (`refs/merge-queue/*`, `refs/pull/<n>/merge`), or nothing for a dry run. Landing the stack is a single `UpdateRefs` with the expected old oid of the base. |
 
-*As built (W3), 2026-12-20:* every RPC above except **SpeculativeMerge, which waits on Hagane spike 4**. Each is a compute on the node (`internal/gitapi/compute.go`, `files.go`) through the W1 path.
+*As built (W3), 2026-12-20:* every RPC above, with SpeculativeMerge shaped by Hagane spike 4 (`hagane/docs/spikes/merge-queue`). Each is a compute on the node (`internal/gitapi/compute.go`, `files.go`) through the W1 path.
 - **MergeBranch:** merge (the default) and squash use `merge-tree --write-tree`. Fast-forward needs the target to be an ancestor of the source. A source already in the target is a success that writes nothing. Rebase replays the source's commits since the merge base one by one: `merge-tree --merge-base=<parent>`, keeping each commit's author and message, with the caller as committer. It refuses merge commits and stops at 1000. Conflicts are FAILED_PRECONDITION, with a `ListConflictsResponse` in the status details. A caller message replaces the default "Merge X into Y"; there is no template syntax yet.
 - **CherryPick and Revert:** onto `expected_target`, or into a new branch at `start_point`. The picked commit must have exactly one parent. A change already on the branch is FAILED_PRECONDITION. Cherry-pick keeps the original author and message; revert's default message is git's.
 - **CommitFiles:** a client stream of the header, then one content per create or update action, in pieces. The router forwards the content to the compute node as it arrives, so a write with content isn't retried on another replica. Each action is checked against the tree as earlier actions left it: create needs an absent path with no file among its parents; update, delete, move and chmod need a file; directories can't be deleted or moved. Paths are bytes; `.git`, `.`, `..` and empty components are refused. With no `expected_target` and no `start_point`, it writes a root commit on a new branch. One file is capped at `MaxFileBytes` (100 MiB); the whole write at the push's `max_pack_input_size`.
+- **SpeculativeMerge** (`speculative.go`) stacks up to 100 entries on `expected_target`. Each entry is a PR head with a method (merge, squash, rebase or fast-forward), an optional author and message, and an optional ref to publish its candidate at. Each candidate is built on the previous one that went in. An entry that conflicts, or can't be applied (not a fast-forward, or a rebase over a merge), is **skipped** with its conflicts or reason, and the stack goes on without it. An entry already in the stack is `up_to_date`. Refs must be under `refs/merge-queue/` or be `refs/pull/<n>/merge`, which the router already keeps for the forge (`reservedRefs`). A ref must be absent, or at `ref_old_target`, so a PR's test-merge ref can be moved. A skipped entry leaves its ref alone. With no refs it publishes nothing, a dry run that only reports. The published refs go through the push path like any write, so they appear in the event stream and CI can fetch them. Landing is one `UpdateRefs`: the target from `expected_target` to the last candidate, plus deleting the batch's refs. If the target moved meanwhile, that is ABORTED and the forge rebuilds the batch on the new tip. Rebases share one budget of 1000 commits per call. Tested in `TestSpeculativeMerge` and, through the router, `TestPageViewsAndMergeQueue`: only the forge may call it, retries are already applied, CI fetches a candidate ref, and a hotfix pushed before landing is ABORTED, then rebuilt and landed.
 
 #### M5.W4 Conflicts
 
@@ -457,6 +487,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | Item | Status |
 |---|---|
 | Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Router plus a node read listener, built 2026-12-20 (M5.R1 as-built) |
+| A Go client the forge can import: the generated code is under `internal/gen`, which other modules can't import (Hagane spike 3) | Open: move it to `gen/` or a separate module |
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
 | Token issuer (Hagane architecture §8 open 2) | Open; the forge is recommended |
 | Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Decided 2026-12-20: two approvals, one to release the repo and one to accept it and re-encrypt its backups; the whole repo moves, history and backups included, and backup DEKs are re-wrapped under the receiving org's KEK (M5.M1 as-built) |

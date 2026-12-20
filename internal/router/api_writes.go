@@ -334,6 +334,17 @@ func (s operationServer) MergeBranch(ctx context.Context, req *gitv1.MergeBranch
 	return &gitv1.MergeBranchResponse{Header: out, CommitId: res.GetCommitId()}, nil
 }
 
+// SpeculativeMerge publishes a merge-queue batch's candidates (Hagane spike 4). An
+// already_applied retry carries no results: the candidates are at the refs it named.
+func (s operationServer) SpeculativeMerge(ctx context.Context, req *gitv1.SpeculativeMergeRequest) (*gitv1.SpeculativeMergeResponse, error) {
+	res, out, err := s.r.writeCall(ctx, opPrefix+"SpeculativeMerge", req.GetHeader(),
+		&nodev1.ComputeHeader{Op: &nodev1.ComputeHeader_SpeculativeMerge{SpeculativeMerge: req}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &gitv1.SpeculativeMergeResponse{Header: out, BaseId: req.GetExpectedTarget(), Results: res.GetSpeculative()}, nil
+}
+
 func (s operationServer) CherryPick(ctx context.Context, req *gitv1.CherryPickRequest) (*gitv1.CherryPickResponse, error) {
 	res, out, err := s.r.writeCall(ctx, opPrefix+"CherryPick", req.GetHeader(),
 		&nodev1.ComputeHeader{Op: &nodev1.ComputeHeader_CherryPick{CherryPick: req}}, nil)

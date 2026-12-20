@@ -31,8 +31,7 @@ func (s *Server) merge(ctx context.Context, h *gitv1.ReadHeader, target, source 
 	return r, ids, w, m, nil
 }
 
-// CheckMergeable implements gitv1.ConflictServiceServer. The answer depends only on the two
-// commits, so it is cached by their ids.
+// CheckMergeable implements gitv1.ConflictServiceServer.
 func (c conflictServer) CheckMergeable(ctx context.Context, req *gitv1.CheckMergeableRequest) (*gitv1.CheckMergeableResponse, error) {
 	ctx, done, err := c.s.begin(ctx)
 	if err != nil {
@@ -43,26 +42,37 @@ func (c conflictServer) CheckMergeable(ctx context.Context, req *gitv1.CheckMerg
 	if err != nil {
 		return nil, err
 	}
-	key := ids[0] + " " + ids[1]
-	if v, ok := c.s.mergeable.get(key); ok {
-		return &gitv1.CheckMergeableResponse{Header: r.header(), Mergeable: v.GetMergeable(), TreeId: v.GetTreeId(),
-			ConflictedPaths: v.GetConflictedPaths()}, nil
+	m, err := c.s.checkMergeable(ctx, r, ids[0], ids[1])
+	if err != nil {
+		return nil, toStatus(err)
 	}
-	w, err := c.s.newWork(r)
+	return &gitv1.CheckMergeableResponse{Header: r.header(), Mergeable: m.GetMergeable(), TreeId: m.GetTreeId(),
+		ConflictedPaths: m.GetConflictedPaths()}, nil
+}
+
+// checkMergeable merges source into target, both commit ids, in a scratch quarantine. The
+// answer depends only on the two commits, so it is cached by their ids. The result has no
+// header.
+func (s *Server) checkMergeable(ctx context.Context, r *repo, target, source string) (*gitv1.CheckMergeableResponse, error) {
+	key := target + " " + source
+	if v, ok := s.mergeable.get(key); ok {
+		return v, nil
+	}
+	w, err := s.newWork(r)
 	if err != nil {
 		return nil, err
 	}
 	defer w.close()
-	m, err := w.mergeTree(ctx, "", ids[0], ids[1])
+	m, err := w.mergeTree(ctx, "", target, source)
 	if err != nil {
-		return nil, toStatus(err)
+		return nil, err
 	}
-	out := &gitv1.CheckMergeableResponse{Header: r.header(), Mergeable: len(m.conflicts) == 0,
+	out := &gitv1.CheckMergeableResponse{Mergeable: len(m.conflicts) == 0,
 		ConflictedPaths: int32(min(len(m.conflicts), 1<<30))} //nolint:gosec // clamped
 	if out.Mergeable {
 		out.TreeId = m.tree
 	}
-	c.s.mergeable.put(key, out)
+	s.mergeable.put(key, out)
 	return out, nil
 }
 

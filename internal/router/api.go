@@ -59,6 +59,7 @@ var forwarded = func() map[string]bool {
 	add(gitv1.BlameService_ServiceDesc)
 	add(gitv1.ArchiveService_ServiceDesc)
 	add(gitv1.ConflictService_ServiceDesc)
+	add(gitv1.ViewService_ServiceDesc)
 	add(gitv1.RepositoryService_ServiceDesc, "Exists", "ObjectFormat", "SetHead")
 	return m
 }()

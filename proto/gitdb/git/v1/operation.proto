@@ -3,10 +3,11 @@ syntax = "proto3";
 package gitdb.git.v1;
 
 import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/conflict.proto";
 import "gitdb/git/v1/write.proto";
 
 // OperationService computes commits on the server and writes them through the push path
-// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on Hagane spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
+// (M5.W3, write.proto). Revisions are as in reads: a branch or tag name, a full ref name,
 // or the full id of a commit some ref reaches. Author and committer are the caller's; gitdb
 // doesn't sign commits.
 service OperationService {
@@ -26,6 +27,13 @@ service OperationService {
   // contents for the conflicted paths. The first message is the header; contents follow, one
   // per resolution in order.
   rpc ResolveConflicts(stream ResolveConflictsRequest) returns (ResolveConflictsResponse);
+  // SpeculativeMerge builds a merge-queue batch (Hagane spike 4): a stack of candidates on
+  // target_branch's tip, candidate i being the tip with entries 0..i merged in order. It
+  // publishes each candidate at its entry's ref, under the forge's namespaces, and never
+  // moves target_branch. CI runs on the candidate refs; the forge lands the longest prefix
+  // that passed with one UpdateRefs, target_branch from expected_target to that candidate,
+  // which is a fast-forward, deleting the batch's refs in the same call.
+  rpc SpeculativeMerge(SpeculativeMergeRequest) returns (SpeculativeMergeResponse);
 }
 
 // MergeMethod is how a merge lands.
@@ -196,4 +204,70 @@ message Resolution {
 message ResolveConflictsResponse {
   WriteResponseHeader header = 1;
   string commit_id = 2;
+}
+
+message SpeculativeMergeRequest {
+  WriteHeader header = 1;
+  // target_branch is the branch the batch is for; it is read, never written.
+  string target_branch = 2;
+  // expected_target is target_branch's tip, the batch's base. A moved branch is ABORTED.
+  string expected_target = 3;
+  // entries are merged in order, at most 100. A rebase entry counts its commits towards
+  // the 1000 a whole call replays.
+  repeated SpeculativeEntry entries = 4;
+  Signature committer = 5;
+}
+
+// SpeculativeEntry is one pull request in a batch.
+message SpeculativeEntry {
+  // source is the revision to merge: the pull request's head commit id, so that the batch
+  // merges exactly what was reviewed, whatever its branch does meanwhile.
+  string source = 1;
+  MergeMethod method = 2;
+  // author is the merge or squash commit's author; empty is the committer.
+  Signature author = 3;
+  // message is the merge or squash commit's message; empty is "Merge <source> into <branch>"
+  // or "Squashed <source> into <branch>".
+  bytes message = 4;
+  // ref is where the candidate is published: a full ref under refs/merge-queue/ or
+  // refs/pull/<n>/merge. Empty publishes nothing for this entry. A call with no refs
+  // publishes nothing at all: a dry run, whose candidates are reported and then discarded.
+  string ref = 5;
+  // ref_old_target is ref's current target, so that a pull request's merge ref can be
+  // moved; empty means ref must not exist (a batch's refs are new). A mismatch is ABORTED.
+  // A skipped entry leaves its ref as it was.
+  string ref_old_target = 6;
+}
+
+message SpeculativeMergeResponse {
+  // header.generation is the one the candidates were published at, or the one they were
+  // computed at when nothing was published.
+  WriteResponseHeader header = 1;
+  // base_id is expected_target.
+  string base_id = 2;
+  // results are one per entry, in order.
+  repeated SpeculativeResult results = 3;
+}
+
+// SpeculativeResult is one entry's outcome.
+message SpeculativeResult {
+  // source_id is what source resolved to.
+  string source_id = 1;
+  // commit_id is the candidate: the base with every entry up to this one merged, except
+  // skipped ones. For a skipped entry it is the previous candidate (or the base), so the
+  // stack can be read at any index.
+  string commit_id = 2;
+  string tree_id = 3;
+  // skipped says this entry is left out of the stack, and why; later entries are merged
+  // without it. A skipped entry's ref is not published.
+  bool skipped = 4;
+  // conflicts are why a conflicting entry was skipped: as ListConflicts gives them, without
+  // hunks.
+  repeated Conflict conflicts = 5;
+  // reason explains any other skip, e.g. a fast-forward entry that isn't one, or a rebase
+  // over a merge commit.
+  string reason = 6;
+  // up_to_date says source was already in the stack: the entry adds nothing, and
+  // commit_id is the previous candidate.
+  bool up_to_date = 7;
 }
