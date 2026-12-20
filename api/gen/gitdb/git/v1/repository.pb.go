@@ -639,8 +639,8 @@ const file_gitdb_git_v1_repository_proto_rawDesc = "" +
 	"\fObjectFormat\x12!.gitdb.git.v1.ObjectFormatRequest\x1a\".gitdb.git.v1.ObjectFormatResponse\x12=\n" +
 	"\x04Size\x12\x19.gitdb.git.v1.SizeRequest\x1a\x1a.gitdb.git.v1.SizeResponse\x12L\n" +
 	"\tLanguages\x12\x1e.gitdb.git.v1.LanguagesRequest\x1a\x1f.gitdb.git.v1.LanguagesResponse\x12F\n" +
-	"\aSetHead\x12\x1c.gitdb.git.v1.SetHeadRequest\x1a\x1d.gitdb.git.v1.SetHeadResponseB\xb2\x01\n" +
-	"\x10com.gitdb.git.v1B\x0fRepositoryProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"\aSetHead\x12\x1c.gitdb.git.v1.SetHeadRequest\x1a\x1d.gitdb.git.v1.SetHeadResponseB\xad\x01\n" +
+	"\x10com.gitdb.git.v1B\x0fRepositoryProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_repository_proto_rawDescOnce sync.Once

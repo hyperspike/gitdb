@@ -435,9 +435,9 @@ const file_gitdb_git_v1_event_proto_rawDesc = "" +
 	"\n" +
 	"new_target\x18\x03 \x01(\tR\tnewTarget2s\n" +
 	"\fEventService\x12c\n" +
-	"\x10StreamRefUpdates\x12%.gitdb.git.v1.StreamRefUpdatesRequest\x1a&.gitdb.git.v1.StreamRefUpdatesResponse0\x01B\xad\x01\n" +
+	"\x10StreamRefUpdates\x12%.gitdb.git.v1.StreamRefUpdatesRequest\x1a&.gitdb.git.v1.StreamRefUpdatesResponse0\x01B\xa8\x01\n" +
 	"\x10com.gitdb.git.v1B\n" +
-	"EventProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"EventProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_event_proto_rawDescOnce sync.Once

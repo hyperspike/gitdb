@@ -935,8 +935,8 @@ const file_gitdb_git_v1_tree_proto_rawDesc = "" +
 	"\vGetPathInfo\x12 .gitdb.git.v1.GetPathInfoRequest\x1a!.gitdb.git.v1.GetPathInfoResponse2\xa2\x01\n" +
 	"\vBlobService\x12H\n" +
 	"\aGetBlob\x12\x1c.gitdb.git.v1.GetBlobRequest\x1a\x1d.gitdb.git.v1.GetBlobResponse0\x01\x12I\n" +
-	"\bGetBlobs\x12\x1d.gitdb.git.v1.GetBlobsRequest\x1a\x1e.gitdb.git.v1.GetBlobsResponseB\xac\x01\n" +
-	"\x10com.gitdb.git.v1B\tTreeProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"\bGetBlobs\x12\x1d.gitdb.git.v1.GetBlobsRequest\x1a\x1e.gitdb.git.v1.GetBlobsResponseB\xa7\x01\n" +
+	"\x10com.gitdb.git.v1B\tTreeProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_tree_proto_rawDescOnce sync.Once

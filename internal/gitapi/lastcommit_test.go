@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 )
 
 // A merge that kept main's p but changed q itself (so it isn't TREESAME to either parent for

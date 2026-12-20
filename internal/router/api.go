@@ -19,8 +19,9 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/hyperspike/gitdb/api/client"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/auth"
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/gitapi"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -266,7 +267,7 @@ func (r *Router) apiAuthenticate(ctx context.Context) (context.Context, *auth.Pr
 }
 
 // actingForHeader names the user a service acts for on a public API call (M5.A3).
-const actingForHeader = "gitdb-acting-for"
+const actingForHeader = client.ActingForHeader
 
 // actingFor applies the call's acting-for header, if any: p must hold act_as, and the user
 // must be an active user. It returns a copy of p, since authenticated principals are shared

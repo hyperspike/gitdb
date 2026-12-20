@@ -1868,8 +1868,8 @@ const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"\vCommitFiles\x12 .gitdb.git.v1.CommitFilesRequest\x1a!.gitdb.git.v1.CommitFilesResponse(\x01\x12s\n" +
 	"\x16CreateBranchFromCommit\x12+.gitdb.git.v1.CreateBranchFromCommitRequest\x1a,.gitdb.git.v1.CreateBranchFromCommitResponse\x12c\n" +
 	"\x10ResolveConflicts\x12%.gitdb.git.v1.ResolveConflictsRequest\x1a&.gitdb.git.v1.ResolveConflictsResponse(\x01\x12a\n" +
-	"\x10SpeculativeMerge\x12%.gitdb.git.v1.SpeculativeMergeRequest\x1a&.gitdb.git.v1.SpeculativeMergeResponseB\xb1\x01\n" +
-	"\x10com.gitdb.git.v1B\x0eOperationProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"\x10SpeculativeMerge\x12%.gitdb.git.v1.SpeculativeMergeRequest\x1a&.gitdb.git.v1.SpeculativeMergeResponseB\xac\x01\n" +
+	"\x10com.gitdb.git.v1B\x0eOperationProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_operation_proto_rawDescOnce sync.Once

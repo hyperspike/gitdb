@@ -1209,8 +1209,8 @@ const file_gitdb_git_v1_diff_proto_rawDesc = "" +
 	"\vCompareDiff\x12 .gitdb.git.v1.CompareDiffRequest\x1a!.gitdb.git.v1.CompareDiffResponse0\x01\x12L\n" +
 	"\tDiffStats\x12\x1e.gitdb.git.v1.DiffStatsRequest\x1a\x1f.gitdb.git.v1.DiffStatsResponse\x12I\n" +
 	"\bFileList\x12\x1d.gitdb.git.v1.FileListRequest\x1a\x1e.gitdb.git.v1.FileListResponse\x12K\n" +
-	"\bRawPatch\x12\x1d.gitdb.git.v1.RawPatchRequest\x1a\x1e.gitdb.git.v1.RawPatchResponse0\x01B\xac\x01\n" +
-	"\x10com.gitdb.git.v1B\tDiffProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"\bRawPatch\x12\x1d.gitdb.git.v1.RawPatchRequest\x1a\x1e.gitdb.git.v1.RawPatchResponse0\x01B\xa7\x01\n" +
+	"\x10com.gitdb.git.v1B\tDiffProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_diff_proto_rawDescOnce sync.Once

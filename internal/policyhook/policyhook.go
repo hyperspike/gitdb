@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
-	hookv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/hook/v1"
+	hookv1 "github.com/hyperspike/gitdb/api/gen/gitdb/hook/v1"
 )
 
 // chunkSize is the most object content sent in one message.

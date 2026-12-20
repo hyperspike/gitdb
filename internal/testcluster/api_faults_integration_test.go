@@ -10,8 +10,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/failpoint"
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 

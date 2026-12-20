@@ -622,8 +622,8 @@ const file_gitdb_git_v1_common_proto_rawDesc = "" +
 	"\x12OBJECT_TYPE_COMMIT\x10\x01\x12\x14\n" +
 	"\x10OBJECT_TYPE_TREE\x10\x02\x12\x14\n" +
 	"\x10OBJECT_TYPE_BLOB\x10\x03\x12\x13\n" +
-	"\x0fOBJECT_TYPE_TAG\x10\x04B\xae\x01\n" +
-	"\x10com.gitdb.git.v1B\vCommonProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"\x0fOBJECT_TYPE_TAG\x10\x04B\xa9\x01\n" +
+	"\x10com.gitdb.git.v1B\vCommonProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_common_proto_rawDescOnce sync.Once

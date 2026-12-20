@@ -12,8 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/auth"
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 )
 
 // The ref event stream (M5.E1) reads ref_log, the outbox, after a consumer's cursor.

@@ -1,13 +1,19 @@
 version: v2
+# The public contract (git, authz, hook) is generated into the api module
+# (github.com/hyperspike/gitdb/api), which a forge imports with only grpc and protobuf as
+# dependencies. The node protocol is gitdb's own and stays under internal/gen.
 managed:
   enabled: true
   override:
     - file_option: go_package_prefix
+      value: github.com/hyperspike/gitdb/api/gen
+    - file_option: go_package_prefix
+      path: gitdb/node
       value: github.com/hyperspike/gitdb/internal/gen
 plugins:
   - local: ["go", "tool", "-modfile=tools/go.mod", "protoc-gen-go"]
-    out: internal/gen
-    opt: paths=source_relative
+    out: .
+    opt: module=github.com/hyperspike/gitdb
   - local: ["go", "tool", "-modfile=tools/go.mod", "protoc-gen-go-grpc"]
-    out: internal/gen
-    opt: paths=source_relative
+    out: .
+    opt: module=github.com/hyperspike/gitdb

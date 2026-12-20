@@ -761,8 +761,8 @@ const file_gitdb_git_v1_ref_proto_rawDesc = "" +
 	"\x11FindDefaultBranch\x12&.gitdb.git.v1.FindDefaultBranchRequest\x1a'.gitdb.git.v1.FindDefaultBranchResponse\x12L\n" +
 	"\tRefExists\x12\x1e.gitdb.git.v1.RefExistsRequest\x1a\x1f.gitdb.git.v1.RefExistsResponse\x12O\n" +
 	"\n" +
-	"UpdateRefs\x12\x1f.gitdb.git.v1.UpdateRefsRequest\x1a .gitdb.git.v1.UpdateRefsResponseB\xab\x01\n" +
-	"\x10com.gitdb.git.v1B\bRefProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"UpdateRefs\x12\x1f.gitdb.git.v1.UpdateRefsRequest\x1a .gitdb.git.v1.UpdateRefsResponseB\xa6\x01\n" +
+	"\x10com.gitdb.git.v1B\bRefProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_ref_proto_rawDescOnce sync.Once

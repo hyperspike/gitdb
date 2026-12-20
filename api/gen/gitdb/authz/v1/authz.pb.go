@@ -452,9 +452,9 @@ const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\bOP_ADMIN\x10\x052\xa4\x01\n" +
 	"\x14AuthzProviderService\x12D\n" +
 	"\x05Check\x12\x1c.gitdb.authz.v1.CheckRequest\x1a\x1d.gitdb.authz.v1.CheckResponse\x12F\n" +
-	"\x05Watch\x12\x1c.gitdb.authz.v1.WatchRequest\x1a\x1d.gitdb.authz.v1.WatchResponse0\x01B\xbb\x01\n" +
+	"\x05Watch\x12\x1c.gitdb.authz.v1.WatchRequest\x1a\x1d.gitdb.authz.v1.WatchResponse0\x01B\xb6\x01\n" +
 	"\x12com.gitdb.authz.v1B\n" +
-	"AuthzProtoP\x01Z?github.com/hyperspike/gitdb/internal/gen/gitdb/authz/v1;authzv1\xa2\x02\x03GAX\xaa\x02\x0eGitdb.Authz.V1\xca\x02\x0eGitdb\\Authz\\V1\xe2\x02\x1aGitdb\\Authz\\V1\\GPBMetadata\xea\x02\x10Gitdb::Authz::V1b\x06proto3"
+	"AuthzProtoP\x01Z:github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1;authzv1\xa2\x02\x03GAX\xaa\x02\x0eGitdb.Authz.V1\xca\x02\x0eGitdb\\Authz\\V1\xe2\x02\x1aGitdb\\Authz\\V1\\GPBMetadata\xea\x02\x10Gitdb::Authz::V1b\x06proto3"
 
 var (
 	file_gitdb_authz_v1_authz_proto_rawDescOnce sync.Once

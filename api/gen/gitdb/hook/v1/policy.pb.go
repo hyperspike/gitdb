@@ -857,8 +857,8 @@ const file_gitdb_hook_v1_policy_proto_rawDesc = "" +
 	"\bref_name\x18\x01 \x01(\tR\arefName\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage2[\n" +
 	"\x11PolicyHookService\x12F\n" +
-	"\x05Check\x12\x1b.gitdb.hook.v1.CheckRequest\x1a\x1c.gitdb.hook.v1.CheckResponse(\x010\x01B\xb5\x01\n" +
-	"\x11com.gitdb.hook.v1B\vPolicyProtoP\x01Z=github.com/hyperspike/gitdb/internal/gen/gitdb/hook/v1;hookv1\xa2\x02\x03GHX\xaa\x02\rGitdb.Hook.V1\xca\x02\rGitdb\\Hook\\V1\xe2\x02\x19Gitdb\\Hook\\V1\\GPBMetadata\xea\x02\x0fGitdb::Hook::V1b\x06proto3"
+	"\x05Check\x12\x1b.gitdb.hook.v1.CheckRequest\x1a\x1c.gitdb.hook.v1.CheckResponse(\x010\x01B\xb0\x01\n" +
+	"\x11com.gitdb.hook.v1B\vPolicyProtoP\x01Z8github.com/hyperspike/gitdb/api/gen/gitdb/hook/v1;hookv1\xa2\x02\x03GHX\xaa\x02\rGitdb.Hook.V1\xca\x02\rGitdb\\Hook\\V1\xe2\x02\x19Gitdb\\Hook\\V1\\GPBMetadata\xea\x02\x0fGitdb::Hook::V1b\x06proto3"
 
 var (
 	file_gitdb_hook_v1_policy_proto_rawDescOnce sync.Once

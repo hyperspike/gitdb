@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 )
 
 func bearer(ctx context.Context, token string) context.Context {

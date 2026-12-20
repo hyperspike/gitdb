@@ -14,8 +14,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/failpoint"
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
 	"github.com/hyperspike/gitdb/internal/transport"
 )

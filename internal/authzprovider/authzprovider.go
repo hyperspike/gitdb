@@ -23,7 +23,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
-	authzv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/authz/v1"
+	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 )
 
 // Op is an operation the provider decides.

@@ -11,12 +11,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
+	"github.com/hyperspike/gitdb/api/client"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/store"
 )
 
 func actingAs(ctx context.Context, user string) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, "gitdb-acting-for", user)
+	return client.ActingFor(ctx, user)
 }
 
 // M5.A3: a service with act_as calls the public API for a user. It gets the lesser of the
@@ -96,7 +97,7 @@ func TestActingFor(t *testing.T) {
 	// Refused outright: an unknown or disabled user, two names, and no credentials.
 	code(t, create(actingAs(forgeCtx, "nobody"), "refs/heads/n1"), codes.PermissionDenied)
 	code(t, create(actingAs(forgeCtx, "dora"), "refs/heads/d1"), codes.PermissionDenied)
-	code(t, create(actingAs(actingAs(forgeCtx, "alice"), "rita"), "refs/heads/x1"), codes.InvalidArgument)
+	code(t, create(metadata.AppendToOutgoingContext(forgeCtx, client.ActingForHeader, "alice", client.ActingForHeader, "rita"), "refs/heads/x1"), codes.InvalidArgument)
 	code(t, create(actingAs(tctx(t), "alice"), "refs/heads/x2"), codes.Unauthenticated)
 
 	// act_as off again: refused.

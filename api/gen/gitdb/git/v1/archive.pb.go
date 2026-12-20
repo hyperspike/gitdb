@@ -243,8 +243,8 @@ const file_gitdb_git_v1_archive_proto_rawDesc = "" +
 	"\x12ARCHIVE_FORMAT_ZIP\x10\x032c\n" +
 	"\x0eArchiveService\x12Q\n" +
 	"\n" +
-	"GetArchive\x12\x1f.gitdb.git.v1.GetArchiveRequest\x1a .gitdb.git.v1.GetArchiveResponse0\x01B\xaf\x01\n" +
-	"\x10com.gitdb.git.v1B\fArchiveProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"GetArchive\x12\x1f.gitdb.git.v1.GetArchiveRequest\x1a .gitdb.git.v1.GetArchiveResponse0\x01B\xaa\x01\n" +
+	"\x10com.gitdb.git.v1B\fArchiveProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_archive_proto_rawDescOnce sync.Once

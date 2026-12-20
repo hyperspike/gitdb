@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	authzv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/authz/v1"
+	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 )
 
 type fixture struct {

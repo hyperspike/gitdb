@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 )
 
 type repositoryServer struct {

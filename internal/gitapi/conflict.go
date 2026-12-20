@@ -3,7 +3,7 @@ package gitapi
 import (
 	"context"
 
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 )
 
 // ConflictService (M5.W4): merge-tree --write-tree in a scratch quarantine, so a check

@@ -14,9 +14,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
+	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/authzprovider"
-	authzv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/authz/v1"
-	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 )
 
 // forge is a fake AuthzProvider: a level per principal, main and release protected against

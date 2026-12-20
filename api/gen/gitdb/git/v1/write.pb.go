@@ -235,9 +235,9 @@ const file_gitdb_git_v1_write_proto_rawDesc = "" +
 	"\n" +
 	"old_target\x18\x02 \x01(\tR\toldTarget\x12\x1d\n" +
 	"\n" +
-	"new_target\x18\x03 \x01(\tR\tnewTargetB\xad\x01\n" +
+	"new_target\x18\x03 \x01(\tR\tnewTargetB\xa8\x01\n" +
 	"\x10com.gitdb.git.v1B\n" +
-	"WriteProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
+	"WriteProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
 	file_gitdb_git_v1_write_proto_rawDescOnce sync.Once

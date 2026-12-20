@@ -8,7 +8,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	hookv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/hook/v1"
+	hookv1 "github.com/hyperspike/gitdb/api/gen/gitdb/hook/v1"
 )
 
 // Handler is a policy hook written in Go. Check returns the rejections, none to accept. An

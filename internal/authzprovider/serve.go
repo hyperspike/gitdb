@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	authzv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/authz/v1"
+	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 )
 
 // Handler decides requests, for a provider written in Go (and for tests): the forge's side.
