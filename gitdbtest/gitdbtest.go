@@ -193,10 +193,15 @@ func (g *GitDB) Push(t testing.TB, repo, branch string, files map[string]string)
 		t.Fatalf("gitdbtest: git: %v", err)
 	}
 	git := func(args ...string) (string, error) {
-		var out bytes.Buffer
+		// Separate buffers: gitexec tees stderr, so one shared buffer would be written by two
+		// copy goroutines at once.
+		var out, errb bytes.Buffer
 		full := append([]string{"-c", "core.askPass=false", "-c", "credential.helper=",
 			"-c", "user.name=gitdbtest", "-c", "user.email=gitdbtest@example.com"}, args...)
-		err := runner.Run(ctx, gitexec.Cmd{Dir: dir, Args: full, Stdout: &out, Stderr: &out})
+		err := runner.Run(ctx, gitexec.Cmd{Dir: dir, Args: full, Stdout: &out, Stderr: &errb})
+		if err != nil {
+			out.Write(errb.Bytes())
+		}
 		return string(bytes.TrimSpace(out.Bytes())), err
 	}
 	must := func(args ...string) string {
