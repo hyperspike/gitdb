@@ -105,8 +105,18 @@ type CheckRequest struct {
 	Ref string `protobuf:"bytes,8,opt,name=ref,proto3" json:"ref,omitempty"`
 	// acting_for_principal_id is the user a service acts for (M5.A3); 0 when none.
 	ActingForPrincipalId int64 `protobuf:"varint,9,opt,name=acting_for_principal_id,json=actingForPrincipalId,proto3" json:"acting_for_principal_id,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// principal_name is the principal's gitdb login (a user's name, or org/name for a service
+	// account); empty for an anonymous caller, or when the router couldn't read it. A name may
+	// change (erasure renames a principal): key decisions on principal_id.
+	PrincipalName string `protobuf:"bytes,10,opt,name=principal_name,json=principalName,proto3" json:"principal_name,omitempty"`
+	// subject is the sub claim of the JWT the caller presented, for auth_method issuer_token
+	// (the forge's own subject for its user, M5.A2) and federated (such as a SPIFFE ID); empty
+	// otherwise. Answers are cached per subject.
+	Subject string `protobuf:"bytes,11,opt,name=subject,proto3" json:"subject,omitempty"`
+	// acting_for_principal_name is the acting-for user's login, as the caller named it.
+	ActingForPrincipalName string `protobuf:"bytes,12,opt,name=acting_for_principal_name,json=actingForPrincipalName,proto3" json:"acting_for_principal_name,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *CheckRequest) Reset() {
@@ -200,6 +210,27 @@ func (x *CheckRequest) GetActingForPrincipalId() int64 {
 		return x.ActingForPrincipalId
 	}
 	return 0
+}
+
+func (x *CheckRequest) GetPrincipalName() string {
+	if x != nil {
+		return x.PrincipalName
+	}
+	return ""
+}
+
+func (x *CheckRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *CheckRequest) GetActingForPrincipalName() string {
+	if x != nil {
+		return x.ActingForPrincipalName
+	}
+	return ""
 }
 
 type CheckResponse struct {
@@ -419,7 +450,7 @@ var File_gitdb_authz_v1_authz_proto protoreflect.FileDescriptor
 
 const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\n" +
-	"\x1agitdb/authz/v1/authz.proto\x12\x0egitdb.authz.v1\x1a\x1egoogle/protobuf/duration.proto\"\xc9\x02\n" +
+	"\x1agitdb/authz/v1/authz.proto\x12\x0egitdb.authz.v1\x1a\x1egoogle/protobuf/duration.proto\"\xc5\x03\n" +
 	"\fCheckRequest\x12!\n" +
 	"\fprincipal_id\x18\x01 \x01(\x03R\vprincipalId\x12#\n" +
 	"\rcredential_id\x18\x02 \x01(\x03R\fcredentialId\x12\x1f\n" +
@@ -430,7 +461,11 @@ const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\x0frepository_path\x18\x06 \x01(\tR\x0erepositoryPath\x12\"\n" +
 	"\x02op\x18\a \x01(\x0e2\x12.gitdb.authz.v1.OpR\x02op\x12\x10\n" +
 	"\x03ref\x18\b \x01(\tR\x03ref\x125\n" +
-	"\x17acting_for_principal_id\x18\t \x01(\x03R\x14actingForPrincipalId\"j\n" +
+	"\x17acting_for_principal_id\x18\t \x01(\x03R\x14actingForPrincipalId\x12%\n" +
+	"\x0eprincipal_name\x18\n" +
+	" \x01(\tR\rprincipalName\x12\x18\n" +
+	"\asubject\x18\v \x01(\tR\asubject\x129\n" +
+	"\x19acting_for_principal_name\x18\f \x01(\tR\x16actingForPrincipalName\"j\n" +
 	"\rCheckResponse\x12\x14\n" +
 	"\x05allow\x18\x01 \x01(\bR\x05allow\x12+\n" +
 	"\x03ttl\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x16\n" +

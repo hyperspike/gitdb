@@ -328,11 +328,17 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 			authzEvents.Inc()
 			rt.authn.Invalidate(ev)
 			rt.authz.Invalidate(ev)
+			if rt.provider != nil && ev.Table == "principals" {
+				rt.provider.ForgetName(ev.Principal)
+			}
 		},
 		OnConnect: func() {
 			authzConnects.Inc()
 			rt.authn.Flush()
 			rt.authz.Flush()
+			if rt.provider != nil {
+				rt.provider.ForgetName(0)
+			}
 		},
 	}
 	g.Go(func() error { return listener.Run(failpoint.WithScope(gctx, instance)) })
@@ -538,7 +544,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		ClockSkew: cfg.ClockSkew.D(), MaxTTL: cfg.FederatedTokenMaxTTL.D(),
 	})
 	authz := auth.NewAuthorizer(as, cfg.AuthzCacheTTL.D(), d.Clock)
-	provider, err := dialAuthzProvider(cfg, d)
+	provider, err := dialAuthzProvider(cfg, d, as.PrincipalName)
 	if err != nil {
 		return frontDoor{}, err
 	}
@@ -571,7 +577,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 
 // dialAuthzProvider connects to the configured AuthzProvider (M5.A1), or returns nil. Plaintext
 // is allowed only over a unix socket: authorization answers must not be forgeable on the wire.
-func dialAuthzProvider(cfg config.Router, d RouterDeps) (*authzprovider.Client, error) {
+func dialAuthzProvider(cfg config.Router, d RouterDeps, names func(context.Context, int64) (string, error)) (*authzprovider.Client, error) {
 	if cfg.AuthzProviderAddr == "" {
 		return nil, nil
 	}
@@ -586,7 +592,7 @@ func dialAuthzProvider(cfg config.Router, d RouterDeps) (*authzprovider.Client, 
 		return nil, fmt.Errorf("authz provider %q: set authz_provider_ca_file, or use a unix socket", cfg.AuthzProviderAddr)
 	}
 	c, err := authzprovider.Dial(cfg.AuthzProviderAddr, tls, authzprovider.Options{
-		Timeout: cfg.AuthzProviderTimeout.D(), MaxTTL: cfg.AuthzProviderMaxTTL.D(), Clock: d.Clock, Log: d.Log})
+		Timeout: cfg.AuthzProviderTimeout.D(), MaxTTL: cfg.AuthzProviderMaxTTL.D(), Clock: d.Clock, Log: d.Log, Names: names})
 	if err != nil {
 		return nil, err
 	}

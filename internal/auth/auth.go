@@ -61,6 +61,11 @@ type Principal struct {
 	// ActingFor is the user a service acts for on a public API call (M5.A3), 0 when none.
 	// The call is authorized as both, and the user is recorded next to the principal.
 	ActingFor int64
+	// ActingForName is that user's login, as the call named them.
+	ActingForName string
+	// Subject is the sub claim of the JWT presented (issuer_token, federated), for an
+	// AuthzProvider to map; empty for other credentials.
+	Subject string
 }
 
 // Store is what auth reads from PostgreSQL.

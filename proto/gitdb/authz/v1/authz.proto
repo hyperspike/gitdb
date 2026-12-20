@@ -55,6 +55,16 @@ message CheckRequest {
   string ref = 8;
   // acting_for_principal_id is the user a service acts for (M5.A3); 0 when none.
   int64 acting_for_principal_id = 9;
+  // principal_name is the principal's gitdb login (a user's name, or org/name for a service
+  // account); empty for an anonymous caller, or when the router couldn't read it. A name may
+  // change (erasure renames a principal): key decisions on principal_id.
+  string principal_name = 10;
+  // subject is the sub claim of the JWT the caller presented, for auth_method issuer_token
+  // (the forge's own subject for its user, M5.A2) and federated (such as a SPIFFE ID); empty
+  // otherwise. Answers are cached per subject.
+  string subject = 11;
+  // acting_for_principal_name is the acting-for user's login, as the caller named it.
+  string acting_for_principal_name = 12;
 }
 
 message CheckResponse {

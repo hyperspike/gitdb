@@ -308,6 +308,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 *As built (A1), 2026-12-20:*
 - **Service.** `gitdb.authz.v1.AuthzProviderService` (`proto/gitdb/authz/v1/authz.proto`) has `Check` and `Watch`.
   - `Check` takes the principal, credential, auth method, org, repo id and path, op (`READ`, `WRITE`, `FORCE_PUSH`, `DELETE_REF`, `ADMIN`), ref, and the acting-for principal, which is reserved for A3. It returns allow, a TTL and a reason.
+  - Since 2026-12-20 it also carries `principal_name` (the login), `subject` (the presented JWT's `sub`, for `issuer_token` and `federated`, such as a SPIFFE ID) and `acting_for_principal_name`. The router reads the login through `gitdb.principal_name` (migration 0032) only when it asks the provider, and caches it for `authz_provider_max_ttl`. It forgets the login on a `principals` NOTIFY, since erasure renames. A lookup that fails sends no name rather than failing the call. Cached answers are keyed by subject too, since several subjects can map to one service account. Decide by `principal_id`; the names help the forge map.
   - `Watch` streams invalidations by principal, repo or org, or all at once. On every (re)connect the router clears its whole cache, since events may have been missed. A watcher that falls behind has its stream ended, so it never misses one silently.
   - The Go client and a server helper for providers written in Go are in `internal/authzprovider`.
 - **Config.**

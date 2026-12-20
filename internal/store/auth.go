@@ -144,6 +144,13 @@ func (s AuthStore) IssuerTokenUser(ctx context.Context, issuer int64, subject, u
 	return id, true, nil
 }
 
+// PrincipalName is the login of principal id, for an AuthzProvider's CheckRequest.
+func (s AuthStore) PrincipalName(ctx context.Context, id int64) (string, error) {
+	var name string
+	err := s.Pool.QueryRow(ctx, `SELECT coalesce(gitdb.principal_name($1), '')`, id).Scan(&name)
+	return name, err
+}
+
 // TrustPolicies implements auth.FederationStore.
 func (s AuthStore) TrustPolicies(ctx context.Context, issuer int64) ([]auth.TrustPolicy, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT policy_id, claims, principal_id, scope FROM gitdb.lookup_trust_policies($1)`, issuer)

@@ -293,7 +293,7 @@ func (r *Router) actingFor(ctx context.Context, p *auth.Principal) (*auth.Princi
 		return nil, r.apiInternal(ctx, "acting for", err)
 	}
 	cp := *p
-	cp.ActingFor = id
+	cp.ActingFor, cp.ActingForName = id, vals[0]
 	return &cp, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/gitdbtest"
+	"github.com/hyperspike/gitdb/internal/oidctest"
 )
 
 // The forge's view: its own PostgreSQL container (as Hagane runs one), gitdb started on it,
@@ -104,11 +106,25 @@ type provider struct {
 	mu      sync.Mutex
 	levels  map[int64]authzv1.Op
 	watches chan *authzv1.Invalidation
+	seen    []*authzv1.CheckRequest
+}
+
+// last is the newest request matching ok.
+func (p *provider) last(ok func(*authzv1.CheckRequest) bool) *authzv1.CheckRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := len(p.seen) - 1; i >= 0; i-- {
+		if ok(p.seen[i]) {
+			return p.seen[i]
+		}
+	}
+	return nil
 }
 
 func (p *provider) Check(_ context.Context, r *authzv1.CheckRequest) (*authzv1.CheckResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.seen = append(p.seen, r)
 	lvl := p.levels[r.GetPrincipalId()]
 	allow := r.GetOp() <= lvl || (lvl >= authzv1.Op_OP_WRITE && r.GetOp() == authzv1.Op_OP_FORCE_PUSH) ||
 		(lvl >= authzv1.Op_OP_WRITE && r.GetOp() == authzv1.Op_OP_DELETE_REF)
@@ -175,6 +191,38 @@ func TestAuthzProvider(t *testing.T) {
 	}
 	if err := upd(); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("write the forge refused: %v", err)
+	}
+	// The provider sees alice's login with her id.
+	if r := p.last(func(r *authzv1.CheckRequest) bool { return r.GetPrincipalId() == aliceID }); r.GetPrincipalName() != "alice" ||
+		r.GetAuthMethod() != "token" || r.GetSubject() != "" {
+		t.Fatalf("alice's CheckRequest: %v", r)
+	}
+
+	// The forge acting for alice: its own login, and hers as the acting-for name.
+	if _, err := g.Client(t, g.ForgeToken).Ref.FindBranch(client.ActingFor(context.Background(), "alice"),
+		&gitv1.FindBranchRequest{Header: byPath, Name: "main"}); err != nil {
+		t.Fatalf("forge acting for alice: %v", err)
+	}
+	if r := p.last(func(r *authzv1.CheckRequest) bool { return r.GetActingForPrincipalId() == aliceID }); r.GetPrincipalName() != g.Forge ||
+		r.GetActingForPrincipalName() != "alice" || r.GetPrincipalId() != g.ForgeID {
+		t.Fatalf("acting-for CheckRequest: %v", r)
+	}
+
+	// A forge-issued token: the provider gets its subject.
+	idp := oidctest.New(t)
+	var iss struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(g.Admin(t, "issuer", "add", "--oidc", idp.Issuer(), "--audience", "gitdb", "--user-tokens")), &iss); err != nil {
+		t.Fatal(err)
+	}
+	g.Admin(t, "identity", "link", "alice", "--issuer", strconv.FormatInt(iss.ID, 10), "--subject", "u-1")
+	if _, err := g.LsRemote(t, idp.Token(map[string]any{"aud": "gitdb", "sub": "u-1"}), "acme/api"); err != nil {
+		t.Fatalf("ls-remote with alice's forge token: %v", err)
+	}
+	if r := p.last(func(r *authzv1.CheckRequest) bool { return r.GetSubject() == "u-1" }); r.GetPrincipalId() != aliceID ||
+		r.GetPrincipalName() != "alice" || r.GetAuthMethod() != "issuer_token" {
+		t.Fatalf("issuer-token CheckRequest: %v", r)
 	}
 	// Over git as alice: reads work, pushes are refused.
 	if _, err := g.LsRemote(t, alice, "acme/api"); err != nil {

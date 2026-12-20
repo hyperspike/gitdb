@@ -28,6 +28,7 @@ func providerRequest(repo Repo, p *auth.Principal, op authzprovider.Op, ref stri
 	r := authzprovider.Request{Org: repo.Org, Repo: int64(repo.ID), RepoPath: repo.Path, Op: op, Ref: ref}
 	if p != nil {
 		r.Principal, r.Credential, r.AuthMethod, r.ActingFor = p.ID, p.CredentialID, p.Method, p.ActingFor
+		r.Subject, r.ActingForName = p.Subject, p.ActingForName
 	}
 	return r
 }

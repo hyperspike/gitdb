@@ -134,3 +134,62 @@ func TestWatchInvalidates(t *testing.T) {
 		t.Fatalf("an unrelated answer was dropped (%d calls, was %d): %v", f.calls.Load(), before, err)
 	}
 }
+
+// The provider sees the principal's login (looked up once, through Names, and forgotten on
+// ForgetName), the JWT subject and the acting-for login; answers are cached per subject.
+func TestNamesAndSubject(t *testing.T) {
+	var got []Request
+	var lookups atomic.Int64
+	lis := bufconn.Listen(1 << 20)
+	g := grpc.NewServer()
+	Register(g, HandlerFunc(func(_ context.Context, r Request) (Decision, time.Duration, error) {
+		got = append(got, r)
+		return Decision{Allow: true}, time.Hour, nil
+	}))
+	go func() { _ = g.Serve(lis) }()
+	t.Cleanup(g.Stop)
+	conn, err := grpc.NewClient("passthrough:///bufnet", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(conn, Options{Clock: clockwork.NewFakeClock(), MaxTTL: time.Minute,
+		Names: func(_ context.Context, id int64) (string, error) {
+			lookups.Add(1)
+			if id == 1 {
+				return "forge/hagane", nil
+			}
+			return "", errors.New("no such principal")
+		}})
+	t.Cleanup(func() { _ = c.Close() })
+	ctx := context.Background()
+
+	r := Request{Principal: 1, Org: 2, Repo: 3, Op: Read, Subject: "spiffe://h/forge", ActingFor: 7, ActingForName: "alice"}
+	for range 2 {
+		if _, err := c.Check(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r2 := r
+	r2.Subject = "spiffe://h/agent"
+	if _, err := c.Check(ctx, r2); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("provider asked %d times, want 2 (one per subject)", len(got))
+	}
+	if g := got[0]; g.PrincipalName != "forge/hagane" || g.Subject != "spiffe://h/forge" || g.ActingForName != "alice" {
+		t.Fatalf("first request: %+v", g)
+	}
+	if got[1].Subject != "spiffe://h/agent" || lookups.Load() != 1 {
+		t.Fatalf("second: %+v, %d lookups", got[1], lookups.Load())
+	}
+	c.ForgetName(1)
+	if _, err := c.Fresh(ctx, r); err != nil || lookups.Load() != 2 {
+		t.Fatalf("after ForgetName: %v, %d lookups", err, lookups.Load())
+	}
+	// A failed lookup sends no name rather than failing the call.
+	if _, err := c.Fresh(ctx, Request{Principal: 9, Op: Read}); err != nil || got[len(got)-1].PrincipalName != "" {
+		t.Fatalf("failed lookup: %v %+v", err, got[len(got)-1])
+	}
+}

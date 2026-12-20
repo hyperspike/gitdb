@@ -50,6 +50,12 @@ type Request struct {
 	Op                    Op
 	Ref                   string
 	ActingFor             int64
+	// Subject is the presented JWT's sub (issuer_token, federated); ActingForName the
+	// acting-for user's login. PrincipalName is the principal's login: a Client looks it up
+	// through Options.Names when it's empty.
+	PrincipalName string
+	Subject       string
+	ActingForName string
 }
 
 // Decision is the provider's answer.
@@ -61,7 +67,7 @@ type Decision struct {
 type key struct {
 	principal, credential, actingFor, org, repo int64
 	op                                          Op
-	ref                                         string
+	ref, subject                                string
 }
 
 type entry struct {
@@ -77,6 +83,9 @@ type Options struct {
 	MaxTTL time.Duration
 	Clock  clockwork.Clock
 	Log    *slog.Logger
+	// Names looks up a principal's login for CheckRequest.principal_name, only when the
+	// provider is asked; nil sends none. Answers are cached for MaxTTL.
+	Names func(ctx context.Context, principal int64) (string, error)
 }
 
 // Client checks with a provider, through a cache.
@@ -87,6 +96,7 @@ type Client struct {
 
 	mu    sync.Mutex
 	cache map[key]entry
+	names map[int64]nameEntry
 	// epoch counts invalidations: an answer asked for before one isn't cached after it.
 	epoch uint64
 
@@ -120,14 +130,15 @@ func New(conn *grpc.ClientConn, o Options) *Client {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Client{conn: conn, c: authzv1.NewAuthzProviderServiceClient(conn), o: o, cache: map[key]entry{}}
+	return &Client{conn: conn, c: authzv1.NewAuthzProviderServiceClient(conn), o: o, cache: map[key]entry{}, names: map[int64]nameEntry{}}
 }
 
 // Close closes the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
 func keyOf(r Request) key {
-	return key{principal: r.Principal, credential: r.Credential, actingFor: r.ActingFor, org: r.Org, repo: r.Repo, op: r.Op, ref: r.Ref}
+	return key{principal: r.Principal, credential: r.Credential, actingFor: r.ActingFor, org: r.Org, repo: r.Repo, op: r.Op, ref: r.Ref,
+		subject: r.Subject}
 }
 
 // Check decides r, from the cache when an answer there is still valid.
@@ -160,7 +171,8 @@ func (c *Client) ask(ctx context.Context, r Request, k key) (Decision, error) {
 	defer cancel()
 	resp, err := c.c.Check(ctx, &authzv1.CheckRequest{PrincipalId: r.Principal,
 		CredentialId: r.Credential, AuthMethod: r.AuthMethod, OrgId: r.Org, RepositoryId: r.Repo, RepositoryPath: r.RepoPath,
-		Op: r.Op, Ref: r.Ref, ActingForPrincipalId: r.ActingFor})
+		Op: r.Op, Ref: r.Ref, ActingForPrincipalId: r.ActingFor, PrincipalName: c.nameOf(ctx, r),
+		Subject: r.Subject, ActingForPrincipalName: r.ActingForName})
 	if err != nil {
 		c.Errors.Add(1)
 		c.o.Log.WarnContext(ctx, "authz provider unreachable", "op", r.Op.String(), "repo", r.Repo, "err", err)
@@ -186,6 +198,57 @@ func (c *Client) ask(ctx context.Context, r Request, k key) (Decision, error) {
 	return d, nil
 }
 
+type nameEntry struct {
+	name string
+	exp  time.Time
+}
+
+func (c *Client) nameOf(ctx context.Context, r Request) string {
+	if r.PrincipalName != "" {
+		return r.PrincipalName
+	}
+	return c.name(ctx, r.Principal)
+}
+
+// name is principal's login through Options.Names, cached for MaxTTL. A failed lookup sends
+// no name, and is logged: the provider decides by id, the name only helps it map.
+func (c *Client) name(ctx context.Context, principal int64) string {
+	if principal == 0 || c.o.Names == nil {
+		return ""
+	}
+	now := c.o.Clock.Now()
+	c.mu.Lock()
+	e, ok := c.names[principal]
+	c.mu.Unlock()
+	if ok && now.Before(e.exp) {
+		return e.name
+	}
+	n, err := c.o.Names(ctx, principal)
+	if err != nil {
+		c.o.Log.WarnContext(ctx, "authz provider: principal name lookup", "principal", principal, "err", err)
+		return ""
+	}
+	c.mu.Lock()
+	if len(c.names) >= 100000 {
+		clear(c.names)
+	}
+	c.names[principal] = nameEntry{name: n, exp: now.Add(c.o.MaxTTL)}
+	c.mu.Unlock()
+	return n
+}
+
+// ForgetName drops principal's cached login, or every one for 0: gitdb's own principals
+// NOTIFY, since an erasure renames a principal.
+func (c *Client) ForgetName(principal int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if principal == 0 {
+		clear(c.names)
+		return
+	}
+	delete(c.names, principal)
+}
+
 // Invalidate drops cached answers as inv says.
 func (c *Client) Invalidate(inv *authzv1.Invalidation) {
 	c.mu.Lock()
@@ -193,7 +256,11 @@ func (c *Client) Invalidate(inv *authzv1.Invalidation) {
 	c.epoch++
 	if inv.GetAll() {
 		clear(c.cache)
+		clear(c.names)
 		return
+	}
+	for _, p := range inv.GetPrincipalIds() {
+		delete(c.names, p)
 	}
 	in := func(xs []int64, x int64) bool {
 		for _, v := range xs {

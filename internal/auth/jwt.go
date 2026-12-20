@@ -171,7 +171,8 @@ func (a *Authenticator) authenticateJWT(ctx context.Context, raw string) (*Princ
 	exp := claims.expiry()
 	e = authEntry{exp: minTime(now.Add(a.ttl), exp)}
 	if match != nil {
-		e.p = &Principal{ID: match.Principal, Kind: "service", Method: "federated", Scope: match.Scope, ExpiresAt: exp}
+		sub, _ := claims["sub"].(string)
+		e.p = &Principal{ID: match.Principal, Kind: "service", Method: "federated", Scope: match.Scope, ExpiresAt: exp, Subject: sub}
 	}
 	if iss.UserTokens {
 		user, err := a.issuerTokenUser(ctx, iss, claims)
@@ -217,7 +218,7 @@ func (a *Authenticator) issuerTokenUser(ctx context.Context, iss *OIDCIssuer, c 
 	if err != nil || !ok {
 		return nil, err
 	}
-	return &Principal{ID: id, Kind: "user", Method: "issuer_token", Scope: scope}, nil
+	return &Principal{ID: id, Kind: "user", Method: "issuer_token", Scope: scope, Subject: sub}, nil
 }
 
 func minTime(a, b time.Time) time.Time {
