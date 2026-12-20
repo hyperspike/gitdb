@@ -316,6 +316,18 @@ func (z *Authorizer) Role(ctx context.Context, org, repo int64, publicRead bool,
 	return p.CapScope(repo, role), nil
 }
 
+// ScopedWithoutCredential reports a scope PostgreSQL can't see: a JWT's (a trust policy's, or a
+// user token's gitdb_scope) narrowing it as gitdb.actor_unscoped would refuse to administer
+// with (repos, ref patterns, or a max role below admin). The admin API refuses such callers,
+// since its definer functions only see credential rows' scopes.
+func (p *Principal) ScopedWithoutCredential() bool {
+	if p == nil || p.CredentialID != 0 {
+		return false
+	}
+	s := p.Scope
+	return len(s.Repos) > 0 || len(s.RefPatterns) > 0 || (s.MaxRole != "" && ParseRole(s.MaxRole) < Admin)
+}
+
 // CapScope narrows role by the principal's scope when PostgreSQL couldn't: a principal with no
 // credentials row (a federated JWT's trust policy) carries its scope here. A credential's scope
 // is applied by gitdb_effective_role itself.

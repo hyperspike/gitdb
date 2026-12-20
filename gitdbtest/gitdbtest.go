@@ -131,9 +131,7 @@ func Start(t testing.TB, o Options) *GitDB {
 	g.admin.run(t, "org", "create", o.ForgeOrg)
 	g.admin.run(t, "service-account", "create", o.ForgeOrg, o.ForgeAccount)
 	g.admin.run(t, "service-account", "act-as", o.ForgeOrg, o.ForgeAccount, "on")
-	if _, err := c.DB.Super.Exec(ctx, `UPDATE principals SET is_site_admin = true WHERE name = $1 AND kind = 'service'`, g.Forge); err != nil {
-		t.Fatalf("gitdbtest: make the forge a site admin: %v", err)
-	}
+	g.admin.run(t, "service-account", "site-admin", o.ForgeOrg, o.ForgeAccount, "on")
 	var tok struct {
 		Token string `json:"token"`
 	}

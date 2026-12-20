@@ -126,6 +126,11 @@ func (s AdminStore) SetActAs(ctx context.Context, actor *auth.Principal, name st
 	return s.scalar(ctx, `SELECT gitdb.admin_set_act_as($1, $2, $3, $4)`, actor.ID, cred(actor), name, enabled)
 }
 
+// SetServiceSiteAdmin implements adminapi.Store.
+func (s AdminStore) SetServiceSiteAdmin(ctx context.Context, actor *auth.Principal, name string, enabled bool) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_set_service_site_admin($1, $2, $3, $4)`, actor.ID, cred(actor), name, enabled)
+}
+
 // CreateToken implements adminapi.Store.
 func (s AdminStore) CreateToken(ctx context.Context, actor *auth.Principal, principal int64, lookup []byte, expires time.Time, scope json.RawMessage, desc string) (int64, error) {
 	return s.scalar(ctx, `SELECT gitdb.admin_create_token($1, $2, $3, $4, $5, $6, $7)`,

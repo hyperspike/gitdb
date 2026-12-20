@@ -32,6 +32,9 @@ func (g *GRPC) actor(ctx context.Context) (context.Context, *auth.Principal, err
 	if p == nil {
 		return ctx, nil, status.Error(codes.Unauthenticated, "authentication required")
 	}
+	if p.ScopedWithoutCredential() {
+		return ctx, nil, status.Error(codes.PermissionDenied, "a scoped credential cannot administer")
+	}
 	return ctx, p, nil
 }
 
