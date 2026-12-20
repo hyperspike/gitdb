@@ -1,0 +1,199 @@
+package adminapi
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/placement"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// The org, repo and user operations, shared by the REST handlers and the gRPC AdminService
+// (grpc.go). Permissions are checked in PostgreSQL, by the admin functions the store calls.
+
+// ListOrgs lists the orgs actor can see.
+func (a *API) ListOrgs(ctx context.Context, actor *auth.Principal) ([]Org, error) {
+	orgs, err := a.cfg.Store.ListOrgs(ctx, actor)
+	if orgs == nil {
+		orgs = []Org{}
+	}
+	return orgs, err
+}
+
+// GetOrg returns org name if actor can see it (ListOrgs would list it), or ErrNotFound.
+func (a *API) GetOrg(ctx context.Context, actor *auth.Principal, name string) (Org, error) {
+	orgs, err := a.ListOrgs(ctx, actor)
+	if err != nil {
+		return Org{}, err
+	}
+	for _, o := range orgs {
+		if o.Name == name {
+			return o, nil
+		}
+	}
+	return Org{}, fmt.Errorf("%w: no org %q", ErrNotFound, name)
+}
+
+// CreateOrg creates an org with the default protection level for its repos (standard when
+// empty). Site admins only.
+func (a *API) CreateOrg(ctx context.Context, actor *auth.Principal, name, level string) (Org, error) {
+	if err := checkName("org", name); err != nil {
+		return Org{}, err
+	}
+	if level == "" {
+		level = "standard"
+	}
+	if !slices.Contains([]string{"standard", "restricted", "regulated"}, level) {
+		return Org{}, bad("unknown protection level %q", level)
+	}
+	id, err := a.cfg.Store.CreateOrg(ctx, actor, name, level)
+	if err != nil {
+		return Org{}, err
+	}
+	return Org{ID: id, Name: name, DefaultProtectionLevel: level}, nil
+}
+
+// CreateUser creates a user. Site admins only.
+func (a *API) CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (User, error) {
+	if err := checkName("user", name); err != nil {
+		return User{}, err
+	}
+	id, err := a.cfg.Store.CreateUser(ctx, actor, name, siteAdmin)
+	if err != nil {
+		return User{}, err
+	}
+	return User{ID: id, Name: name, SiteAdmin: siteAdmin}, nil
+}
+
+// GetUser looks a user up by login. Site admins only.
+func (a *API) GetUser(ctx context.Context, actor *auth.Principal, name string) (User, error) {
+	return a.cfg.Store.GetUser(ctx, actor, name)
+}
+
+// ListRepos lists the repos of org actor can see.
+func (a *API) ListRepos(ctx context.Context, actor *auth.Principal, org string) ([]Repo, error) {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := a.cfg.Store.ListRepos(ctx, actor, o.ID)
+	if repos == nil {
+		repos = []Repo{}
+	}
+	return repos, err
+}
+
+// CreateRepo allocates the replica set (replication_factor active nodes with a fresh heartbeat,
+// spread over zones and hosts, then by free space: design §7, "Placement"), writes the repo and
+// replicas rows, then creates the repo on each node. If any node fails, the repo is deleted
+// again (ErrNoNodes) and the caller may retry.
+func (a *API) CreateRepo(ctx context.Context, actor *auth.Principal, org, name string, public bool) (Repo, error) {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return Repo{}, err
+	}
+	if err := checkName("repo", name); err != nil {
+		return Repo{}, err
+	}
+	nodes, err := a.liveNodes(ctx)
+	if err != nil {
+		return Repo{}, err
+	}
+	if len(nodes) < a.cfg.Replication {
+		return Repo{}, fmt.Errorf("%w: %d live, %d needed", ErrNoNodes, len(nodes), a.cfg.Replication)
+	}
+	cands := make([]placement.Node, len(nodes))
+	for i, n := range nodes {
+		cands[i] = n.Placement()
+	}
+	picked := placement.Pick(cands, nil, a.cfg.Replication)
+	chosen := make([]transport.NodeID, len(picked))
+	for i, n := range picked {
+		chosen[i] = transport.NodeID(n.ID)
+	}
+	path := o.Name + "/" + name
+	id, err := a.cfg.Store.CreateRepo(ctx, actor, o.ID, path, public, chosen)
+	if err != nil {
+		return Repo{}, err
+	}
+	for _, n := range chosen {
+		err := a.createOnNode(ctx, n, transport.RepoID(id))
+		if err == nil {
+			continue
+		}
+		a.cfg.Log.WarnContext(ctx, "admin api: create repo on node failed; rolling back", "node", n, "repo", id, "err", err)
+		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, o.ID, id); derr != nil {
+			a.cfg.Log.ErrorContext(ctx, "admin api: rollback of repo failed", "repo", id, "err", derr)
+		}
+		return Repo{}, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
+	}
+	return Repo{ID: id, Path: path, PublicRead: public, ProtectionLevel: o.DefaultProtectionLevel}, nil
+}
+
+// GetRepo returns the repo with id, or (id 0) path "org/name", if actor can see it; ErrNotFound
+// otherwise, so a repo's existence doesn't leak.
+func (a *API) GetRepo(ctx context.Context, actor *auth.Principal, id int64, path string) (Org, Repo, error) {
+	var org int64
+	switch {
+	case id > 0:
+		var err error
+		if org, err = a.cfg.Store.RepoOrg(ctx, id); err != nil {
+			return Org{}, Repo{}, err
+		}
+	default:
+		name, _, ok := strings.Cut(path, "/")
+		if !ok {
+			return Org{}, Repo{}, bad("repository path must be org/name")
+		}
+		o, err := a.cfg.Store.OrgByName(ctx, name)
+		if err != nil {
+			return Org{}, Repo{}, err
+		}
+		org = o.ID
+	}
+	rp, err := a.cfg.Store.GetRepo(ctx, actor, org, id, path)
+	if err != nil {
+		return Org{}, Repo{}, err
+	}
+	name, _, _ := strings.Cut(rp.Path, "/")
+	o, err := a.cfg.Store.OrgByName(ctx, name)
+	return o, rp, err
+}
+
+// RenameRepo renames the repo (id, or path) within its org to name; the old path redirects
+// for redirect (at most a year). Org admins.
+func (a *API) RenameRepo(ctx context.Context, actor *auth.Principal, id int64, path, name string, redirect time.Duration) (Repo, error) {
+	o, rp, err := a.GetRepo(ctx, actor, id, path)
+	if err != nil {
+		return Repo{}, err
+	}
+	return a.renameRepo1(ctx, actor, o, rp, name, redirect)
+}
+
+func (a *API) renameRepo1(ctx context.Context, actor *auth.Principal, o Org, rp Repo, name string, redirect time.Duration) (Repo, error) {
+	if err := checkName("repo", name); err != nil {
+		return Repo{}, err
+	}
+	if redirect < 0 || redirect > 366*24*time.Hour {
+		return Repo{}, bad("redirect must be between 0 and a year")
+	}
+	path := o.Name + "/" + name
+	if err := a.cfg.Store.RenameRepo(ctx, actor, o.ID, rp.ID, path, redirect); err != nil {
+		return Repo{}, err
+	}
+	rp.Path = path
+	return rp, nil
+}
+
+// DeleteRepo deletes the repo (id, or path). Org admins.
+func (a *API) DeleteRepo(ctx context.Context, actor *auth.Principal, id int64, path string) error {
+	o, rp, err := a.GetRepo(ctx, actor, id, path)
+	if err != nil {
+		return err
+	}
+	return a.cfg.Store.DeleteRepo(ctx, actor, o.ID, rp.ID)
+}

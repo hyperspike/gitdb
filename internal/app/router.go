@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
+	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/authzprovider"
@@ -255,6 +256,7 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	var apiSrv *grpc.Server
 	if apiLis != nil {
 		apiSrv = rt.git.NewAPIServer(apiOpts...)
+		adminv1.RegisterAdminServiceServer(apiSrv, &adminapi.GRPC{API: rt.admin, Authenticate: rt.git.AuthenticateAdmin})
 	}
 
 	// Everything but the front doors runs on runCtx, which outlives ctx by the drain: metrics,
@@ -485,6 +487,8 @@ type frontDoor struct {
 	authz   *auth.Authorizer
 	// provider is the forge's AuthzProvider (M5.A1), nil without one.
 	provider *authzprovider.Client
+	// admin is the REST admin API, also served over gRPC as AdminService.
+	admin *adminapi.API
 }
 
 // newSSH returns the SSH front door, or nil when no host keys are configured.
@@ -567,12 +571,13 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	}
 	git := router.New(cfgR)
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", adminapi.New(adminapi.Config{
+	admin := adminapi.New(adminapi.Config{
 		Store: store.AdminStore{Pool: pool}, Nodes: reg, Auth: authn, Clock: d.Clock, Log: d.Log,
 		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(), SessionTTL: cfg.SessionTTL.D(),
-	}))
+	})
+	mux.Handle("/api/v1/", admin)
 	mux.Handle("/", git)
-	return frontDoor{handler: mux, git: git, authn: authn, authz: authz, provider: provider}, nil
+	return frontDoor{handler: mux, git: git, authn: authn, authz: authz, provider: provider, admin: admin}, nil
 }
 
 // dialAuthzProvider connects to the configured AuthzProvider (M5.A1), or returns nil. Plaintext

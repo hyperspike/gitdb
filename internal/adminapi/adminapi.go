@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,6 +107,11 @@ type Store interface {
 	DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64) error
 	ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]Repo, error)
 	RepoByPath(ctx context.Context, org int64, path string) (Repo, error)
+	// GetRepo returns the repo with id (or, when id is 0, path) in org if actor can see it, as
+	// ListRepos would list it; ErrNotFound otherwise.
+	GetRepo(ctx context.Context, actor *auth.Principal, org, id int64, path string) (Repo, error)
+	// RepoOrg returns the org of a live repo, or ErrNotFound.
+	RepoOrg(ctx context.Context, id int64) (int64, error)
 	SetProtection(ctx context.Context, actor *auth.Principal, org, repo int64, level string) (string, error)
 	SSHStore
 	LoginStore
@@ -359,11 +363,7 @@ func (a *API) whoami(r *request) (any, error) {
 }
 
 func (a *API) listOrgs(r *request) (any, error) {
-	orgs, err := a.cfg.Store.ListOrgs(r.ctx, r.actor)
-	if orgs == nil {
-		orgs = []Org{}
-	}
-	return orgs, err
+	return a.ListOrgs(r.ctx, r.actor)
 }
 
 func (a *API) createOrg(r *request) (any, error) {
@@ -374,20 +374,7 @@ func (a *API) createOrg(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := checkName("org", in.Name); err != nil {
-		return nil, err
-	}
-	if in.DefaultProtectionLevel == "" {
-		in.DefaultProtectionLevel = "standard"
-	}
-	if !slices.Contains([]string{"standard", "restricted", "regulated"}, in.DefaultProtectionLevel) {
-		return nil, bad("unknown protection level %q", in.DefaultProtectionLevel)
-	}
-	id, err := a.cfg.Store.CreateOrg(r.ctx, r.actor, in.Name, in.DefaultProtectionLevel)
-	if err != nil {
-		return nil, err
-	}
-	return Org{ID: id, Name: in.Name, DefaultProtectionLevel: in.DefaultProtectionLevel}, nil
+	return a.CreateOrg(r.ctx, r.actor, in.Name, in.DefaultProtectionLevel)
 }
 
 func (a *API) createUser(r *request) (any, error) {
@@ -398,14 +385,11 @@ func (a *API) createUser(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := checkName("user", in.Name); err != nil {
-		return nil, err
-	}
-	id, err := a.cfg.Store.CreateUser(r.ctx, r.actor, in.Name, in.SiteAdmin)
+	u, err := a.CreateUser(r.ctx, r.actor, in.Name, in.SiteAdmin)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"id": id, "name": in.Name}, nil
+	return map[string]any{"id": u.ID, "name": u.Name}, nil
 }
 
 // User is a user as GET /api/v1/users/{name} shows it.
@@ -417,7 +401,7 @@ type User struct {
 }
 
 func (a *API) getUser(r *request) (any, error) {
-	return a.cfg.Store.GetUser(r.ctx, r.actor, r.PathValue("name"))
+	return a.GetUser(r.ctx, r.actor, r.PathValue("name"))
 }
 
 func (a *API) createServiceAccount(r *request) (any, error) {
@@ -602,26 +586,10 @@ func (a *API) deleteGrant(r *request) (any, error) {
 }
 
 func (a *API) listRepos(r *request) (any, error) {
-	o, err := a.org(r)
-	if err != nil {
-		return nil, err
-	}
-	repos, err := a.cfg.Store.ListRepos(r.ctx, r.actor, o.ID)
-	if repos == nil {
-		repos = []Repo{}
-	}
-	return repos, err
+	return a.ListRepos(r.ctx, r.actor, r.PathValue("org"))
 }
 
-// createRepo allocates the replica set (replication_factor active nodes with a fresh heartbeat,
-// spread over zones and hosts, then by free space: design §7, "Placement"), writes the repo and
-// replicas rows, then creates the repo on each node. If any node fails, the repo is deleted
-// again and the caller may retry.
 func (a *API) createRepo(r *request) (any, error) {
-	o, err := a.org(r)
-	if err != nil {
-		return nil, err
-	}
 	var in struct {
 		Name       string `json:"name"`
 		PublicRead bool   `json:"public_read"`
@@ -629,42 +597,7 @@ func (a *API) createRepo(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := checkName("repo", in.Name); err != nil {
-		return nil, err
-	}
-	nodes, err := a.liveNodes(r.ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(nodes) < a.cfg.Replication {
-		return nil, fmt.Errorf("%w: %d live, %d needed", ErrNoNodes, len(nodes), a.cfg.Replication)
-	}
-	cands := make([]placement.Node, len(nodes))
-	for i, n := range nodes {
-		cands[i] = n.Placement()
-	}
-	picked := placement.Pick(cands, nil, a.cfg.Replication)
-	chosen := make([]transport.NodeID, len(picked))
-	for i, n := range picked {
-		chosen[i] = transport.NodeID(n.ID)
-	}
-	path := o.Name + "/" + in.Name
-	id, err := a.cfg.Store.CreateRepo(r.ctx, r.actor, o.ID, path, in.PublicRead, chosen)
-	if err != nil {
-		return nil, err
-	}
-	for _, n := range chosen {
-		err := a.createOnNode(r.ctx, n, transport.RepoID(id))
-		if err == nil {
-			continue
-		}
-		a.cfg.Log.WarnContext(r.ctx, "admin api: create repo on node failed; rolling back", "node", n, "repo", id, "err", err)
-		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(r.ctx), r.actor, o.ID, id); derr != nil {
-			a.cfg.Log.ErrorContext(r.ctx, "admin api: rollback of repo failed", "repo", id, "err", derr)
-		}
-		return nil, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
-	}
-	return Repo{ID: id, Path: path, PublicRead: in.PublicRead, ProtectionLevel: o.DefaultProtectionLevel}, nil
+	return a.CreateRepo(r.ctx, r.actor, r.PathValue("org"), in.Name, in.PublicRead)
 }
 
 func (a *API) createOnNode(ctx context.Context, n transport.NodeID, repo transport.RepoID) error {
@@ -700,17 +633,13 @@ func (a *API) renameRepo(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := checkName("repo", in.Name); err != nil {
-		return nil, err
-	}
 	if in.RedirectSeconds < 0 || in.RedirectSeconds > 366*24*3600 {
 		return nil, bad("redirect_seconds must be between 0 and a year")
 	}
-	path := o.Name + "/" + in.Name
-	if err := a.cfg.Store.RenameRepo(r.ctx, r.actor, o.ID, rp.ID, path, time.Duration(in.RedirectSeconds)*time.Second); err != nil {
+	if _, err := a.renameRepo1(r.ctx, r.actor, o, rp, in.Name, time.Duration(in.RedirectSeconds)*time.Second); err != nil {
 		return nil, err
 	}
-	return map[string]any{"id": rp.ID, "path": path, "redirect_seconds": in.RedirectSeconds}, nil
+	return map[string]any{"id": rp.ID, "path": o.Name + "/" + in.Name, "redirect_seconds": in.RedirectSeconds}, nil
 }
 
 // offerTransfer offers a repo to another org (M5.M1): the first of two approvals, by an admin

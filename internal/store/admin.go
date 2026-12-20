@@ -257,6 +257,36 @@ func (s AdminStore) ListTransfers(ctx context.Context, actor *auth.Principal, or
 
 // ListRepos implements adminapi.Store: the org's repos the actor can at least read.
 func (s AdminStore) ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.Repo, error) {
+	return s.visibleRepos(ctx, actor, org, 0, "")
+}
+
+// GetRepo implements adminapi.Store: the repo with this id or path, when actor can see it as
+// ListRepos would list it; ErrNotFound otherwise.
+func (s AdminStore) GetRepo(ctx context.Context, actor *auth.Principal, org, id int64, path string) (adminapi.Repo, error) {
+	rs, err := s.visibleRepos(ctx, actor, org, id, path)
+	if err != nil {
+		return adminapi.Repo{}, err
+	}
+	if len(rs) == 0 {
+		return adminapi.Repo{}, fmt.Errorf("%w: no repo", adminapi.ErrNotFound)
+	}
+	return rs[0], nil
+}
+
+// RepoOrg implements adminapi.Store: the org of live repo id, or ErrNotFound.
+func (s AdminStore) RepoOrg(ctx context.Context, id int64) (int64, error) {
+	var org *int64
+	if err := s.Pool.QueryRow(ctx, `SELECT gitdb.repo_org($1)`, id).Scan(&org); err != nil {
+		return 0, adminErr(err)
+	}
+	if org == nil {
+		return 0, fmt.Errorf("%w: no repo %d", adminapi.ErrNotFound, id)
+	}
+	return *org, nil
+}
+
+// visibleRepos lists org's repos actor can see, limited to one id or path when given.
+func (s AdminStore) visibleRepos(ctx context.Context, actor *auth.Principal, org, id int64, path string) ([]adminapi.Repo, error) {
 	// An org admin (site admins included) sees every repo; anyone else, those they can read.
 	// is_org_admin refuses scoped credentials, which then fall back to the per-repo check.
 	var orgAdmin bool
@@ -268,7 +298,8 @@ func (s AdminStore) ListRepos(ctx context.Context, actor *auth.Principal, org in
 	var out []adminapi.Repo
 	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id, path, public_read, protection_level, generation FROM repos
-			WHERE deleted_at IS NULL AND ($3 OR gitdb_effective_role($1, $2, id) IS NOT NULL) ORDER BY path`, actor.ID, cred(actor), orgAdmin)
+			WHERE deleted_at IS NULL AND ($3 OR gitdb_effective_role($1, $2, id) IS NOT NULL)
+			  AND ($4 = 0 OR id = $4) AND ($5 = '' OR path = $5) ORDER BY path`, actor.ID, cred(actor), orgAdmin, id, path)
 		if err != nil {
 			return err
 		}

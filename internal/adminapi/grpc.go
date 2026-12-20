@@ -1,0 +1,235 @@
+package adminapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
+	"github.com/hyperspike/gitdb/internal/auth"
+)
+
+// GRPC serves gitdb.admin.v1.AdminService from the same operations as the REST handlers. The
+// router registers it on the public API listener; Authenticate is its credential check, which
+// answers with gRPC status errors.
+type GRPC struct {
+	adminv1.UnimplementedAdminServiceServer
+	API          *API
+	Authenticate func(ctx context.Context) (context.Context, *auth.Principal, error)
+}
+
+var _ adminv1.AdminServiceServer = (*GRPC)(nil)
+
+func (g *GRPC) actor(ctx context.Context) (context.Context, *auth.Principal, error) {
+	ctx, p, err := g.Authenticate(ctx)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if p == nil {
+		return ctx, nil, status.Error(codes.Unauthenticated, "authentication required")
+	}
+	return ctx, p, nil
+}
+
+// grpcErr maps the API's errors to gRPC codes, as statusOf does to HTTP.
+func (g *GRPC) grpcErr(ctx context.Context, method string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var he *httpError
+	switch {
+	case errors.As(err, &he) && he.status == http.StatusBadRequest:
+		return status.Error(codes.InvalidArgument, he.msg)
+	case errors.As(err, &he):
+		return status.Error(codes.Unknown, he.msg)
+	case errors.Is(err, ErrForbidden):
+		return status.Error(codes.PermissionDenied, err.Error())
+	case errors.Is(err, ErrNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, ErrConflict):
+		return status.Error(codes.AlreadyExists, err.Error())
+	case errors.Is(err, ErrState):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, ErrInvalid):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, ErrNoNodes):
+		return status.Error(codes.Unavailable, err.Error())
+	}
+	g.API.cfg.Log.ErrorContext(ctx, "admin grpc", "method", method, "err", err)
+	return status.Error(codes.Internal, "internal error")
+}
+
+func orgPB(o Org) *adminv1.Org {
+	return &adminv1.Org{Id: o.ID, Name: o.Name, DefaultProtectionLevel: o.DefaultProtectionLevel}
+}
+
+func repoPB(r Repo) *adminv1.Repo {
+	return &adminv1.Repo{Id: r.ID, Path: r.Path, PublicRead: r.PublicRead, ProtectionLevel: r.ProtectionLevel, Generation: r.Generation}
+}
+
+func userPB(u User) *adminv1.User {
+	return &adminv1.User{Id: u.ID, Name: u.Name, SiteAdmin: u.SiteAdmin, Disabled: u.Disabled}
+}
+
+func repoRef(r *gitv1.Repository) (int64, string, error) {
+	switch {
+	case r.GetId() > 0:
+		return r.GetId(), "", nil
+	case r.GetPath() != "":
+		return 0, r.GetPath(), nil
+	}
+	return 0, "", status.Error(codes.InvalidArgument, "repository: an id or an org/name path")
+}
+
+// CreateOrg implements adminv1.AdminServiceServer.
+func (g *GRPC) CreateOrg(ctx context.Context, req *adminv1.CreateOrgRequest) (*adminv1.CreateOrgResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o, err := g.API.CreateOrg(ctx, p, req.GetName(), req.GetDefaultProtectionLevel())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "CreateOrg", err)
+	}
+	return &adminv1.CreateOrgResponse{Org: orgPB(o)}, nil
+}
+
+// GetOrg implements adminv1.AdminServiceServer.
+func (g *GRPC) GetOrg(ctx context.Context, req *adminv1.GetOrgRequest) (*adminv1.GetOrgResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o, err := g.API.GetOrg(ctx, p, req.GetName())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "GetOrg", err)
+	}
+	return &adminv1.GetOrgResponse{Org: orgPB(o)}, nil
+}
+
+// ListOrgs implements adminv1.AdminServiceServer.
+func (g *GRPC) ListOrgs(ctx context.Context, _ *adminv1.ListOrgsRequest) (*adminv1.ListOrgsResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgs, err := g.API.ListOrgs(ctx, p)
+	if err != nil {
+		return nil, g.grpcErr(ctx, "ListOrgs", err)
+	}
+	out := &adminv1.ListOrgsResponse{}
+	for _, o := range orgs {
+		out.Orgs = append(out.Orgs, orgPB(o))
+	}
+	return out, nil
+}
+
+// CreateRepo implements adminv1.AdminServiceServer.
+func (g *GRPC) CreateRepo(ctx context.Context, req *adminv1.CreateRepoRequest) (*adminv1.CreateRepoResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := g.API.CreateRepo(ctx, p, req.GetOrg(), req.GetName(), req.GetPublicRead())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "CreateRepo", err)
+	}
+	return &adminv1.CreateRepoResponse{Repo: repoPB(r)}, nil
+}
+
+// GetRepo implements adminv1.AdminServiceServer.
+func (g *GRPC) GetRepo(ctx context.Context, req *adminv1.GetRepoRequest) (*adminv1.GetRepoResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := repoRef(req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	_, r, err := g.API.GetRepo(ctx, p, id, path)
+	if err != nil {
+		return nil, g.grpcErr(ctx, "GetRepo", err)
+	}
+	return &adminv1.GetRepoResponse{Repo: repoPB(r)}, nil
+}
+
+// ListRepos implements adminv1.AdminServiceServer.
+func (g *GRPC) ListRepos(ctx context.Context, req *adminv1.ListReposRequest) (*adminv1.ListReposResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := g.API.ListRepos(ctx, p, req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "ListRepos", err)
+	}
+	out := &adminv1.ListReposResponse{}
+	for _, r := range repos {
+		out.Repos = append(out.Repos, repoPB(r))
+	}
+	return out, nil
+}
+
+// RenameRepo implements adminv1.AdminServiceServer.
+func (g *GRPC) RenameRepo(ctx context.Context, req *adminv1.RenameRepoRequest) (*adminv1.RenameRepoResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := repoRef(req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	r, err := g.API.RenameRepo(ctx, p, id, path, req.GetName(), req.GetRedirect().AsDuration())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "RenameRepo", err)
+	}
+	return &adminv1.RenameRepoResponse{Repo: repoPB(r)}, nil
+}
+
+// DeleteRepo implements adminv1.AdminServiceServer.
+func (g *GRPC) DeleteRepo(ctx context.Context, req *adminv1.DeleteRepoRequest) (*adminv1.DeleteRepoResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := repoRef(req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.DeleteRepo(ctx, p, id, path); err != nil {
+		return nil, g.grpcErr(ctx, "DeleteRepo", err)
+	}
+	return &adminv1.DeleteRepoResponse{}, nil
+}
+
+// CreateUser implements adminv1.AdminServiceServer.
+func (g *GRPC) CreateUser(ctx context.Context, req *adminv1.CreateUserRequest) (*adminv1.CreateUserResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, err := g.API.CreateUser(ctx, p, req.GetName(), req.GetSiteAdmin())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "CreateUser", err)
+	}
+	return &adminv1.CreateUserResponse{User: userPB(u)}, nil
+}
+
+// GetUser implements adminv1.AdminServiceServer.
+func (g *GRPC) GetUser(ctx context.Context, req *adminv1.GetUserRequest) (*adminv1.GetUserResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, err := g.API.GetUser(ctx, p, req.GetName())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "GetUser", err)
+	}
+	return &adminv1.GetUserResponse{User: userPB(u)}, nil
+}

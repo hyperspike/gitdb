@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 )
 
@@ -86,6 +87,8 @@ type Client struct {
 	Conflict   gitv1.ConflictServiceClient
 	Operation  gitv1.OperationServiceClient
 	Event      gitv1.EventServiceClient
+	// Admin manages orgs, repos and users, as the REST admin API does.
+	Admin adminv1.AdminServiceClient
 }
 
 // New dials target (a gRPC target, such as host:port or unix:///path) lazily: the
@@ -128,6 +131,7 @@ func New(target string, opts ...Option) (*Client, error) {
 		Conflict:   gitv1.NewConflictServiceClient(conn),
 		Operation:  gitv1.NewOperationServiceClient(conn),
 		Event:      gitv1.NewEventServiceClient(conn),
+		Admin:      adminv1.NewAdminServiceClient(conn),
 	}, nil
 }
 

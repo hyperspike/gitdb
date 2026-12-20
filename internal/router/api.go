@@ -266,6 +266,16 @@ func (r *Router) apiAuthenticate(ctx context.Context) (context.Context, *auth.Pr
 	return withCaller(ctx, "api", p), p, nil
 }
 
+// AuthenticateAdmin authenticates a gRPC AdminService call as the public API does, with
+// gitdb-acting-for refused: admin calls are the caller's own. A nil principal is an anonymous
+// caller.
+func (r *Router) AuthenticateAdmin(ctx context.Context) (context.Context, *auth.Principal, error) {
+	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md.Get(actingForHeader)) > 0 {
+		return ctx, nil, status.Errorf(codes.InvalidArgument, "%s isn't taken by admin calls", actingForHeader)
+	}
+	return r.apiAuthenticate(ctx)
+}
+
 // actingForHeader names the user a service acts for on a public API call (M5.A3).
 const actingForHeader = client.ActingForHeader
 

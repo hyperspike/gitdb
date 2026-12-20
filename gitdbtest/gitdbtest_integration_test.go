@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/hyperspike/gitdb/api/client"
+	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/gitdbtest"
@@ -311,4 +312,105 @@ func waitFor(t *testing.T, ok func() bool) {
 		}
 	}
 	t.Fatal("timed out")
+}
+
+// AdminService over gRPC on the public API listener: orgs, repos and users as the REST admin
+// API manages them, with the same permissions and gRPC codes for its errors.
+func TestAdminService(t *testing.T) {
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t)})
+	ctx := context.Background()
+	forge := g.Client(t, g.ForgeToken).Admin
+	want := func(err error, c codes.Code, what string) {
+		t.Helper()
+		if status.Code(err) != c {
+			t.Fatalf("%s: %v, want %v", what, err, c)
+		}
+	}
+
+	// Orgs.
+	o, err := forge.CreateOrg(ctx, &adminv1.CreateOrgRequest{Name: "acme"})
+	if err != nil || o.GetOrg().GetId() == 0 || o.GetOrg().GetDefaultProtectionLevel() != "standard" {
+		t.Fatalf("CreateOrg: %v %v", o, err)
+	}
+	_, err = forge.CreateOrg(ctx, &adminv1.CreateOrgRequest{Name: "acme"})
+	want(err, codes.AlreadyExists, "CreateOrg twice")
+	_, err = forge.CreateOrg(ctx, &adminv1.CreateOrgRequest{Name: "Bad Name"})
+	want(err, codes.InvalidArgument, "CreateOrg with a bad name")
+	_, err = forge.CreateOrg(ctx, &adminv1.CreateOrgRequest{Name: "x", DefaultProtectionLevel: "lax"})
+	want(err, codes.InvalidArgument, "CreateOrg with an unknown level")
+	if r, err := forge.GetOrg(ctx, &adminv1.GetOrgRequest{Name: "acme"}); err != nil || r.GetOrg().GetId() != o.GetOrg().GetId() {
+		t.Fatalf("GetOrg: %v %v", r, err)
+	}
+	_, err = forge.GetOrg(ctx, &adminv1.GetOrgRequest{Name: "nope"})
+	want(err, codes.NotFound, "GetOrg unknown")
+	if l, err := forge.ListOrgs(ctx, &adminv1.ListOrgsRequest{}); err != nil || len(l.GetOrgs()) < 2 {
+		t.Fatalf("ListOrgs: %v %v", l, err)
+	}
+
+	// Users.
+	u, err := forge.CreateUser(ctx, &adminv1.CreateUserRequest{Name: "alice"})
+	if err != nil || u.GetUser().GetId() == 0 {
+		t.Fatalf("CreateUser: %v %v", u, err)
+	}
+	_, err = forge.CreateUser(ctx, &adminv1.CreateUserRequest{Name: "alice"})
+	want(err, codes.AlreadyExists, "CreateUser twice")
+	if r, err := forge.GetUser(ctx, &adminv1.GetUserRequest{Name: "alice"}); err != nil || r.GetUser().GetId() != u.GetUser().GetId() {
+		t.Fatalf("GetUser: %v %v", r, err)
+	}
+	_, err = forge.GetUser(ctx, &adminv1.GetUserRequest{Name: "acme"})
+	want(err, codes.NotFound, "GetUser of an org's name")
+
+	// Repos. The forge, a site admin, gets an org-admin grant through the REST helper's CLI.
+	g.Admin(t, "grant", "add", "acme", "--principal", g.Forge, "--role", "admin")
+	r, err := forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "api"})
+	if err != nil || r.GetRepo().GetId() == 0 || r.GetRepo().GetPath() != "acme/api" {
+		t.Fatalf("CreateRepo: %v %v", r, err)
+	}
+	id := r.GetRepo().GetId()
+	_, err = forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "api"})
+	want(err, codes.AlreadyExists, "CreateRepo twice")
+	_, err = forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "nope", Name: "api"})
+	want(err, codes.NotFound, "CreateRepo in an unknown org")
+	byID := &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}
+	if got, err := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: byID}); err != nil || got.GetRepo().GetPath() != "acme/api" {
+		t.Fatalf("GetRepo by id: %v %v", got, err)
+	}
+	g.Push(t, "acme/api", "main", map[string]string{"a": "1\n"}) // a real repo on the node
+	ren, err := forge.RenameRepo(ctx, &adminv1.RenameRepoRequest{Repository: byID, Name: "core", Redirect: durationpb.New(time.Hour)})
+	if err != nil || ren.GetRepo().GetPath() != "acme/core" || ren.GetRepo().GetId() != id {
+		t.Fatalf("RenameRepo: %v %v", ren, err)
+	}
+	if l, err := forge.ListRepos(ctx, &adminv1.ListReposRequest{Org: "acme"}); err != nil || len(l.GetRepos()) != 1 || l.GetRepos()[0].GetPath() != "acme/core" {
+		t.Fatalf("ListRepos: %v %v", l, err)
+	}
+
+	// Another user: can't create orgs or users, can't see the repo, and gets NOT_FOUND for it.
+	bob := g.Client(t, g.CreateUser(t, "bob", "acme", "")).Admin
+	_, err = bob.CreateOrg(ctx, &adminv1.CreateOrgRequest{Name: "bobs"})
+	want(err, codes.PermissionDenied, "CreateOrg by a non-admin")
+	_, err = bob.GetUser(ctx, &adminv1.GetUserRequest{Name: "alice"})
+	want(err, codes.PermissionDenied, "GetUser by a non-admin")
+	_, err = bob.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: byID})
+	want(err, codes.NotFound, "GetRepo of an unreadable repo")
+	_, err = bob.DeleteRepo(ctx, &adminv1.DeleteRepoRequest{Repository: byID})
+	want(err, codes.NotFound, "DeleteRepo of an unreadable repo")
+	if l, err := bob.ListRepos(ctx, &adminv1.ListReposRequest{Org: "acme"}); err != nil || len(l.GetRepos()) != 0 {
+		t.Fatalf("bob's ListRepos: %v %v", l, err)
+	}
+
+	// Refused outright: no credentials, and acting for someone.
+	_, err = g.Client(t, "").Admin.ListOrgs(ctx, &adminv1.ListOrgsRequest{})
+	want(err, codes.Unauthenticated, "anonymous")
+	_, err = forge.ListOrgs(client.ActingFor(ctx, "alice"), &adminv1.ListOrgsRequest{})
+	want(err, codes.InvalidArgument, "acting for a user")
+	_, err = forge.GetRepo(ctx, &adminv1.GetRepoRequest{})
+	want(err, codes.InvalidArgument, "GetRepo with no repository")
+
+	// Delete, by path; then it's gone.
+	byPath := &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/core"}}
+	if _, err := forge.DeleteRepo(ctx, &adminv1.DeleteRepoRequest{Repository: byPath}); err != nil {
+		t.Fatalf("DeleteRepo: %v", err)
+	}
+	_, err = forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: byID})
+	want(err, codes.NotFound, "GetRepo after delete")
 }
