@@ -39,19 +39,36 @@ func TestHistoryRewriteErasure(t *testing.T) {
 	g.run(src, "push", "-q", "-f", u, "main")
 	tick(t, c, time.Hour, "the incremental after the rewrite", func() bool { return backups("") == 2 })
 
-	// Live systems: gone from every replica after prune_grace.
+	// Live systems: gone from every replica after prune_grace. The hourly geometric repacks the
+	// ticks above ran can rewrite the old commit's pack, with a fresh mtime, after the push; so
+	// the weekly maintenance runs until a pass finds it older than prune_grace on each replica.
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE replicas SET maintained_at = now() - interval '8 days'`); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the weekly maintenance to visit every replica", func() bool {
-		c.Clock().Advance(time.Minute)
-		return c.count(t, `SELECT count(*) FROM replicas WHERE maintained_at < now() - interval '1 day'`) == 0
-	})
-	for _, id := range c.Nodes() {
-		if _, err := g.try(node.RepoPath(c.DataDir(id), repo), "cat-file", "-e", pii); err == nil {
-			t.Errorf("%s still has the rewritten commit %s", id, pii)
+	held := func() []string {
+		var on []string
+		for _, id := range c.Nodes() {
+			if _, err := g.try(node.RepoPath(c.DataDir(id), repo), "cat-file", "-e", pii); err == nil {
+				on = append(on, string(id))
+			}
 		}
+		return on
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := c.DB.Super.Exec(tctx(t), `UPDATE replicas SET maintained_at = now() - interval '8 days'`); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the weekly maintenance to visit every replica", func() bool {
+			c.Clock().Advance(time.Minute)
+			return c.count(t, `SELECT count(*) FROM replicas WHERE maintained_at < now() - interval '1 day'`) == 0
+		})
+		on := held()
+		if len(on) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%v still hold the rewritten commit %s", on, pii)
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 
 	// Backups: a consolidating full after backup_full_interval, then the old chain expires
