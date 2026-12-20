@@ -44,7 +44,7 @@ message CheckRequest {
   // credential_id is the token or session used, 0 for SSH certificates and federated JWTs;
   // a provider enforces any scopes it binds to credentials.
   int64 credential_id = 2;
-  // auth_method: token, ssh_key, ssh_cert, oidc_session or federated.
+  // auth_method: token, ssh_key, ssh_cert, oidc_session, federated or issuer_token (M5.A2).
   string auth_method = 3;
   int64 org_id = 4;
   int64 repository_id = 5;

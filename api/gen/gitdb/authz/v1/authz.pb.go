@@ -94,7 +94,7 @@ type CheckRequest struct {
 	// credential_id is the token or session used, 0 for SSH certificates and federated JWTs;
 	// a provider enforces any scopes it binds to credentials.
 	CredentialId int64 `protobuf:"varint,2,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
-	// auth_method: token, ssh_key, ssh_cert, oidc_session or federated.
+	// auth_method: token, ssh_key, ssh_cert, oidc_session, federated or issuer_token (M5.A2).
 	AuthMethod   string `protobuf:"bytes,3,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
 	OrgId        int64  `protobuf:"varint,4,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
 	RepositoryId int64  `protobuf:"varint,5,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`

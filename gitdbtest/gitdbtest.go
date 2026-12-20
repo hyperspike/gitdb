@@ -45,6 +45,14 @@ type Options struct {
 	PostgresDSN string
 	// ForgeOrg and ForgeAccount name the forge's service account (default forge/hagane).
 	ForgeOrg, ForgeAccount string
+	// AuthzProvider is the gitdb.authz.v1 AuthzProviderService the router asks for every
+	// repo decision (M5.A1), as "unix:///path": plaintext is allowed only over a unix socket.
+	// SocketPath gives a path short enough for one. The router dials it lazily and fails
+	// closed while it's unreachable. Empty keeps gitdb's own grants.
+	AuthzProvider string
+	// AuthzMaxTTL caps how long the router caches a provider answer (default 5m). Answers are
+	// also dropped by the provider's Watch invalidations, and on every Watch reconnect.
+	AuthzMaxTTL time.Duration
 }
 
 // GitDB is a running single-node gitdb.
@@ -63,6 +71,8 @@ type GitDB struct {
 	Forge string
 	// RootToken is the bootstrap site admin's, a user.
 	RootToken string
+	// ForgeID is the forge service account's principal id, as a CheckRequest names it.
+	ForgeID int64
 
 	c     *testcluster.Cluster
 	admin *runner
@@ -103,8 +113,14 @@ func Start(t testing.TB, o Options) *GitDB {
 	if o.ForgeAccount == "" {
 		o.ForgeAccount = "hagane"
 	}
-	c := testcluster.New(t, testcluster.Options{Nodes: 1, Routers: 1, Postgres: server(t, o.PostgresDSN), RealTime: true,
-		Env: []string{"GITDB_PROFILE=single-node"}})
+	env := []string{"GITDB_PROFILE=single-node"}
+	if o.AuthzProvider != "" {
+		env = append(env, "GITDB_AUTHZ_PROVIDER_ADDR="+o.AuthzProvider)
+	}
+	if o.AuthzMaxTTL > 0 {
+		env = append(env, "GITDB_AUTHZ_PROVIDER_MAX_TTL="+o.AuthzMaxTTL.String())
+	}
+	c := testcluster.New(t, testcluster.Options{Nodes: 1, Routers: 1, Postgres: server(t, o.PostgresDSN), RealTime: true, Env: env})
 	ctx := context.Background()
 	root, err := store.Bootstrap(ctx, c.DB.DSN("gitdb_migrator"), "root", 24*time.Hour)
 	if err != nil {
@@ -125,7 +141,35 @@ func Start(t testing.TB, o Options) *GitDB {
 		t.Fatalf("gitdbtest: forge token: %v", err)
 	}
 	g.ForgeToken = tok.Token
+	g.ForgeID = g.PrincipalID(t, g.Forge)
 	return g
+}
+
+// PrincipalID is the id of the user or service account (org/name) called name: the
+// principal_id and acting_for_principal_id a CheckRequest carries.
+func (g *GitDB) PrincipalID(t testing.TB, name string) int64 {
+	t.Helper()
+	var id int64
+	if err := g.c.DB.Super.QueryRow(context.Background(), `SELECT id FROM principals WHERE name = $1`, name).Scan(&id); err != nil {
+		t.Fatalf("gitdbtest: principal %s: %v", name, err)
+	}
+	return id
+}
+
+// Advance moves gitdb's clock forward by d, for a test that wants a cached answer's TTL (or a
+// token) to run out without waiting. The clock then holds until the wall clock catches up.
+func (g *GitDB) Advance(d time.Duration) { g.c.Clock().Advance(d) }
+
+// SocketPath returns a unix socket path in a fresh directory removed when the test ends,
+// short enough for the platform's limit (t.TempDir paths often aren't, on macOS).
+func SocketPath(t testing.TB, name string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "gdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, name)
 }
 
 // CreateOrg creates an org and grants the forge admin on it.
@@ -182,28 +226,24 @@ func (g *GitDB) Client(t testing.TB, token string) *client.Client {
 
 // Push commits files (path → content) onto branch with git and pushes it as the forge,
 // creating the branch, as a root commit, if it doesn't exist. Files not named keep their
-// content. It returns the new commit id.
+// content. It returns the new commit id. With an AuthzProvider, the provider must let the
+// forge (ForgeID) write.
 func (g *GitDB) Push(t testing.TB, repo, branch string, files map[string]string) string {
 	t.Helper()
-	url := g.RemoteURL(repo, g.ForgeToken)
-	dir := t.TempDir()
-	ctx := context.Background()
-	runner, err := gitexec.New(ctx, gitexec.Options{Home: t.TempDir()})
+	id, err := g.PushAs(t, g.ForgeToken, repo, branch, files)
 	if err != nil {
-		t.Fatalf("gitdbtest: git: %v", err)
+		t.Fatalf("gitdbtest: push: %v", err)
 	}
-	git := func(args ...string) (string, error) {
-		// Separate buffers: gitexec tees stderr, so one shared buffer would be written by two
-		// copy goroutines at once.
-		var out, errb bytes.Buffer
-		full := append([]string{"-c", "core.askPass=false", "-c", "credential.helper=",
-			"-c", "user.name=gitdbtest", "-c", "user.email=gitdbtest@example.com"}, args...)
-		err := runner.Run(ctx, gitexec.Cmd{Dir: dir, Args: full, Stdout: &out, Stderr: &errb})
-		if err != nil {
-			out.Write(errb.Bytes())
-		}
-		return string(bytes.TrimSpace(out.Bytes())), err
-	}
+	return id
+}
+
+// PushAs is Push over git with token (a CreateUser token, or a forge-issued JWT), returning
+// git's error, with its output, when the push is refused.
+func (g *GitDB) PushAs(t testing.TB, token, repo, branch string, files map[string]string) (string, error) {
+	t.Helper()
+	url := g.RemoteURL(repo, token)
+	dir := t.TempDir()
+	git := g.git(t, dir)
 	must := func(args ...string) string {
 		t.Helper()
 		out, err := git(args...)
@@ -227,8 +267,44 @@ func (g *GitDB) Push(t testing.TB, repo, branch string, files map[string]string)
 	}
 	must("add", "-A")
 	must("commit", "-q", "--allow-empty", "-m", fmt.Sprintf("gitdbtest: %d files", len(files)))
-	must("push", "-q", url, "HEAD:refs/heads/"+branch)
-	return must("rev-parse", "HEAD")
+	if out, err := git("push", "-q", url, "HEAD:refs/heads/"+branch); err != nil {
+		return "", fmt.Errorf("%w: %s", err, out)
+	}
+	return must("rev-parse", "HEAD"), nil
+}
+
+// LsRemote lists repo's refs over git with token ("" for anonymous): git ls-remote's output,
+// or its error when the read is refused.
+func (g *GitDB) LsRemote(t testing.TB, token, repo string) (string, error) {
+	t.Helper()
+	out, err := g.git(t, t.TempDir())("ls-remote", g.RemoteURL(repo, token))
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, out)
+	}
+	return out, nil
+}
+
+// git returns a runner for git in dir, with no user or system config and no credential
+// prompts.
+func (g *GitDB) git(t testing.TB, dir string) func(args ...string) (string, error) {
+	t.Helper()
+	ctx := context.Background()
+	runner, err := gitexec.New(ctx, gitexec.Options{Home: t.TempDir()})
+	if err != nil {
+		t.Fatalf("gitdbtest: git: %v", err)
+	}
+	return func(args ...string) (string, error) {
+		// Separate buffers: gitexec tees stderr, so one shared buffer would be written by two
+		// copy goroutines at once.
+		var out, errb bytes.Buffer
+		full := append([]string{"-c", "core.askPass=false", "-c", "credential.helper=",
+			"-c", "user.name=gitdbtest", "-c", "user.email=gitdbtest@example.com"}, args...)
+		err := runner.Run(ctx, gitexec.Cmd{Dir: dir, Args: full, Stdout: &out, Stderr: &errb})
+		if err != nil {
+			out.Write(errb.Bytes())
+		}
+		return string(bytes.TrimSpace(out.Bytes())), err
+	}
 }
 
 // runner runs the gitdb CLI in-process against the admin API with one token.

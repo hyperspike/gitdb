@@ -6,17 +6,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/hyperspike/gitdb/api/client"
+	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/gitdbtest"
 )
@@ -26,18 +31,7 @@ import (
 // creating orgs through the admin API, and acting for a user. Two Starts share the server.
 func TestStart(t *testing.T) {
 	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, "postgres:17-alpine", postgres.WithDatabase("hagane"),
-		postgres.WithUsername("hagane"), postgres.WithPassword("secret"),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(2*time.Minute)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
-	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dsn := postgresDSN(t)
 
 	for _, name := range []string{"first", "second"} {
 		t.Run(name, func(t *testing.T) {
@@ -81,4 +75,162 @@ func TestStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// postgresDSN runs a postgres:17-alpine container for the test, as Hagane does, with a
+// superuser that isn't "postgres".
+func postgresDSN(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	ctr, err := postgres.Run(ctx, "postgres:17-alpine", postgres.WithDatabase("hagane"),
+		postgres.WithUsername("hagane"), postgres.WithPassword("secret"),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(2*time.Minute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsn
+}
+
+// provider is a forge's AuthzProvider on the generated stubs alone, as Hagane writes one:
+// levels holds each principal's highest op, and watches feeds Watch events.
+type provider struct {
+	authzv1.UnimplementedAuthzProviderServiceServer
+	mu      sync.Mutex
+	levels  map[int64]authzv1.Op
+	watches chan *authzv1.Invalidation
+}
+
+func (p *provider) Check(_ context.Context, r *authzv1.CheckRequest) (*authzv1.CheckResponse, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	lvl := p.levels[r.GetPrincipalId()]
+	allow := r.GetOp() <= lvl || (lvl >= authzv1.Op_OP_WRITE && r.GetOp() == authzv1.Op_OP_FORCE_PUSH) ||
+		(lvl >= authzv1.Op_OP_WRITE && r.GetOp() == authzv1.Op_OP_DELETE_REF)
+	if lvl == authzv1.Op_OP_UNSPECIFIED {
+		allow = false
+	}
+	return &authzv1.CheckResponse{Allow: allow, Ttl: durationpb.New(time.Hour), Reason: "forge says"}, nil
+}
+
+func (p *provider) Watch(_ *authzv1.WatchRequest, st grpc.ServerStreamingServer[authzv1.WatchResponse]) error {
+	for {
+		select {
+		case <-st.Context().Done():
+			return nil
+		case inv := <-p.watches:
+			if err := st.Send(&authzv1.WatchResponse{Invalidation: inv}); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (p *provider) set(id int64, op authzv1.Op) {
+	p.mu.Lock()
+	p.levels[id] = op
+	p.mu.Unlock()
+}
+
+// With Options.AuthzProvider, git transport and the public API are decided by the forge:
+// gitdb's grants count for nothing, a Watch invalidation applies at once, and an answer
+// cached for its TTL runs out when the clock is advanced.
+func TestAuthzProvider(t *testing.T) {
+	sock := gitdbtest.SocketPath(t, "authz.sock")
+	lis, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &provider{levels: map[int64]authzv1.Op{}, watches: make(chan *authzv1.Invalidation, 8)}
+	srv := grpc.NewServer()
+	authzv1.RegisterAuthzProviderServiceServer(srv, p)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t), AuthzProvider: "unix://" + sock, AuthzMaxTTL: 10 * time.Minute})
+	g.CreateOrg(t, "acme")
+	g.CreateRepo(t, "acme/api")
+	p.set(g.ForgeID, authzv1.Op_OP_ADMIN) // the forge seeds history, through the provider too
+	c1 := g.Push(t, "acme/api", "main", map[string]string{"a": "1\n"})
+
+	// alice holds a gitdb write grant, which counts for nothing; the forge says read.
+	alice := g.CreateUser(t, "alice", "acme", "write")
+	aliceID := g.PrincipalID(t, "alice")
+	p.set(aliceID, authzv1.Op_OP_READ)
+	api := g.Client(t, alice)
+	byPath := &gitv1.ReadHeader{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/api"}}}
+	if _, err := api.Ref.FindBranch(context.Background(), &gitv1.FindBranchRequest{Header: byPath, Name: "main"}); err != nil {
+		t.Fatalf("read allowed by the forge: %v", err)
+	}
+	upd := func() error {
+		_, err := api.Ref.UpdateRefs(context.Background(), &gitv1.UpdateRefsRequest{
+			Header:  &gitv1.WriteHeader{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/api"}}},
+			Changes: []*gitv1.RefChange{{Name: "refs/heads/alice", NewTarget: c1}}})
+		return err
+	}
+	if err := upd(); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("write the forge refused: %v", err)
+	}
+	// Over git as alice: reads work, pushes are refused.
+	if _, err := g.LsRemote(t, alice, "acme/api"); err != nil {
+		t.Fatalf("ls-remote as alice: %v", err)
+	}
+	if _, err := g.PushAs(t, alice, "acme/api", "x", map[string]string{"b": "2\n"}); err == nil {
+		t.Fatal("push as read-only alice went through")
+	}
+
+	// A grant needs an invalidation (or the TTL): admission uses the cached answer.
+	p.set(aliceID, authzv1.Op_OP_WRITE)
+	p.watches <- &authzv1.Invalidation{PrincipalIds: []int64{aliceID}}
+	waitFor(t, func() bool { return upd() == nil })
+	// A revoked write is refused at once, with no invalidation: the router re-checks writes
+	// with the provider, uncached, right before the commit.
+	p.set(aliceID, authzv1.Op_OP_READ)
+	if _, err := api.Ref.UpdateRefs(context.Background(), &gitv1.UpdateRefsRequest{
+		Header:  &gitv1.WriteHeader{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/api"}}},
+		Changes: []*gitv1.RefChange{{Name: "refs/heads/alice2", NewTarget: c1}}}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("write right after a silent revocation: %v", err)
+	}
+
+	// Revoked: reads stay cached for the TTL, until the forge's invalidation drops them.
+	p.set(aliceID, authzv1.Op_OP_UNSPECIFIED)
+	read := func() error {
+		_, err := api.Ref.FindBranch(context.Background(), &gitv1.FindBranchRequest{Header: byPath, Name: "main"})
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatalf("cached read right after the silent revocation: %v", err)
+	}
+	p.watches <- &authzv1.Invalidation{PrincipalIds: []int64{aliceID}}
+	waitFor(t, func() bool { return read() != nil })
+
+	// The deny is cached too; the next invalidation lets the new grant through.
+	p.set(aliceID, authzv1.Op_OP_READ)
+	p.watches <- &authzv1.Invalidation{PrincipalIds: []int64{aliceID}}
+	waitFor(t, func() bool { return read() == nil })
+
+	// TTL: a cached allow runs out once the clock passes it (the 1h TTL capped to AuthzMaxTTL).
+	p.set(aliceID, authzv1.Op_OP_UNSPECIFIED)
+	if err := read(); err != nil {
+		t.Fatalf("cached read: %v", err)
+	}
+	g.Advance(11 * time.Minute)
+	if err := read(); status.Code(err) == codes.OK {
+		t.Fatal("read allowed past the capped TTL")
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("timed out")
 }
