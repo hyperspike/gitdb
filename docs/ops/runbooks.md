@@ -78,6 +78,23 @@ SELECT p.path, array_agg(n.id || '@' || n.zone || '/' || n.host ORDER BY n.id)
 
 **Act.** Add nodes on more hosts (or zones) than the replication factor, or move nodes so no two share a host. Check the domains are right: an empty `host` counts as a host of its own, so nodes that share a machine but don't say so look spread. On Kubernetes, keep the chart's required anti-affinity ([Kubernetes](kubernetes.md)). `gitdb_reconciler_replicas_moved_total` counts the moves the reconciler makes once there is room.
 
+## GitDBSingleReplicaRepos
+
+**Meaning.** For over an hour, some repos have had only one healthy replica while the cluster has more than one active node. One disk holds each of them, so losing it loses every push since the repo's last backup. Single-node mode ([M5.S1](../milestones/m5-public-api.md)) has one replica per repo by design, so this alert waits for a second node. Severity is info: nothing has failed yet.
+
+**Look at.** The repos, and the replication factor the reconciler runs with:
+
+```sql
+SELECT p.path, array_agg(r.node_id || ':' || r.state ORDER BY r.node_id)
+  FROM repos p JOIN replicas r ON r.repo_id = p.id AND r.state <> 'removing'
+ WHERE p.deleted_at IS NULL AND p.tier = 'hot'
+ GROUP BY p.path
+HAVING count(*) FILTER (WHERE r.state = 'healthy' AND r.lost_at IS NULL) = 1
+ LIMIT 20;
+```
+
+**Act.** If the cluster is leaving single-node mode, check that the reconciler and the routers no longer set `profile: single-node` or `replication_factor: 1`. Once a minute the reconciler adds replicas to repos below `replication_factor`, up to the free nodes (`gitdb_reconciler_replicas_moved_total{reason="replication"}`), and healing seeds them. A repo it can't raise either has its replicas on a dead or draining node (the replacement loop handles that, see [GitDBReposBelowQuorum](#gitdbreposbelowquorum)), or the cluster has fewer active nodes than the replication factor: add nodes.
+
 ## GitDBBackupRPO
 
 **Meaning.** Some pushed change has been in no backup for over twice `backup_interval`. Losing every replica of that repo now would lose more than the RPO.

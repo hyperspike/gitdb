@@ -146,6 +146,8 @@ CREATE TABLE ref_log (
   credential_id bigint REFERENCES credentials(id),           -- NULL for SSH certificates and federated JWTs
   auth_method   text   NOT NULL,                            -- 'token','ssh_key','ssh_cert','oidc_session','federated'
   committed_at  timestamptz NOT NULL DEFAULT now(),
+  seq           bigint NOT NULL DEFAULT nextval('ref_log_seq'),  -- event stream order (M5.E1)
+  xid           xid8   NOT NULL DEFAULT pg_current_xact_id(),    -- writer's transaction, for the stream's hold-back
   PRIMARY KEY (repo_id, generation)
 );
 
@@ -191,7 +193,7 @@ CREATE TABLE txns (
 );
 ```
 
-`ref_log` is pruned by generation once every replica of a repo has applied past it. Keep a configurable tail for audit.
+`ref_log` is pruned by generation once every replica of a repo has applied past it. Keep a configurable tail for audit. `ref_log` is also the outbox of the public API's ref event stream (M5.E1): consumers read it after a cursor, so the tail bounds how far back a consumer can resume.
 
 ### 4.1 Ref CAS transaction
 
@@ -1120,6 +1122,8 @@ Replication factor is 3 and Q = 2.
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
 | `backup_retention` | 30d (object lock to match) |
+| `read_concurrency` / `read_timeout` | 32 per node / 60s (public git API reads, M5) |
+| `archive_cache_size` | 1 GiB per node (archives by tree, M5) |
 | Restore-test sample | 1% of repos per day, at least 20 |
 | `archive_after` / `archive_grace` (v2) | 90d without access / 7d |
 | `rehydrate_wait` (v2) | 60s |

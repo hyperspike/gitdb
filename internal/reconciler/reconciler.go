@@ -35,6 +35,10 @@ type Store interface {
 	// and fewer than rf on active nodes (M2.C3), spread over zones and hosts (design §7,
 	// "Placement").
 	AddReplacements(ctx context.Context, rf, quorum, perTarget int, alive time.Duration, limit int) ([]Placement, error)
+	// AddMissingReplicas adds healing replicas, up to rf, for live repos with fewer than rf
+	// on active nodes and none on a dead or draining node: repos created while fewer nodes
+	// were up, or in single-node mode before nodes were added (M5.S1).
+	AddMissingReplicas(ctx context.Context, rf, perTarget int, alive time.Duration, limit int) ([]Placement, error)
 	// AddSpreadMoves adds a healing replica for repos whose replicas share a host, or span
 	// fewer zones than they could, where a live node would spread them further.
 	AddSpreadMoves(ctx context.Context, perTarget int, alive time.Duration, limit int) ([]Placement, error)
@@ -233,7 +237,7 @@ func New(cfg Config) *Reconciler {
 		placed: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_placed_total",
 			Help: "Replacement replicas the reconciler added (M2.C3)."}),
 		moved: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_reconciler_replicas_moved_total",
-			Help: "Replicas the reconciler added to move a repo, by reason: spread (over more hosts or zones) or space (off a full node) (design §7, Placement)."},
+			Help: "Replicas the reconciler added to move a repo, by reason: spread (over more hosts or zones), space (off a full node) (design §7, Placement), or replication (up to replication_factor, M5.S1)."},
 			[]string{"reason"}),
 		rescans: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_secret_rescans_total",
 			Help: "Secret-scan queue jobs worked by the reconciler, by result (design §11.9)."}, []string{"result"}),
@@ -473,8 +477,9 @@ func (r *Reconciler) healOne(ctx context.Context, lag Lag, sibling transport.Nod
 // Replace adds a healing replica for every repo that has one on a dead or draining node and
 // is below the replication factor on active nodes (M2.C3). The heal loop then seeds it, and
 // once it is current flips it to healthy and retires the old one. At most every spreadEvery it
-// also moves replicas the same way: those sharing a host or zone onto a better-placed node,
-// then those on a full node onto an emptier one.
+// also raises repos below the replication factor, then moves replicas the same way: those
+// sharing a host or zone onto a better-placed node, then those on a full node onto an
+// emptier one.
 func (r *Reconciler) Replace(ctx context.Context) error {
 	placed, err := r.cfg.Store.AddReplacements(ctx, r.cfg.ReplicationFactor, r.cfg.Quorum, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
 	for _, p := range placed {
@@ -489,6 +494,14 @@ func (r *Reconciler) Replace(ctx context.Context) error {
 		return nil
 	}
 	r.lastSpread = now
+	raised, err := r.cfg.Store.AddMissingReplicas(ctx, r.cfg.ReplicationFactor, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
+	for _, p := range raised {
+		r.m.moved.WithLabelValues("replication").Inc()
+		r.cfg.Log.InfoContext(ctx, "replica placed to raise its repo to replication_factor", "repo", int64(p.Repo), "node_id", string(p.Node))
+	}
+	if err != nil {
+		return err
+	}
 	moved, err := r.cfg.Store.AddSpreadMoves(ctx, r.cfg.ReplaceConcurrency, r.cfg.HeartbeatTTL, r.cfg.HealBatch)
 	for _, p := range moved {
 		r.m.moved.WithLabelValues("spread").Inc()

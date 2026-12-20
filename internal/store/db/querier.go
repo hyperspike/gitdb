@@ -22,6 +22,7 @@ type Querier interface {
 	// Replica state and the ref log, as a node reads and advances them (design §5.1 step 8).
 	// The node runs these as node_<id>; its update policy limits it to its own replica rows.
 	GetRefLog(ctx context.Context, arg GetRefLogParams) ([]byte, error)
+	GetRepoByID(ctx context.Context, id int64) (GetRepoByIDRow, error)
 	GetRepoByPath(ctx context.Context, path string) (GetRepoByPathRow, error)
 	// Where a restarting node can fetch from: the repo's other healthy replicas on live nodes,
 	// furthest ahead first (M2.L3).
@@ -42,6 +43,8 @@ type Querier interface {
 	// started and only an operator brings it back (design §7.1). An empty zone or host leaves the
 	// row's alone: on Kubernetes gitdb-operator writes them (migration 0023).
 	RegisterNode(ctx context.Context, arg RegisterNodeParams) (string, error)
+	// The org of a repo named by id (migration 0025), before opening its org context.
+	RepoOrg(ctx context.Context, id int64) (int64, error)
 	// PostgreSQL's refs and generation in one statement, so they are consistent (design §7 step 3).
 	// RLS shows a node the refs of repos it holds a replica of; an empty repo is one row with no ref.
 	RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapshotRow, error)

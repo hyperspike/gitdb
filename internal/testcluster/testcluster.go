@@ -21,6 +21,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/hyperspike/gitdb/internal/app"
 	"github.com/hyperspike/gitdb/internal/certs"
@@ -98,6 +99,7 @@ type Cluster struct {
 	s3proxy       *tcpProxy
 	hostKeyFile   string
 	sshAddrs      []string
+	apiAddrs      []string // each router's public git API (M5.R1), plaintext
 	pki           *pki
 }
 
@@ -111,6 +113,7 @@ type nodeProc struct {
 	id         transport.NodeID
 	ctlAddr    string
 	bulkAddr   string
+	readAddr   string
 	dataDir    string
 	login      string
 	stub       *node.Stub
@@ -314,8 +317,8 @@ func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 		n.login = c.DB.CreateNodeLogin(c.t, string(id))
 	}
 	// A restarted node listens on the same addresses, so routers reconnect to it.
-	ctl, bulk := listen(c.t, orAny(n.ctlAddr)), listen(c.t, orAny(n.bulkAddr))
-	n.ctlAddr, n.bulkAddr = ctl.Addr().String(), bulk.Addr().String()
+	ctl, bulk, read := listen(c.t, orAny(n.ctlAddr)), listen(c.t, orAny(n.bulkAddr)), listen(c.t, orAny(n.readAddr))
+	n.ctlAddr, n.bulkAddr, n.readAddr = ctl.Addr().String(), bulk.Addr().String(), read.Addr().String()
 
 	var cfg config.Node
 	nodeID := certs.Identity{Role: certs.RoleNode, Name: string(id)}
@@ -335,7 +338,7 @@ func (c *Cluster) tryStartNode(id transport.NodeID, first bool) error {
 	p, err := c.tryStart(func(ctx context.Context, ready func()) error {
 		return app.RunNode(ctx, cfg, app.NodeDeps{
 			Deps:    app.Deps{Clock: c.clock, Log: c.logger("gitdb-node", string(id)), HTTP: nodeHTTP, Ready: ready},
-			Handler: handler, Control: ctl, Bulk: bulk,
+			Handler: handler, Control: ctl, Bulk: bulk, Read: read,
 			Dialer: c.faults.Dialer(tgrpc.Dialer(c.pki.client(nodeID, tgrpc.ClientOptions{ControlTimeout: cfg.ControlRPCTimeout.D(), ReconnectMax: cfg.ReconnectMax.D()}))),
 		})
 	})
@@ -372,7 +375,7 @@ func (c *Cluster) startRouter() {
 		DialOptions: []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler())}})))
 	var reg *transport.Registry
 	var ring *keys.Ring
-	gitLis, httpLis, sshLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
+	gitLis, httpLis, sshLis, apiLis := listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0"), listen(c.t, "127.0.0.1:0")
 	p := c.start(func(ctx context.Context, ready func()) error {
 		return app.RunRouter(ctx, cfg, app.RouterDeps{
 			Deps:       app.Deps{Clock: c.clock, Log: c.logger("gitdb-router", fmt.Sprintf("r%d", i+1)), HTTP: httpLis, Ready: ready},
@@ -382,6 +385,7 @@ func (c *Cluster) startRouter() {
 			AccessLog:  c.access,
 			Git:        gitLis,
 			SSH:        sshLis,
+			API:        apiLis,
 		})
 	})
 	c.mu.Lock()
@@ -390,6 +394,7 @@ func (c *Cluster) startRouter() {
 	c.rings = append(c.rings, ring)
 	c.gitURLs = append(c.gitURLs, "http://"+gitLis.Addr().String())
 	c.sshAddrs = append(c.sshAddrs, sshLis.Addr().String())
+	c.apiAddrs = append(c.apiAddrs, apiLis.Addr().String())
 	c.metricsURLs = append(c.metricsURLs, "http://"+httpLis.Addr().String()+"/metrics")
 	c.mu.Unlock()
 }
@@ -654,6 +659,20 @@ func (c *Cluster) GitURL(r int) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.gitURLs[r]
+}
+
+// APIConn dials router r's public git API (M5.R1). The cluster serves it without TLS.
+func (c *Cluster) APIConn(r int) *grpc.ClientConn {
+	c.t.Helper()
+	c.mu.Lock()
+	addr := c.apiAddrs[r]
+	c.mu.Unlock()
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.t.Cleanup(func() { _ = conn.Close() })
+	return conn
 }
 
 // RefreshRegistries makes every router re-read the nodes table now.

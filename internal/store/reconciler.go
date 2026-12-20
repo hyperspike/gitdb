@@ -196,6 +196,75 @@ func (s ReconcilerStore) AddReplacements(ctx context.Context, rf, quorum, perTar
 	return placed, tx.Commit(ctx)
 }
 
+// AddMissingReplicas implements reconciler.Store. It aggregates every live repo, so the
+// reconciler runs it at most once a minute; with fewer than two active nodes there is nowhere
+// to add one, and it reads nothing more (single-node mode, M5.S1).
+func (s ReconcilerStore) AddMissingReplicas(ctx context.Context, rf, perTarget int, alive time.Duration, limit int) ([]reconciler.Placement, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var active int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM nodes WHERE state = 'active'`).Scan(&active); err != nil || active < 2 {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE replicas IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return nil, err
+	}
+	// A repo needs a healthy replica to seed from; one with a replica on a dead or draining
+	// node is AddReplacements' to fix.
+	rows, err := tx.Query(ctx, `
+		SELECT p.id, g.good
+		  FROM repos p
+		  JOIN (SELECT r.repo_id,
+		               count(*) FILTER (WHERE n.state = 'active') AS good,
+		               count(*) FILTER (WHERE n.state = 'active' AND r.state = 'healthy' AND r.lost_at IS NULL) AS sources,
+		               count(*) FILTER (WHERE n.state IN ('dead', 'draining')) AS bad
+		          FROM replicas r JOIN nodes n ON n.id = r.node_id
+		         WHERE r.state <> 'removing'
+		         GROUP BY r.repo_id) g ON g.repo_id = p.id
+		 WHERE p.deleted_at IS NULL AND p.tier = 'hot' AND g.good < $1 AND g.sources > 0 AND g.bad = 0
+		 ORDER BY p.id
+		 LIMIT $2`, rf, limit)
+	if err != nil {
+		return nil, err
+	}
+	need := map[int64]int{}
+	var repos []int64
+	for rows.Next() {
+		var repo, good int64
+		if err := rows.Scan(&repo, &good); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		repos = append(repos, repo)
+		need[repo] = rf - int(good)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(repos) == 0 {
+		return nil, err
+	}
+	p, err := loadPlanner(ctx, tx, alive, repos)
+	if err != nil {
+		return nil, err
+	}
+	var placed []reconciler.Placement
+	for _, repo := range repos {
+		for range need[repo] {
+			c, ok := p.pick(repo, perTarget)
+			if !ok {
+				break
+			}
+			if err := p.place(ctx, tx, repo, c, ""); err != nil {
+				return nil, err
+			}
+			placed = append(placed, reconciler.Placement{Repo: transport.RepoID(repo), Node: transport.NodeID(c.ID)})
+		}
+	}
+	return placed, tx.Commit(ctx)
+}
+
 // hostKey is placement's host key in SQL: the host qualified by its zone, or the node's own id
 // when its host is unknown.
 const hostKey = `CASE WHEN n.host = '' THEN n.zone || chr(1) || chr(1) || n.id ELSE n.zone || chr(1) || n.host END`

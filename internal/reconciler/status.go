@@ -17,6 +17,10 @@ type ClusterStatus struct {
 	// Lost counts live repos with no healthy replica left that isn't stamped lost (missing
 	// from its node's disk) or on a dead node: only the backups hold them (restore --rebuild).
 	Lost int
+	// SingleReplica counts live repos with exactly one healthy replica: one disk holds them,
+	// so losing it loses every push since their last backup. Expected in single-node mode
+	// (M5.S1); in a larger cluster, a repo created with replication_factor 1.
+	SingleReplica int
 	// BehindMaxAge is how long the longest-lagging replica has been behind: the age of the
 	// first commit it hasn't applied.
 	BehindMaxAge time.Duration
@@ -65,6 +69,7 @@ type StatusStore interface {
 
 type statusMetrics struct {
 	belowQuorum, lost, behindAge, maintDue *prometheus.GaugeVec
+	singleReplica                          *prometheus.GaugeVec
 	misplaced                              *prometheus.GaugeVec
 	heartbeat, nodes, findings             *prometheus.GaugeVec
 	standbys, pgLag, pgLagBytes            *prometheus.GaugeVec
@@ -78,8 +83,10 @@ func newStatusMetrics() statusMetrics {
 	return statusMetrics{
 		belowQuorum: g("gitdb_repos_below_quorum", "Repos with fewer healthy replicas on live nodes than the write quorum: pushes to them fail."),
 		lost:        g("gitdb_repos_lost", "Repos with no healthy replica left that is on disk and on a node that isn't dead: only backups hold them."),
-		behindAge:   g("gitdb_replicas_behind_max_age_seconds", "How long the longest-lagging replica has been behind (since the first commit it hasn't applied)."),
-		maintDue:    g("gitdb_maintenance_due_replicas", "Replicas whose weekly maintenance is overdue: the maintenance queue depth."),
+		singleReplica: g("gitdb_single_replica_repos",
+			"Repos with exactly one healthy replica: one disk loss loses their pushes since the last backup (M5.S1)."),
+		behindAge: g("gitdb_replicas_behind_max_age_seconds", "How long the longest-lagging replica has been behind (since the first commit it hasn't applied)."),
+		maintDue:  g("gitdb_maintenance_due_replicas", "Replicas whose weekly maintenance is overdue: the maintenance queue depth."),
 		misplaced: g("gitdb_repos_misplaced",
 			"Repos with two replicas on one host (domain=host), or spanning fewer zones than they could (domain=zone).", "domain"),
 		heartbeat:  g("gitdb_node_heartbeat_age_seconds", "Seconds since each node's last heartbeat.", "node_id"),
@@ -95,7 +102,7 @@ func newStatusMetrics() statusMetrics {
 }
 
 func (s statusMetrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{s.belowQuorum, s.lost, s.behindAge, s.maintDue, s.misplaced, s.heartbeat, s.nodes, s.findings,
+	return []prometheus.Collector{s.belowQuorum, s.lost, s.singleReplica, s.behindAge, s.maintDue, s.misplaced, s.heartbeat, s.nodes, s.findings,
 		s.standbys, s.pgLag, s.pgLagBytes, s.archiveAge, s.archiveFailed}
 }
 
@@ -112,6 +119,7 @@ func (r *Reconciler) Status(ctx context.Context) error {
 	m := r.m.status
 	m.belowQuorum.WithLabelValues().Set(float64(st.BelowQuorum))
 	m.lost.WithLabelValues().Set(float64(st.Lost))
+	m.singleReplica.WithLabelValues().Set(float64(st.SingleReplica))
 	m.behindAge.WithLabelValues().Set(st.BehindMaxAge.Seconds())
 	m.maintDue.WithLabelValues().Set(float64(st.MaintenanceDue))
 	m.misplaced.WithLabelValues("host").Set(float64(st.SharedHost))

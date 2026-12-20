@@ -1,0 +1,26 @@
+# Single-node mode (M5.S1): one GitDB node holding the only replica of every repo, for
+# development and small installs. Layer it over the defaults:
+#
+#   helm install gitdb deploy/helm/gitdb -f deploy/helm/gitdb/values-single-node.yaml
+#
+# Durability, stated plainly: losing the node's volume loses every push since the last
+# backup, so the RPO is backup_interval (1h by default). Set objectStore.bucket and
+# reconciler.kekStore, or there are no backups at all.
+#
+# Leaving it, with no downtime (docs/ops/kubernetes.md has the steps):
+#   1. set nodes.replicas: 3 and reconciler.env.REPLICATION_FACTOR: "3". The reconciler adds
+#      replicas to every repo and healing seeds them, while the routers keep write_quorum 1;
+#   2. once gitdb_single_replica_repos is 0, drop this file (env.PROFILE and the override):
+#      the routers roll to write_quorum 2, and new repos get three replicas.
+# Upgrading GitDB itself restarts the one node: pushes and reads stop while it does.
+
+# profile single-node sets replication_factor and write_quorum to 1 in every service.
+env:
+  PROFILE: single-node
+
+router:
+  replicas: 1
+reconciler:
+  replicas: 1
+nodes:
+  replicas: 1

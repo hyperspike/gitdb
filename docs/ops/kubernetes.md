@@ -61,6 +61,24 @@ gitdb-node   3         3       0          0.1.0     4m
 
 `kubectl get nodeset -o yaml` lists every node with its phase, its state in PostgreSQL, its replica count and its host, and conditions: `Available`, `DatabaseReachable`, `Rolling` (with the reason a roll is waiting).
 
+### Single-node mode
+
+For development and small installs, `values-single-node.yaml` runs one node, one router and one reconciler, with `profile: single-node` (`replication_factor` and `write_quorum` 1; M5.S1):
+
+```sh
+helm install gitdb deploy/helm/gitdb -n gitdb -f deploy/helm/gitdb/values-single-node.yaml \
+  --set postgres.hosts=pg.db:5432 \
+  --set objectStore.bucket=gitdb-backups,objectStore.reconcilerAccessKey=...,objectStore.nodeAccessKey=... \
+  --set reconciler.kekStore=transit:https://bao.example.com:8200
+```
+
+The node holds the only replica of every repo. Losing its volume loses every push since the last backup, so the RPO is `backup_interval` (1h by default), and with no bucket there are no backups at all. Upgrading GitDB restarts the node, and pushes and reads stop while it does. The node and the reconciler log both facts at startup. `gitdb_single_replica_repos` counts the repos with one healthy replica; its alert, GitDBSingleReplicaRepos, fires only once there are two active nodes.
+
+To grow to three nodes with no downtime:
+
+1. Upgrade with `--set nodes.replicas=3 --set reconciler.env.REPLICATION_FACTOR=3`, keeping the preset. The operator adds two nodes. Within a minute the reconciler adds two replicas to every repo (`gitdb_reconciler_replicas_moved_total{reason="replication"}`) and healing seeds them. The routers keep `write_quorum` 1 meanwhile, so pushes go on.
+2. Once `gitdb_single_replica_repos` is 0, upgrade without the preset and without the override. The routers roll to `write_quorum` 2, and new repos get three replicas.
+
 ## Node lifecycle
 
 All of these are a change to the chart's values (or to the `NodeSet`), never a pod deleted by hand.
@@ -121,6 +139,7 @@ Enforce it at admission too (Kyverno's `verifyImages` or the Sigstore policy con
 | Value | Default | |
 |---|---|---|
 | `env` | `{}` | `GITDB_*` settings for every service, e.g. `{WRITE_QUORUM: "2"}` |
+| `env.PROFILE` | unset | `single-node` for one node ([single-node mode](#single-node-mode)) |
 | `nodes.storage.storageClassName` | `local-nvme` | Local PVs; the operator's lost-host detection reads their node affinity |
 | `nodes.replaceAfter` | unset | Replace a node whose pod can't be scheduled this long |
 | `nodes.affinity` | one node per host | Keep it required where you can. With fewer hosts than nodes, some repos must keep two replicas on one host, and losing it can lose pushes only they had acknowledged (the K1 rehearsal did exactly this); GitDBReposMisplaced says so. The reconciler spreads replicas over hosts and zones, and moves them once there is room |

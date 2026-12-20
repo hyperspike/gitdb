@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -33,6 +35,8 @@ const (
 	Prepare        Method = "Prepare"
 	UploadPack     Method = "UploadPack"
 	InternalFetch  Method = "InternalFetch"
+	// Reads is the public API's read connection (only Drop applies).
+	Reads Method = "Reads"
 )
 
 // Rule is the fault applied to calls of one method on one node. The zero Rule passes calls
@@ -263,6 +267,13 @@ func control[T any](ctx context.Context, cl *client, m Method, call func() (T, e
 
 func (cl *client) ID() transport.NodeID { return cl.c.ID() }
 func (cl *client) Close() error         { return cl.c.Close() }
+
+func (cl *client) Reads() (grpc.ClientConnInterface, error) {
+	if cl.f.rule(cl.c.ID(), Reads).Drop {
+		return nil, fmt.Errorf("%w: %s %s dropped by fault injection", transport.ErrUnavailable, cl.c.ID(), Reads)
+	}
+	return cl.c.Reads()
+}
 
 func (cl *client) Promote(ctx context.Context, repo transport.RepoID, tx transport.TxID) error {
 	_, err := control(ctx, cl, Promote, func() (struct{}, error) { return struct{}{}, cl.c.Promote(ctx, repo, tx) })

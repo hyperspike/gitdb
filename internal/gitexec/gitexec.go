@@ -30,6 +30,10 @@ const (
 	Bulk
 	// Maintenance is repacking and pruning.
 	Maintenance
+	// Read is the public git API's reads (M5.R1): log, diff, blame, archive. It gets a cgroup
+	// of its own (read_cgroup), so blame and archive load can't starve Apply or upload-pack;
+	// without one it runs under nice like Bulk.
+	Read
 )
 
 // pinned is config set with command scope on every invocation. It beats every config file and

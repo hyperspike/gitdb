@@ -47,6 +47,17 @@ groups:
           description: Losing that one {{ $labels.domain }} can lose pushes only its replicas had. Add nodes on other hosts or zones.
           runbook: docs/ops/runbooks.md#gitdbreposmisplaced
 
+      - alert: GitDBSingleReplicaRepos
+        # Repos with one healthy replica in a cluster with more than one node (M5.S1). In
+        # single-node mode every repo has one, by design, so the alert waits for a second node.
+        expr: max(gitdb_single_replica_repos) > 0 and on() max(gitdb_nodes{state="active"}) > 1
+        for: 1h
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value }} repos have a single healthy replica"
+          description: Losing that one disk loses their pushes since the last backup. The reconciler raises them to replication_factor when nodes allow.
+          runbook: docs/ops/runbooks.md#gitdbsinglereplicarepos
+
       - alert: GitDBBackupRPO
         # Twice backup_interval (1h): a change this old is in no backup (design §9.2, F21, F32).
         expr: max(gitdb_backup_oldest_unbacked_seconds) > 7200

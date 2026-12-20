@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+
+// RepositoryService describes a repo. Exists and ObjectFormat come from PostgreSQL; Size and
+// Languages from a replica.
+service RepositoryService {
+  rpc Exists(ExistsRequest) returns (ExistsResponse);
+  rpc ObjectFormat(ObjectFormatRequest) returns (ObjectFormatResponse);
+  rpc Size(SizeRequest) returns (SizeResponse);
+  rpc Languages(LanguagesRequest) returns (LanguagesResponse);
+}
+
+message ExistsRequest {
+  ReadHeader header = 1;
+}
+
+// ExistsResponse answers false for a repo that doesn't exist and for one the caller may not
+// read, so it never says more than NOT_FOUND would.
+message ExistsResponse {
+  ResponseHeader header = 1;
+  bool exists = 2;
+}
+
+message ObjectFormatRequest {
+  ReadHeader header = 1;
+}
+
+message ObjectFormatResponse {
+  ResponseHeader header = 1;
+  // format is "sha1" or "sha256".
+  string format = 2;
+}
+
+message SizeRequest {
+  ReadHeader header = 1;
+}
+
+message SizeResponse {
+  ResponseHeader header = 1;
+  // bytes is the replica's size on disk: its packs, loose objects and refs. Objects shared
+  // through a fork network's pool (design §8.2) are not counted.
+  int64 bytes = 2;
+}
+
+message LanguagesRequest {
+  ReadHeader header = 1;
+  // revision defaults to the default branch.
+  string revision = 2;
+}
+
+message LanguagesResponse {
+  ResponseHeader header = 1;
+  // languages are ordered by bytes, largest first. Vendored, generated and binary files
+  // are left out.
+  repeated Language languages = 2;
+}
+
+message Language {
+  string name = 1;
+  int64 bytes = 2;
+  // share is bytes over the total, from 0 to 1.
+  double share = 3;
+}

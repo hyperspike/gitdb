@@ -92,6 +92,8 @@ router:
     labels: {}
     httpsPort: 443
     sshPort: 22
+    # The public git API (gRPC, M5).
+    apiPort: 9443
   env: {}
   resources: {}
   nodeSelector: {}

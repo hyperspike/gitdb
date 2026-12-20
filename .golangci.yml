@@ -32,6 +32,9 @@ linters:
           files:
             - "**/internal/router/**"
             - "**/internal/node/**"
+            # The public git API's front end is gRPC by definition (M5.R1); it still reaches
+            # nodes only through transport.NodeClient.Reads.
+            - "!**/internal/router/api*.go"
           deny:
             - pkg: google.golang.org/grpc
               desc: depend on internal/transport, not gRPC (design §10.2)

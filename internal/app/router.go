@@ -18,6 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 
 	"github.com/hyperspike/gitdb/internal/adminapi"
 	"github.com/hyperspike/gitdb/internal/auth"
@@ -49,6 +51,8 @@ type RouterDeps struct {
 	Git net.Listener
 	// SSH is the SSH front door's listener; nil listens on ssh_listen.
 	SSH net.Listener
+	// API is the public git API's listener; nil listens on api_listen unless it is empty.
+	API net.Listener
 	// AccessLog receives the read access log; nil writes where access_log says.
 	AccessLog io.Writer
 }
@@ -106,7 +110,7 @@ func NodeSource(pool *pgxpool.Pool) transport.Source {
 			if r.State == "dead" {
 				continue
 			}
-			out = append(out, transport.NodeAddr{ID: transport.NodeID(r.ID), ControlAddr: r.ControlAddr, BulkAddr: r.BulkAddr})
+			out = append(out, transport.NodeAddr{ID: transport.NodeID(r.ID), ControlAddr: r.ControlAddr, BulkAddr: r.BulkAddr, ReadAddr: r.ReadAddr})
 		}
 		return out, nil
 	}
@@ -205,6 +209,14 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		gitLis, lingers = ll, append(lingers, ll)
 	}
 	gitSrv := &http.Server{Handler: rt.handler, ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
+	apiLis := d.API
+	if apiLis == nil && cfg.APIListen != "" {
+		if apiLis, err = net.Listen("tcp", cfg.APIListen); err != nil {
+			closeListeners(gitLis, sshLis)
+			return fmt.Errorf("listen api: %w", err)
+		}
+	}
+	var apiOpts []grpc.ServerOption // gitdb_api_* metrics come from the router
 	if cfg.HTTPSCertFile != "" {
 		registerCertExpiry(d.Registry, map[string]string{"https": cfg.HTTPSCertFile})
 		// The HTTPS certificate reloads when its files change (design §10.3: routers reload
@@ -221,14 +233,21 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 			},
 		})
 		if err != nil {
-			closeListeners(gitLis, sshLis)
+			closeListeners(gitLis, sshLis, apiLis)
 			return fmt.Errorf("git TLS: %w", err)
 		}
 		gitSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12,
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return src.Certificate(), nil }}
 		gitLis = tls.NewListener(gitLis, gitSrv.TLSConfig)
+		apiOpts = append(apiOpts, grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12,
+			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return src.Certificate(), nil }})))
 	} else {
 		log.WarnContext(ctx, "https_cert_file is not set: serving git over plain HTTP (development only)")
+	}
+
+	var apiSrv *grpc.Server
+	if apiLis != nil {
+		apiSrv = rt.git.NewAPIServer(apiOpts...)
 	}
 
 	// Everything but the front doors runs on runCtx, which outlives ctx by the drain: metrics,
@@ -236,11 +255,11 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	runCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRun()
 	h := &health{}
-	dr := &drain{pool: pool, grace: cfg.ReadyPGGrace.D()}
+	dr := &drain{pool: pool, grace: cfg.ReadyPGGrace.D(), endStreams: rt.git.EndStreams}
 	h.check = dr.ready
 	g, gctx := errgroup.WithContext(runCtx)
 	if err := common(gctx, g, "gitdb-router", instance, cfg.Common, d.Deps, h); err != nil {
-		closeListeners(gitLis, sshLis)
+		closeListeners(gitLis, sshLis, apiLis)
 		return err
 	}
 	g.Go(func() error { dr.pingPG(gctx); return nil })
@@ -253,9 +272,12 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	if sshSrv != nil {
 		g.Go(func() error { return sshSrv.Serve(sshLis) })
 	}
+	if apiSrv != nil {
+		g.Go(func() error { return apiSrv.Serve(apiLis) })
+	}
 	g.Go(func() error {
 		defer stopRun()
-		dr.run(ctx, gctx, log, cfg.DrainDelay.D(), cfg.DrainTimeout.D(), gitSrv, sshSrv, lingers)
+		dr.run(ctx, gctx, log, cfg.DrainDelay.D(), cfg.DrainTimeout.D(), gitSrv, sshSrv, apiSrv, lingers)
 		return nil
 	})
 	g.Go(func() error {
@@ -307,6 +329,9 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 		},
 	}
 	g.Go(func() error { return listener.Run(failpoint.WithScope(gctx, instance)) })
+	// Event streams wake on commits (M5.E1); a reconnect wakes them too, for missed ones.
+	refLog := &store.RefLogListener{Pool: pool, Log: log, Wake: rt.git.RefLogCommitted}
+	g.Go(func() error { return refLog.Run(gctx) })
 	if ring != nil {
 		g.Go(func() error {
 			t := d.Clock.NewTicker(time.Minute)
@@ -332,10 +357,12 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 
 // drain is the router's readiness and graceful stop (design §10.3).
 type drain struct {
-	pool     *pgxpool.Pool
-	grace    time.Duration
-	draining atomic.Bool
-	lastPG   atomic.Int64 // unix nanos of the last successful ping
+	pool  *pgxpool.Pool
+	grace time.Duration
+	// endStreams ends the API's event streams, which never end on their own (M5.E1).
+	endStreams func()
+	draining   atomic.Bool
+	lastPG     atomic.Int64 // unix nanos of the last successful ping
 }
 
 // ready is /readyz's extra check: not draining, and PostgreSQL reached within ready_pg_grace,
@@ -367,9 +394,12 @@ func (d *drain) pingPG(ctx context.Context) {
 // requests (closing their connections) and SSH its running commands, and the clients read the
 // last of what was sent, all within timeout; what is left is closed. A kill (ErrKilled) or a failure closes everything at once.
 func (d *drain) run(ctx, gctx context.Context, log *slog.Logger, delay, timeout time.Duration, git *http.Server, ssh *sshserver.Server,
-	lingers []*lingerListener) {
+	api *grpc.Server, lingers []*lingerListener) {
 	closeNow := func() {
 		_ = git.Close()
+		if api != nil {
+			api.Stop()
+		}
 		if ssh != nil {
 			sctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -398,6 +428,20 @@ func (d *drain) run(ctx, gctx context.Context, log *slog.Logger, delay, timeout 
 	wg.Go(func() { _ = git.Shutdown(sctx) })
 	if ssh != nil {
 		wg.Go(func() { _ = ssh.Shutdown(sctx) })
+	}
+	if api != nil {
+		if d.endStreams != nil {
+			d.endStreams()
+		}
+		wg.Go(func() {
+			done := make(chan struct{})
+			go func() { api.GracefulStop(); close(done) }()
+			select {
+			case <-done:
+			case <-sctx.Done():
+				api.Stop()
+			}
+		})
 	}
 	wg.Wait()
 	if sctx.Err() != nil {

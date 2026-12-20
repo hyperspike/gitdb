@@ -65,6 +65,24 @@ func NewServer(h transport.NodeServer, o ServerOptions) *Server {
 	return &Server{Control: ctrl, Bulk: bulk}
 }
 
+// NewReadServer is a node's third gRPC server, for the public git API's reads (M5.R1), on a
+// listener of its own: blame or archive load queues there, not behind or in front of control
+// RPCs and upload-pack. register adds the services (gitapi.Server.Register). Only the router
+// may call it.
+func NewReadServer(register func(grpc.ServiceRegistrar), o ServerOptions) *grpc.Server {
+	opts := append([]grpc.ServerOption(nil), o.Options...)
+	if o.TLS != nil {
+		td := o.TrustDomain
+		if td == "" {
+			td = certs.DefaultTrustDomain
+		}
+		opts = append(append(opts, grpc.Creds(o.TLS)), authzOptions(td)...)
+	}
+	s := grpc.NewServer(opts...)
+	register(s)
+	return s
+}
+
 // Serve serves both listeners until one fails or both are stopped.
 func (s *Server) Serve(control, bulk net.Listener) error {
 	errc := make(chan error, 2)

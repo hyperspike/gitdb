@@ -41,6 +41,7 @@ const (
 const (
 	ControlPort = 7001
 	BulkPort    = 7002
+	ReadPort    = 7003 // the public git API's reads (M5.R1)
 	MetricsPort = 9090
 	DataDir     = "/var/lib/gitdb/data"
 	tlsDir      = "/etc/gitdb/tls"
@@ -166,6 +167,8 @@ func Pod(ns *v1alpha1.NodeSet, id string) *corev1.Pod {
 		{Name: "GITDB_BULK_LISTEN", Value: ":" + strconv.Itoa(BulkPort)},
 		{Name: "GITDB_CONTROL_ADVERTISE", Value: addr + ":" + strconv.Itoa(ControlPort)},
 		{Name: "GITDB_BULK_ADVERTISE", Value: addr + ":" + strconv.Itoa(BulkPort)},
+		{Name: "GITDB_READ_LISTEN", Value: ":" + strconv.Itoa(ReadPort)},
+		{Name: "GITDB_READ_ADVERTISE", Value: addr + ":" + strconv.Itoa(ReadPort)},
 		{Name: "GITDB_TELEMETRY_METRICS_ADDR", Value: ":" + strconv.Itoa(MetricsPort)},
 		{Name: "GITDB_TLS_CA_FILE", Value: tlsDir + "/ca.crt"},
 		{Name: "GITDB_TLS_CERT_FILE", Value: tlsDir + "/tls.crt"},
@@ -248,6 +251,7 @@ func Pod(ns *v1alpha1.NodeSet, id string) *corev1.Pod {
 				Ports: []corev1.ContainerPort{
 					{Name: "control", ContainerPort: ControlPort},
 					{Name: "bulk", ContainerPort: BulkPort},
+					{Name: "read", ContainerPort: ReadPort},
 					{Name: "metrics", ContainerPort: MetricsPort},
 				},
 				ReadinessProbe: probe("/readyz", 5, 2),

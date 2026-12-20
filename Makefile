@@ -48,7 +48,8 @@ audit:
 test-e2e:
 	@scripts/e2e.sh
 
-## dev: build and start the compose dev cluster, wait until healthy, print endpoints
+## dev: build and start the compose dev cluster, wait until healthy, print endpoints (SINGLE=1:
+## single-node mode, M5.S1)
 dev:
 	scripts/dev.sh
 

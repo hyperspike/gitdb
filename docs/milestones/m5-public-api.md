@@ -1,6 +1,6 @@
 # M5 — Public git API for the forge
 
-Status: **Planned** 2026-12-20. Nothing built yet. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress** — R1, R2, R4, E1 and S1 built 2026-12-20 (the public API's read path: router front end, node read listener, every R2 read RPC; the ref event stream; single-node mode; each tested end to end in testcluster). R3 waits on SDLC spike 3. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -46,6 +46,13 @@ The phases line up with the SDLC build stages. Phase 1 is stage S1, and it runs 
   - *Alternative:* a separate stateless API tier that reads the nodes over `InternalFetch`-style RPCs. It adds a hop and duplicates the router's routing, so it's not preferred.
 - **mTLS and role identities** for the new listener, the same as M4.X1.
 
+*As built (R1):* the proposed shape, taken as the decision.
+- **Proto.** `proto/gitdb/git/v1` (common, repository, ref, commit, tree, diff, blame, archive), generated into `internal/gen/gitdb/git/v1`, linted with buf's STANDARD rules (every RPC has its own request and response types). Every request's field 1 is a header whose field 1 is the `Repository`, by id or `org/name`; every response's field 1 is a `ResponseHeader` with the generation and repo id. Paths, messages and identities are `bytes`, since git doesn't require UTF-8. `common.proto` documents the status codes.
+- **Router.** `api_listen` (default `:9443`) serves gRPC with the HTTPS certificate (`internal/router/api.go`). It authenticates with the git front door's credentials (Bearer or Basic in the `authorization` metadata, so tokens, OIDC sessions and federated JWTs all work) and resolves the repo by path or by id. By id, it gets the org from `gitdb.repo_org` (migration 0025) and then reads the repo under the org fence. Authz is the same as for fetch: a repo the caller can't read is NOT_FOUND, or UNAUTHENTICATED for an anonymous caller. RefService and RepositoryService's Exists and ObjectFormat are answered from PostgreSQL. Every other read is **forwarded as raw frames** through `grpc.UnknownServiceHandler`: the router decodes only the first request's header (protowire), rewrites it to name the repo by id with `min_generation` set to the generation it chose, adds the repo's HEAD and object format as metadata, and copies frames both ways. A new read RPC therefore needs no router change. The router tries up to 3 replicas while nothing has been sent yet (`gitdb_api_replica_retries_total`). Metrics are `gitdb_api_requests_total{method,code}` and `gitdb_api_seconds{method}`, and each call writes one access record with `transport=api`. The router drains the API with the other front doors: GracefulStop within `drain_timeout`, then Stop.
+- **Node.** A third listener, `read_listen` (default `:7003`, advertised as `nodes.read_addr`, migration 0025), runs its own gRPC server (`tgrpc.NewReadServer`). On it only router certificates may call `gitdb.git.v1.*` (`rolesFor`). `internal/gitapi` serves the reads. Admission is `read_concurrency` (32) requests at once, each bounded by `read_timeout` (60s). Its git processes are a new resource class, `gitexec.Read`, started in `read_cgroup` when one is set and otherwise under nice/ionice like bulk work. The router reaches the listener through `transport.NodeClient.Reads()`, so the depguard rule that keeps gRPC out of the router exempts only `internal/router/api*.go`.
+- **Packaging.** Compose exposes `:9443` and advertises `nodeN:7003`. The chart and gitdb-operator add the `read` (7003) and `api` (9443) ports, the Service port `router.service.apiPort` and the NetworkPolicy rules.
+- **Not done:** `buf breaking` against a release (there is no release yet; the Makefile's check against `main` covers the package from the next commit on), published clients, and moving Create, Delete and Fork behind the API (the REST admin API still does them).
+
 #### M5.R2 Read services
 
 **Deps:** M5.R1
@@ -64,6 +71,20 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
 
 - Commit-graph and bitmaps from maintenance (design §8.1) are expected to be present. LastCommitForPaths and CountCommits depend on the commit-graph for their latency.
 - **Tests:** per-service tests against real repos, plus differential tests against the `git` CLI (M5.T1).
+
+*As built (R2):* every RPC in the table except Create, Delete and Fork, in `internal/gitapi`.
+- **What a caller can read (F5).** A revision is HEAD, a branch or tag name, a full ref name or a full object id. Expressions (`main~1`, `a..b`), abbreviated ids and anything git's DWIM would read as more than a ref are refused. A name resolves through `refs/heads/` then `refs/tags/`, with one `cat-file --batch-check` for all of a request's revisions. An object id must be a commit some ref reaches (`UnreachableWant`, upload-pack's own rule), so a force-pushed-away commit or another fork's objects in a shared pool are NOT_FOUND. Trees and blobs are addressed by revision and path only, never by bare id. Paths are literal pathspecs (`--literal-pathspecs`), with no `..`, empty segments or NUL.
+- **How each RPC runs.**
+  - Commits are parsed from `cat-file --batch`: author and committer with time and zone, subject as git's `%s`, body capped at 64 KiB, `signed` from gpgsig headers, and trailers.
+  - ListCommits and CountCommits use `git log --format=%H` with the filter (`--fixed-strings` for author), then read the commits.
+  - LastCommitForPaths is one path-limited `log --name-only -z` walk that stops when every path has its commit, within 10s (otherwise `truncated`).
+  - Diffs run `diff-tree --raw --numstat -z -M` for the file list, then `diff-tree -p` split by `diff --git` headers. A type change is two patch sections and one raw entry, so the sections are joined. Patches are capped per file (512 KiB) and per call (1000 files). Larger diffs stream stats for the rest, with `files_truncated`.
+  - Blame runs `blame --porcelain`, 5000 lines per call, joined into ranges, each commit sent once.
+  - Archives run `git archive` of the **tree** with `--mtime` set to the commit's time, so the bytes depend only on the cache key (tree, mtime, format, prefix). They are cached under `data_dir/cache/archives` up to `archive_cache_size` (1 GiB), least recently served dropped first.
+  - Languages sums blob sizes by extension (a small linguist subset; vendored and generated paths left out), cached by root tree id.
+  - Size walks the replica's directory.
+- **Tests:** `internal/gitapi` (over bufconn with real git: every RPC, refusals of expressions, abbreviated and unreachable ids, forged page tokens, behind-generation replicas, limits and binary detection). `TestPublicAPIReads` in testcluster runs the whole path.
+- **Open:** blob reads by id (the forge has paths for every blob a diff names, so none is planned), SHA-256 repos (the code handles both id lengths; untested), and the M5.T1 differential corpus.
 
 #### M5.R3 Page-shaped composite RPCs
 
@@ -85,6 +106,12 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
 - A request may pass `min_generation`, so a caller sees its own API write or push (read-your-writes). The router waits up to `read_wait` for a replica to catch up, then returns a retryable error.
 - Reads that span several requests, such as pagination, pin the generation in the page token. A later page that can't be served at that generation fails cleanly, so a list is never mixed across generations.
 
+*As built (R4):*
+- **Replica reads.** The node resolves a request's revisions under the repo lock together with its applied generation (`Node.Pin`), so the refs it reads are exactly PostgreSQL's at that generation (I2). The response carries that generation. After the lock, git runs on object ids only, so an Apply that lands meanwhile changes nothing the request reads. The router picks a current replica as fetch does (`pickReplica`, `read_wait`). `min_generation` above the repo's generation is OUT_OF_RANGE. A replica that can't reach `min_generation` in time is UNAVAILABLE.
+- **PostgreSQL reads.** RefService reads the refs and `repos.generation` in **one statement** (`RefsPage`). The commit CAS changes both in one transaction, so one snapshot has them agree. The older `Refs` read used for advertisements only guarantees refs at least as new as the generation.
+- **Page tokens.** Node lists pin the resolved commit ids, the generation and an offset; every id in a token passes the reachability check again, so a forged token reads nothing a revision couldn't. A ListRefs token pins the generation and the last name. If the repo has moved on, the router rebuilds the refs at the token's generation by undoing `ref_log` rows newest first, up to 1000 generations back; past that the token is NOT_FOUND ("page token expired").
+- **Test:** `TestPublicAPIReads` shows read-your-writes after a push, a ListRefs page 2 that still answers for its generation after a push deleted the ref it returns, and reads continuing with two of three replicas killed.
+
 #### M5.E1 Ref event stream
 
 **Deps:** M5.R1
@@ -100,6 +127,15 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
 - RLS: a consumer sees only the orgs its identity is fenced to. forge-operator and the forge's own workers use a cross-org role.
 - `ref_log` retention (the 1 year audit tail, design §11.10) limits how far back a cursor can resume. An expired cursor gets a distinct error, so a consumer knows to resync.
 
+*As built (E1), 2026-12-20:*
+- **Ordering decision: hold back at xmin, not serialize.** Migration 0026 gives every `ref_log` row `seq` (a sequence) and `xid` (`pg_current_xact_id()`), both column defaults, so the push CAS, restore and fork write nothing new and pushes take no new lock. The stream reads in batches: a batch is the rows with `lo ≤ xid < hi`, where `hi` is `pg_snapshot_xmin(pg_current_snapshot())` when the batch began. Every transaction below it has finished and none can start below it, so a batch is final when read and has no gaps to wait out. Rows go in `seq` order within a batch. Within a repo that is generation order: the CAS takes the `repos` row lock before inserting, so the next push's `nextval` comes after this one commits, and generation *n* is final whenever *n+1* is. The cursor is (lo, hi, seq), base64url JSON, opaque to consumers. The cost is latency, not throughput: an event waits for every transaction older than it, so a long-running transaction anywhere in the database (a migration, a stuck session) stalls the stream until it ends, and `TestRefEventStream` holds one open to show this. The M2 benchmark comparison against serialized assignment was not run; serialization was ruled out because it puts a cluster-wide lock in every push.
+- **`EventService.StreamRefUpdates`** (`proto/gitdb/git/v1/event.proto`, `internal/router/api_events.go`) is answered by the router from PostgreSQL. The first response carries the starting cursor; later responses carry events (filtered by `ref_prefixes`, events left with no update dropped) or, when only the cursor moved, the cursor alone at most every 10s. Each event has the repo, org, generation, updates (old/new hex, empty for create/delete), `principal_id`, `auth_method`, `committed_at` and the push's txid. `acting_for_principal_id` is reserved for M5.A3 and is 0.
+- **Waking:** a statement trigger sends `NOTIFY gitdb_ref_log` with no payload. Each router keeps one LISTEN connection (`store.RefLogListener`, which shares its reconnect loop with the authz listener) and wakes every stream. A caught-up stream also polls every second, for rows held back behind a transaction that sends no NOTIFY and for a lost listener.
+- **Who may stream:** a repo's readers for that repo; an org's admins for the org (`gitdb.is_org_admin`, which refuses scoped credentials); a site admin for every org, through `gitdb.ref_events` (a `SECURITY DEFINER` function that checks `is_site_admin` before it reads). A scope the caller can't read is NOT_FOUND, or UNAUTHENTICATED for an anonymous caller; every-org streams by anyone else are PERMISSION_DENIED. Org and repo streams read under the org fence. Forge workers need a site-admin principal until M5.A2's service identities.
+- **Cursors:** malformed is INVALID_ARGUMENT. A cursor whose `hi` is above the current horizon (another database, or a restore to an older one) is OUT_OF_RANGE, meaning "resync, then start_at_now". Nothing prunes `ref_log` yet (the retention job comes with design §11.10's audit tail), so cursors don't expire. When pruning lands it must record its horizon, and cursors below it get the same OUT_OF_RANGE.
+- **Drain:** a draining router ends its streams with UNAVAILABLE before `GracefulStop` and refuses new ones, so a drain doesn't wait `drain_timeout` on streams that never end. Consumers resume from their cursor on another router. `gitdb_api_event_streams` counts the open streams.
+- **Not done:** reading from a PostgreSQL replica (there is no read-replica DSN yet; on a replica, xmin would have to come from the replica's own snapshot, which works the same way).
+
 #### M5.S1 Single-node mode
 
 **Deps:** M4.K1
@@ -114,6 +150,17 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
   - one disk loss loses every push since the last backup, so RPO is `backup_interval`;
   - the node logs a startup warning, and a `gitdb_single_replica_repos` gauge feeds an info alert in multi-node clusters.
 - **Upgrade path:** adding nodes to a single-node install raises RF to 3 through normal healing, with no downtime.
+
+*As built (S1), 2026-12-20:*
+- **Profile.** A `profile` setting, common to every service, is a preset layer over the defaults: `single-node` sets `replication_factor` and `write_quorum` to 1 wherever the file, the environment or a flag didn't set them (`config.Profiles`). An unknown profile is a startup error. The node logs a startup warning that it holds the only replica of every repo, with the RPO. The reconciler logs one whenever `replication_factor` is 1, and a stronger one if backups are off too.
+- **Packaging.**
+  - Compose: `docker-compose.single.yml` (`make dev SINGLE=1`) runs node1, the router and the reconciler in the profile; node2 and node3 go to a `multi-node` profile nothing starts. PostgreSQL keeps its two Patroni members, which the migrate job and the e2e clients name.
+  - Helm: `values-single-node.yaml` sets one router, one reconciler, a NodeSet of one and `env.PROFILE`.
+  - Docs: [Kubernetes](../ops/kubernetes.md#single-node-mode) covers the install and the growth steps.
+- **Reconciler.** With one node, nothing it runs has anything to do: replacements need a dead or draining node, healing a lagging sibling, spread and space moves a second node. `TestSingleNode` advances it for 20 rounds and checks that it logs no warning. The one gap was the **upgrade path**: nothing raised a repo whose replicas were all on active nodes but fewer than `replication_factor`. The new `AddMissingReplicas` does that. It runs on the spread cadence (once a minute, since it aggregates every repo) and reads nothing with fewer than two active nodes. It covers live hot repos with a healthy replica to seed from and none on a dead or draining node (those are the replacement loop's), and places up to `replication_factor` on the best-spread free nodes (`gitdb_reconciler_replicas_moved_total{reason="replication"}`). It also raises repos created while nodes were down, in any cluster.
+- **Gauge and alert.** `gitdb_single_replica_repos` counts live repos with exactly one healthy replica. The info alert GitDBSingleReplicaRepos fires after an hour of it with more than one active node, with a runbook.
+- **Upgrade path, as tested.** `TestSingleNode` runs one node in the profile (push, clone), adds two nodes, and restarts the reconciler without the profile. Every repo reaches three healthy replicas, and the next push lands on all three. The routers must keep `write_quorum` 1 until the new replicas are seeded, so the growth steps move the reconciler first (`reconciler.env.REPLICATION_FACTOR: "3"`) and drop the preset once `gitdb_single_replica_repos` is 0.
+- **Not done:** a compose run of `make dev SINGLE=1` end to end (the override is checked with `docker compose config`; the in-process test covers the behaviour).
 
 ### Phase 2: server-side writes
 
@@ -243,8 +290,8 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 
 | Item | Status |
 |---|---|
-| Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Open |
-| `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Open; measure both |
+| Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Router plus a node read listener, built 2026-12-20 (M5.R1 as-built) |
+| `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
 | Token issuer (SDLC §8 open 2) | Open; the forge is recommended |
 | Event transport beyond Postgres plus gRPC streams, such as NATS (SDLC §8 open 7) | Open; Postgres is recommended to start |
 | Server-side commit signing (M5.W1) | Open |

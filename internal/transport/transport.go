@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+
+	"google.golang.org/grpc"
 )
 
 // NodeID names a storage node (nodes.id).
@@ -238,6 +240,11 @@ type NodeClient interface {
 	Prepare(ctx context.Context, hdr PrepareHeader) (PackWriter, error)
 	UploadPack(ctx context.Context, hdr UploadPackHeader) (io.ReadWriteCloser, error)
 	InternalFetch(ctx context.Context, hdr InternalFetchHeader) (io.ReadWriteCloser, error)
+
+	// Reads is a connection to the node's read listener, which serves the public git API's
+	// reads (gitdb.git.v1, M5.R1). The router forwards those requests as they are, so this
+	// is a gRPC connection rather than methods. ErrUnavailable if the node has none.
+	Reads() (grpc.ClientConnInterface, error)
 
 	// Close releases the client's connections.
 	Close() error

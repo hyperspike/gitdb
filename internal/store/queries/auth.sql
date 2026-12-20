@@ -6,6 +6,15 @@
 -- name: GetOrgByName :one
 SELECT id FROM orgs WHERE name = @name AND erased_at IS NULL;
 
+-- name: RepoOrg :one
+-- The org of a repo named by id (migration 0025), before opening its org context.
+SELECT coalesce(gitdb.repo_org(@id::bigint), 0)::bigint AS org_id;
+
+-- name: GetRepoByID :one
+SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum
+  FROM repos
+ WHERE id = @id AND deleted_at IS NULL;
+
 -- name: GetRepoByPath :one
 SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum
   FROM repos

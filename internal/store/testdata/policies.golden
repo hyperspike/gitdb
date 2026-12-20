@@ -58,6 +58,9 @@ public.ref_log node_read PERMISSIVE SELECT {gitdb_node}
 public.ref_log org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
   using: (org_id = ( SELECT gitdb.current_org() AS current_org))
   check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.ref_log owner_ref_events PERMISSIVE SELECT {gitdb_owner}
+  using: (current_setting('gitdb.ref_events'::text, true) = 'on'::text)
+  check: 
 public.ref_log reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true
@@ -108,6 +111,9 @@ public.repos operator_read PERMISSIVE SELECT {gitdb_operator}
 public.repos org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
   using: (org_id = ( SELECT gitdb.current_org() AS current_org))
   check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.repos owner_repo_lookup PERMISSIVE SELECT {gitdb_owner}
+  using: (current_setting('gitdb.repo_lookup'::text, true) = 'on'::text)
+  check: 
 public.repos reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true

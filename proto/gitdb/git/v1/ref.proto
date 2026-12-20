@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+
+// RefService reads refs. The router serves it from PostgreSQL, the source of truth for refs
+// (design §4), so it needs no replica; the generation is the one the refs were read at.
+service RefService {
+  rpc ListRefs(ListRefsRequest) returns (ListRefsResponse);
+  rpc FindBranch(FindBranchRequest) returns (FindBranchResponse);
+  rpc FindTag(FindTagRequest) returns (FindTagResponse);
+  rpc FindDefaultBranch(FindDefaultBranchRequest) returns (FindDefaultBranchResponse);
+  rpc RefExists(RefExistsRequest) returns (RefExistsResponse);
+}
+
+// Ref is one ref.
+message Ref {
+  string name = 1;
+  string target = 2;
+}
+
+message ListRefsRequest {
+  ReadHeader header = 1;
+  // prefixes limit the list to refs under any of them, e.g. "refs/heads/". Empty lists all.
+  repeated string prefixes = 2;
+  Page page = 3;
+}
+
+message ListRefsResponse {
+  ResponseHeader header = 1;
+  // refs are in byte order of their names.
+  repeated Ref refs = 2;
+  string next_page_token = 3;
+}
+
+message FindBranchRequest {
+  ReadHeader header = 1;
+  // name is a branch name ("main") or a full ref ("refs/heads/main").
+  string name = 2;
+}
+
+message FindTagRequest {
+  ReadHeader header = 1;
+  // name is a tag name ("v1.0") or a full ref ("refs/tags/v1.0").
+  string name = 2;
+}
+
+// FindBranchResponse is a found branch. A missing one is NOT_FOUND.
+message FindBranchResponse {
+  ResponseHeader header = 1;
+  Ref ref = 2;
+}
+
+// FindTagResponse is a found tag ref. A missing one is NOT_FOUND. CommitService.GetTag reads
+// the tag object.
+message FindTagResponse {
+  ResponseHeader header = 1;
+  Ref ref = 2;
+}
+
+message FindDefaultBranchRequest {
+  ReadHeader header = 1;
+}
+
+message FindDefaultBranchResponse {
+  ResponseHeader header = 1;
+  // name is HEAD's target, e.g. "refs/heads/main"; target is empty if that branch is unborn.
+  Ref ref = 2;
+}
+
+message RefExistsRequest {
+  ReadHeader header = 1;
+  // name is a full ref name.
+  string name = 2;
+}
+
+message RefExistsResponse {
+  ResponseHeader header = 1;
+  bool exists = 2;
+}

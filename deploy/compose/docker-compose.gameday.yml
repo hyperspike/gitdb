@@ -29,6 +29,7 @@ services:
       GITDB_PG_DSN: postgres://node_node4@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem&sslcert=/certs/pg-node_node4.pem&sslkey=/certs/pg-node_node4-key.pem
       GITDB_CONTROL_ADVERTISE: toxiproxy:17401
       GITDB_BULK_ADVERTISE: toxiproxy:17402
+      GITDB_READ_ADVERTISE: node4:7003
       GITDB_TLS_CERT_FILE: /certs/node4.pem
       GITDB_TLS_KEY_FILE: /certs/node4-key.pem
     volumes: ["secrets:/certs:ro", "node4-data:/var/lib/gitdb/data"]
@@ -42,6 +43,7 @@ services:
       GITDB_PG_DSN: postgres://node_node5@toxiproxy:15432,toxiproxy:15433/gitdb?target_session_attrs=read-write&sslmode=verify-full&sslrootcert=/certs/ca.pem&sslcert=/certs/pg-node_node5.pem&sslkey=/certs/pg-node_node5-key.pem
       GITDB_CONTROL_ADVERTISE: toxiproxy:17501
       GITDB_BULK_ADVERTISE: toxiproxy:17502
+      GITDB_READ_ADVERTISE: node5:7003
       GITDB_TLS_CERT_FILE: /certs/node5.pem
       GITDB_TLS_KEY_FILE: /certs/node5-key.pem
     volumes: ["secrets:/certs:ro", "node5-data:/var/lib/gitdb/data"]

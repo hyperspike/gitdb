@@ -16,6 +16,10 @@ tests:
         values: 0 2x70
       - series: gitdb_repos_misplaced{instance="rc1", domain="zone"}
         values: 0x70
+      - series: gitdb_single_replica_repos{instance="rc1"}
+        values: 3x70
+      - series: gitdb_nodes{instance="rc1", state="active"}
+        values: 1x10 3x60
       - series: gitdb_backup_oldest_unbacked_seconds{instance="rc1"}
         values: 3600 7300x15
       - series: gitdb_restore_tests_total{instance="rc1", result="failed"}
@@ -71,6 +75,20 @@ tests:
               summary: 2 repos have replicas sharing a host
               description: Losing that one host can lose pushes only its replicas had. Add nodes on other hosts or zones.
               runbook: docs/ops/runbooks.md#gitdbreposmisplaced
+      - eval_time: 9m
+        alertname: GitDBSingleReplicaRepos
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: GitDBSingleReplicaRepos
+        exp_alerts: []
+      - eval_time: 71m
+        alertname: GitDBSingleReplicaRepos
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations:
+              summary: 3 repos have a single healthy replica
+              description: Losing that one disk loses their pushes since the last backup. The reconciler raises them to replication_factor when nodes allow.
+              runbook: docs/ops/runbooks.md#gitdbsinglereplicarepos
       - eval_time: 12m
         alertname: GitDBBackupRPO
         exp_alerts:

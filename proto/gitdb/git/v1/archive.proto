@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+
+// ArchiveService streams a tree as an archive. Archives are cached on the node by tree id,
+// format, prefix and path, so a release download is built once.
+service ArchiveService {
+  rpc GetArchive(GetArchiveRequest) returns (stream GetArchiveResponse);
+}
+
+enum ArchiveFormat {
+  ARCHIVE_FORMAT_UNSPECIFIED = 0;
+  ARCHIVE_FORMAT_TAR = 1;
+  ARCHIVE_FORMAT_TAR_GZ = 2;
+  ARCHIVE_FORMAT_ZIP = 3;
+}
+
+message GetArchiveRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  ArchiveFormat format = 3;
+  // prefix is put before every path, e.g. "project-1.0/". Empty means none.
+  string prefix = 4;
+  // path archives only this directory.
+  bytes path = 5;
+}
+
+message GetArchiveResponse {
+  // header, commit_id and tree_id are on the first message only.
+  ResponseHeader header = 1;
+  string commit_id = 2;
+  string tree_id = 3;
+  bytes data = 4;
+}

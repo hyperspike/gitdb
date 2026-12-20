@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The public git API (M5). Unlike gitdb.node.v1 it is a public contract: fields are only ever
+// added, never renumbered or retyped, and buf breaking guards every release.
+//
+// Every request's field 1 is a header whose field 1 is the Repository. The router reads only
+// that much of a read request: it authenticates the caller, resolves and authorizes the repo,
+// picks a replica at the repo's generation (design §6) and forwards the request to it.
+//
+// Errors are gRPC status codes:
+//   - UNAUTHENTICATED: no or bad credentials.
+//   - NOT_FOUND: the repo (also when the caller may not read it, so names don't leak), a
+//     revision, a path, or an expired page token.
+//   - PERMISSION_DENIED: the caller can read the repo but not do this.
+//   - INVALID_ARGUMENT: a malformed request.
+//   - OUT_OF_RANGE: min_generation is above the repo's generation.
+//   - UNAVAILABLE: no replica could serve it in time, or a dependency is down. Retry.
+//   - RESOURCE_EXHAUSTED: a size or time cap was hit where truncating isn't possible.
+//   - ABORTED: a write's expected old value didn't match (the write changed nothing).
+//   - FAILED_PRECONDITION: the repo's state doesn't allow the call (e.g. archived).
+//
+// Paths, commit messages and identities are bytes: git doesn't require them to be UTF-8.
+
+// Repository names a repo by id or by "org/name".
+message Repository {
+  oneof repo {
+    int64 id = 1;
+    string path = 2;
+  }
+}
+
+// ReadHeader is field 1 of every read request.
+message ReadHeader {
+  Repository repository = 1;
+  // min_generation asks for a replica at or past this generation, so a caller sees its own
+  // push or API write (read-your-writes). 0 takes the repo's current generation.
+  int64 min_generation = 2;
+}
+
+// ResponseHeader is field 1 of every response, or of a stream's first message. Equal
+// (repo, generation) means equal answers, so callers may cache by it and derive ETags from it.
+message ResponseHeader {
+  int64 generation = 1;
+  // repository_id is the repo's id, whichever way the request named it.
+  int64 repository_id = 2;
+}
+
+// Signature is an author, committer or tagger.
+message Signature {
+  bytes name = 1;
+  bytes email = 2;
+  google.protobuf.Timestamp when = 3;
+  // timezone is git's offset, e.g. "+0200".
+  string timezone = 4;
+}
+
+// Commit is one commit.
+message Commit {
+  string id = 1;
+  string tree_id = 2;
+  repeated string parent_ids = 3;
+  Signature author = 4;
+  Signature committer = 5;
+  // subject is the message's first paragraph joined into one line.
+  bytes subject = 6;
+  // body is the whole message, capped at 64 KiB; body_size is its real size.
+  bytes body = 7;
+  int64 body_size = 8;
+  // signed says the commit carries a gpgsig or gpgsig-sha256 header. gitdb doesn't verify it.
+  bool signed = 9;
+  // trailers are the message's git trailers ("Signed-off-by", "Co-Authored-By"...).
+  repeated Trailer trailers = 10;
+}
+
+// Trailer is one "Key: value" trailer of a commit message.
+message Trailer {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+// ObjectType is a git object type.
+enum ObjectType {
+  OBJECT_TYPE_UNSPECIFIED = 0;
+  OBJECT_TYPE_COMMIT = 1;
+  OBJECT_TYPE_TREE = 2;
+  OBJECT_TYPE_BLOB = 3;
+  OBJECT_TYPE_TAG = 4;
+}
+
+// Page asks for one page of a list.
+message Page {
+  // size is the most items to return; 0 means 100, and the cap is 1000.
+  int32 size = 1;
+  // token is the previous response's next_page_token; empty starts at the beginning. A token
+  // pins what the first page resolved, so a list is never mixed across generations.
+  string token = 2;
+}

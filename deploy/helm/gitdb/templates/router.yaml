@@ -40,6 +40,7 @@ spec:
   ports:
   - {name: https, port: {{ .Values.router.service.httpsPort }}, targetPort: https}
   - {name: ssh, port: {{ .Values.router.service.sshPort }}, targetPort: ssh}
+  - {name: api, port: {{ .Values.router.service.apiPort }}, targetPort: api}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -101,6 +102,7 @@ spec:
         {{- include "gitdb.commonEnv" $v | nindent 8 }}
         - {name: GITDB_HTTPS_LISTEN, value: ":8443"}
         - {name: GITDB_SSH_LISTEN, value: ":2222"}
+        - {name: GITDB_API_LISTEN, value: ":9443"}
         - {name: GITDB_HTTPS_CERT_FILE, value: /etc/gitdb/https/tls.crt}
         - {name: GITDB_HTTPS_KEY_FILE, value: /etc/gitdb/https/tls.key}
         - {name: GITDB_SSH_HOST_KEY_FILES, value: "/etc/gitdb/secrets/ssh_host_ed25519_key,/etc/gitdb/secrets/ssh_host_ecdsa_key"}
@@ -110,6 +112,7 @@ spec:
         ports:
         - {name: https, containerPort: 8443}
         - {name: ssh, containerPort: 2222}
+        - {name: api, containerPort: 9443}
         - {name: metrics, containerPort: 9090}
         # Every 2s with one failure: the front door must see a drain within drain_delay.
         {{- include "gitdb.probes" (dict "period" 2 "failures" 1) | nindent 8 }}

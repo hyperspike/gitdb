@@ -83,16 +83,25 @@ func Dial(a transport.NodeAddr, o ClientOptions) (*Client, error) {
 		_ = ctrl.Close()
 		return nil, fmt.Errorf("dial %s bulk: %w", a.ID, err)
 	}
-	return &Client{
+	c := &Client{
 		id: a.ID, ctrlConn: ctrl, bulkConn: bulk, timeout: o.ControlTimeout,
 		ctrl: nodev1.NewControlServiceClient(ctrl), bulk: nodev1.NewBulkServiceClient(bulk),
-	}, nil
+	}
+	if a.ReadAddr != "" {
+		// Reads fail fast, like bulk streams: the router moves them to another replica.
+		if c.readConn, err = grpc.NewClient(a.ReadAddr, base...); err != nil {
+			_, _ = ctrl.Close(), bulk.Close()
+			return nil, fmt.Errorf("dial %s read: %w", a.ID, err)
+		}
+	}
+	return c, nil
 }
 
 // Client is the gRPC transport.NodeClient.
 type Client struct {
 	id                 transport.NodeID
 	ctrlConn, bulkConn *grpc.ClientConn
+	readConn           *grpc.ClientConn // nil: the node has no read listener
 	ctrl               nodev1.ControlServiceClient
 	bulk               nodev1.BulkServiceClient
 	timeout            time.Duration
@@ -104,7 +113,21 @@ var _ transport.NodeClient = (*Client)(nil)
 func (c *Client) ID() transport.NodeID { return c.id }
 
 // Close implements transport.NodeClient.
-func (c *Client) Close() error { return errors.Join(c.ctrlConn.Close(), c.bulkConn.Close()) }
+func (c *Client) Close() error {
+	err := errors.Join(c.ctrlConn.Close(), c.bulkConn.Close())
+	if c.readConn != nil {
+		err = errors.Join(err, c.readConn.Close())
+	}
+	return err
+}
+
+// Reads implements transport.NodeClient.
+func (c *Client) Reads() (grpc.ClientConnInterface, error) {
+	if c.readConn == nil {
+		return nil, fmt.Errorf("%w: node %s has no read listener", transport.ErrUnavailable, c.id)
+	}
+	return c.readConn, nil
+}
 
 func (c *Client) ctx(ctx context.Context) (context.Context, context.CancelFunc) {
 	if c.timeout <= 0 {

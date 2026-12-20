@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/tree.proto";
+
+// DiffService compares trees on a replica. Renames are detected (git's -M, 50% similarity).
+service DiffService {
+  // CommitDiff is a commit against its first parent (or the empty tree for a root commit).
+  rpc CommitDiff(CommitDiffRequest) returns (stream CommitDiffResponse);
+  // CompareDiff is base against head; with merge_base, the merge base of the two against
+  // head, as a pull request shows it ("base...head").
+  rpc CompareDiff(CompareDiffRequest) returns (stream CompareDiffResponse);
+  // DiffStats is the per-file counts only.
+  rpc DiffStats(DiffStatsRequest) returns (DiffStatsResponse);
+  // FileList is the changed paths and their status only.
+  rpc FileList(FileListRequest) returns (FileListResponse);
+  // RawPatch streams git format-patch style output for base..head (or a commit's parent..
+  // commit when base is empty), as a mailbox.
+  rpc RawPatch(RawPatchRequest) returns (stream RawPatchResponse);
+}
+
+message DiffOptions {
+  // paths limit the diff to these paths and what is under them.
+  repeated bytes paths = 1;
+  // ignore_whitespace: "" (none), "all" (-w), "change" (-b), "eol" (--ignore-space-at-eol).
+  string ignore_whitespace = 2;
+  // context_lines; 0 means 3.
+  int32 context_lines = 3;
+  // max_patch_bytes caps one file's patch; 0 means 512 KiB. A file over it has
+  // patch_truncated set and no patch.
+  int64 max_patch_bytes = 4;
+  // max_files caps the files with patches; 0 means 1000. Later files come with stats only.
+  int32 max_files = 5;
+}
+
+message CommitDiffRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  DiffOptions options = 3;
+}
+
+message CompareDiffRequest {
+  ReadHeader header = 1;
+  string base = 2;
+  string head = 3;
+  bool merge_base = 4;
+  DiffOptions options = 5;
+}
+
+// FileStatus is how a path changed.
+enum FileStatus {
+  FILE_STATUS_UNSPECIFIED = 0;
+  FILE_STATUS_ADDED = 1;
+  FILE_STATUS_DELETED = 2;
+  FILE_STATUS_MODIFIED = 3;
+  FILE_STATUS_RENAMED = 4;
+  FILE_STATUS_COPIED = 5;
+  FILE_STATUS_TYPE_CHANGED = 6;
+}
+
+message FileDiff {
+  FileStatus status = 1;
+  bytes old_path = 2;
+  bytes new_path = 3;
+  string old_id = 4;
+  string new_id = 5;
+  EntryMode old_mode = 6;
+  EntryMode new_mode = 7;
+  // similarity is the rename or copy score, 0–100.
+  int32 similarity = 8;
+  bool binary = 9;
+  int32 additions = 10;
+  int32 deletions = 11;
+  // patch is the unified diff from the first "@@" on; empty for binary files.
+  bytes patch = 12;
+  bool patch_truncated = 13;
+}
+
+message CommitDiffResponse {
+  // header and the resolved ids are on the first message only.
+  ResponseHeader header = 1;
+  string base_id = 2;
+  string head_id = 3;
+  // files come in git's order, several per message.
+  repeated FileDiff files = 4;
+  // files_truncated, on the last message, says files beyond max_files came without patches.
+  bool files_truncated = 5;
+}
+
+message CompareDiffResponse {
+  // As CommitDiffResponse.
+  ResponseHeader header = 1;
+  string base_id = 2;
+  string head_id = 3;
+  // files come in git's order, several per message.
+  repeated FileDiff files = 4;
+  // files_truncated, on the last message, says files beyond max_files came without patches.
+  bool files_truncated = 5;
+}
+
+message FileStat {
+  FileStatus status = 1;
+  bytes old_path = 2;
+  bytes new_path = 3;
+  int32 additions = 4;
+  int32 deletions = 5;
+  bool binary = 6;
+}
+
+// DiffStatsRequest and FileListRequest take CompareDiffRequest's range; only options.paths and
+// options.ignore_whitespace apply.
+message DiffStatsRequest {
+  ReadHeader header = 1;
+  string base = 2;
+  string head = 3;
+  bool merge_base = 4;
+  DiffOptions options = 5;
+}
+
+message FileListRequest {
+  ReadHeader header = 1;
+  string base = 2;
+  string head = 3;
+  bool merge_base = 4;
+  DiffOptions options = 5;
+}
+
+message DiffStatsResponse {
+  ResponseHeader header = 1;
+  string base_id = 2;
+  string head_id = 3;
+  repeated FileStat files = 4;
+  int64 additions = 5;
+  int64 deletions = 6;
+}
+
+message FileListResponse {
+  ResponseHeader header = 1;
+  string base_id = 2;
+  string head_id = 3;
+  repeated FileStat files = 4;
+}
+
+message RawPatchRequest {
+  ReadHeader header = 1;
+  string base = 2;
+  string head = 3;
+}
+
+message RawPatchResponse {
+  ResponseHeader header = 1;
+  bytes data = 2;
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -129,6 +130,18 @@ var methodRoles = map[string][]certs.Role{
 	nodev1.ControlService_Restore_FullMethodName:        {certs.RoleReconciler},
 }
 
+// readAPIPrefix is the public git API's package (M5.R1). On a node's read listener only the
+// router may call it: the router has authenticated and authorized the end user, and rewrote
+// the request for the replica it chose.
+const readAPIPrefix = "/gitdb.git.v1."
+
+func rolesFor(method string) []certs.Role {
+	if strings.HasPrefix(method, readAPIPrefix) {
+		return []certs.Role{certs.RoleRouter}
+	}
+	return methodRoles[method]
+}
+
 type peerKey struct{}
 
 // peerIdentity is the caller's identity, when the server checked one.
@@ -151,7 +164,7 @@ func authorize(ctx context.Context, method, td string) (context.Context, error) 
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, err.Error())
 	}
-	if !slices.Contains(methodRoles[method], id.Role) {
+	if !slices.Contains(rolesFor(method), id.Role) {
 		return nil, status.Errorf(codes.PermissionDenied, "%s may not call %s", id, method)
 	}
 	return context.WithValue(ctx, peerKey{}, id), nil

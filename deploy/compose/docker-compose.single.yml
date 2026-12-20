@@ -1,0 +1,23 @@
+# Single-node mode (M5.S1), layered on docker-compose.yml: one GitDB node, one router, the
+# reconciler, and PostgreSQL as in the full cluster. `make dev SINGLE=1` starts it, or:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.single.yml up -d
+#
+# Every service runs with profile single-node (replication_factor and write_quorum 1). node2
+# and node3 are left out by putting them in a profile nothing starts; `--profile multi-node`
+# brings them back. Backups still go to the s3 service: with one replica they are the only
+# other copy of a repo.
+name: gitdb
+
+x-single: &single
+  GITDB_PROFILE: single-node
+
+services:
+  node2: {profiles: [multi-node]}
+  node3: {profiles: [multi-node]}
+  node1:
+    environment: *single
+  router:
+    environment: *single
+  reconciler:
+    environment: *single

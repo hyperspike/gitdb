@@ -23,7 +23,7 @@ spec:
     - podSelector:
         matchLabels: {app.kubernetes.io/name: gitdb-{{ . }}, app.kubernetes.io/instance: {{ $.Release.Name }}}
     {{- end }}
-    ports: [{port: 7001}, {port: 7002}]
+    ports: [{port: 7001}, {port: 7002}, {port: 7003}]
   {{- with $metrics }}
   - from: {{- toYaml . | nindent 4 }}
     ports: [{port: 9090}]
@@ -39,7 +39,7 @@ spec:
     matchLabels: {{- include "gitdb.selector" (dict "root" . "name" "router") | nindent 6 }}
   policyTypes: [Ingress]
   ingress:
-  - ports: [{port: 8443}, {port: 2222}]
+  - ports: [{port: 8443}, {port: 2222}, {port: 9443}]
     {{- with .Values.networkPolicy.gitFrom }}
     from: {{- toYaml . | nindent 4 }}
     {{- end }}

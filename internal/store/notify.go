@@ -28,17 +28,39 @@ type AuthzListener struct {
 
 // Run listens until ctx ends.
 func (l *AuthzListener) Run(ctx context.Context) error {
-	maxWait := l.MaxBackoff
+	return listenLoop(ctx, l.Pool, l.Log, AuthzChannel, l.MaxBackoff, "authz listener: connection lost; caches flush on reconnect",
+		func(ctx context.Context) error { return failpoint.Inject(ctx, failpoint.RouterAuthzListen) },
+		l.OnConnect, func(payload string) { l.OnEvent(auth.ParseAuthzEvent(payload)) })
+}
+
+// RefLogListener LISTENs on gitdb_ref_log and calls Wake for each notification, and on
+// every (re)connect, since commits may have been missed while it wasn't listening (M5.E1).
+type RefLogListener struct {
+	Pool *pgxpool.Pool
+	Log  *slog.Logger
+	Wake func()
+}
+
+// Run listens until ctx ends.
+func (l *RefLogListener) Run(ctx context.Context) error {
+	return listenLoop(ctx, l.Pool, l.Log, RefLogChannel, 0, "ref_log listener: connection lost; event streams poll until it is back",
+		nil, l.Wake, func(string) { l.Wake() })
+}
+
+// listenLoop keeps one connection LISTENing on channel, reconnecting with backoff up to
+// maxWait (0: 5s). before runs ahead of every connect; onConnect after each LISTEN.
+func listenLoop(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, channel string, maxWait time.Duration, lost string,
+	before func(context.Context) error, onConnect func(), onPayload func(string)) error {
 	if maxWait <= 0 {
 		maxWait = 5 * time.Second
 	}
 	wait := 100 * time.Millisecond
 	for ctx.Err() == nil {
-		err := l.listen(ctx)
+		err := listenOnce(ctx, pool, channel, before, onConnect, onPayload)
 		if ctx.Err() != nil {
 			return nil
 		}
-		l.Log.WarnContext(ctx, "authz listener: connection lost; caches flush on reconnect", "err", err, "retry_in", wait)
+		log.WarnContext(ctx, lost, "err", err, "retry_in", wait)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -49,28 +71,30 @@ func (l *AuthzListener) Run(ctx context.Context) error {
 	return nil
 }
 
-func (l *AuthzListener) listen(ctx context.Context) error {
-	if err := failpoint.Inject(ctx, failpoint.RouterAuthzListen); err != nil {
-		return err
+func listenOnce(ctx context.Context, pool *pgxpool.Pool, channel string, before func(context.Context) error, onConnect func(), onPayload func(string)) error {
+	if before != nil {
+		if err := before(ctx); err != nil {
+			return err
+		}
 	}
-	pc, err := l.Pool.Acquire(ctx)
+	pc, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
 	// The connection is ours for good; it never goes back to the pool with LISTEN on it.
 	conn := pc.Hijack()
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	if _, err := conn.Exec(ctx, "LISTEN "+AuthzChannel); err != nil {
+	if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
 		return err
 	}
-	if l.OnConnect != nil {
-		l.OnConnect()
+	if onConnect != nil {
+		onConnect()
 	}
 	for {
 		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
 			return err
 		}
-		l.OnEvent(auth.ParseAuthzEvent(n.Payload))
+		onPayload(n.Payload)
 	}
 }

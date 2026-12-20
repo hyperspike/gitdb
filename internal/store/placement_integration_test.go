@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -255,4 +256,56 @@ func mapsEqual(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// M5.S1: a repo below replication_factor with every replica on an active node is raised to
+// it; one node alone adds nothing; a repo with a replica on a dead node is left to
+// AddReplacements; a repo without a healthy source can't be seeded and is skipped.
+func TestAddMissingReplicas(t *testing.T) {
+	db := srv.NewDB(t)
+	s := seedData(t, db)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Super.Exec(ctx(t), sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	addNode := func(id, state string) {
+		t.Helper()
+		exec(`INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, host)
+			VALUES ($1, $1 || ':1', $1 || ':2', $2, now(), 100, $1)`, id, state)
+	}
+	rs := store.ReconcilerStore{Pool: db.Pool(t, "gitdb_reconciler")}
+	add := func() []reconciler.Placement {
+		t.Helper()
+		got, err := rs.AddMissingReplicas(ctx(t), 3, 4, time.Minute, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	exec(`UPDATE repos SET generation = 2`)
+	addNode("n1", "active")
+	exec(`INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES ($1, 'n1', 'healthy', 2), ($2, 'n1', 'healing', 0)`, s.repoA, s.repoB)
+	if got := add(); len(got) != 0 {
+		t.Fatalf("one node: placed %v", got)
+	}
+	addNode("n2", "active")
+	addNode("n3", "active")
+	addNode("n4", "dead")
+	got := add()
+	slices.SortFunc(got, func(a, b reconciler.Placement) int { return strings.Compare(string(a.Node), string(b.Node)) })
+	want := []reconciler.Placement{{Repo: transport.RepoID(s.repoA), Node: "n2"}, {Repo: transport.RepoID(s.repoA), Node: "n3"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("placed %v, want %v (repo B has no healthy source)", got, want)
+	}
+	if got := add(); len(got) != 0 {
+		t.Fatalf("seeds in flight count: placed %v again", got)
+	}
+	// A replica on a dead node is AddReplacements' work.
+	exec(`DELETE FROM replicas WHERE repo_id = $1 AND node_id IN ('n2', 'n3')`, s.repoA)
+	exec(`INSERT INTO replicas (repo_id, node_id, state, applied_generation) VALUES ($1, 'n4', 'healthy', 2)`, s.repoA)
+	if got := add(); len(got) != 0 {
+		t.Fatalf("dead replica: placed %v", got)
+	}
 }

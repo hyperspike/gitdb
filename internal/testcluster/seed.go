@@ -32,7 +32,10 @@ func (c *Cluster) SeedOn(path string, public bool, nodes ...transport.NodeID) tr
 		c.t.Fatal(err)
 	}
 	for _, id := range nodes {
-		if _, err := c.DB.Super.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state) VALUES ($1, $2, 'healthy')`, repoID, string(id)); err != nil {
+		// A reconciler that saw the repo with only some of its replicas may have placed a
+		// healing one here already (AddMissingReplicas): this one is the seed's.
+		if _, err := c.DB.Super.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state) VALUES ($1, $2, 'healthy')
+			ON CONFLICT (repo_id, node_id) DO UPDATE SET state = 'healthy', applied_generation = 0`, repoID, string(id)); err != nil {
 			c.t.Fatal(err)
 		}
 		if err := c.Client(0, id).CreateRepo(ctx, transport.RepoID(repoID), "sha1", 0); err != nil {

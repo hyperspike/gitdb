@@ -9,11 +9,13 @@ import (
 	"time"
 )
 
-// NodeAddr is where to reach a node: its two listeners (design §10.1).
+// NodeAddr is where to reach a node: its control and bulk listeners (design §10.1), and its
+// read listener for the public git API (M5.R1), empty on a node without one.
 type NodeAddr struct {
 	ID          NodeID
 	ControlAddr string
 	BulkAddr    string
+	ReadAddr    string
 }
 
 // Dialer creates a client for one node. transport/grpc provides one; tests wrap it with the

@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// EventService streams committed ref updates: ref_log is the outbox (M5.E1). There are no
+// post-receive hooks; webhooks, CI triggers and search indexing consume this stream.
+service EventService {
+  // StreamRefUpdates sends every ref update committed after the cursor, then keeps the
+  // stream open and sends new ones as they commit.
+  //
+  // Delivery is at least once. A consumer stores the cursor of the last response it
+  // finished handling and resumes from it; handlers must be idempotent, keyed by (repository
+  // id, generation). Within one repository events come in generation order; across
+  // repositories there is no order.
+  //
+  // Who may stream: a repository's readers for that repository; an org's admins for the
+  // org; site admins for every org.
+  //
+  // Errors: NOT_FOUND (or UNAUTHENTICATED when anonymous) for a scope the caller can't read;
+  // INVALID_ARGUMENT for a malformed cursor; OUT_OF_RANGE for a cursor this cluster can't
+  // resume (history retention passed it, or it comes from another database): the consumer
+  // resyncs and starts again from start_at_now.
+  rpc StreamRefUpdates(StreamRefUpdatesRequest) returns (stream StreamRefUpdatesResponse);
+}
+
+message StreamRefUpdatesRequest {
+  // cursor is a response's cursor. Empty starts at the oldest retained event, unless
+  // start_at_now is set.
+  string cursor = 1;
+  // start_at_now (with an empty cursor) starts with events committed from now on.
+  bool start_at_now = 2;
+  // scope: one repository, one org (by name), or (unset) every org.
+  oneof scope {
+    Repository repository = 3;
+    string org = 4;
+  }
+  // ref_prefixes keep only updates to refs under any of them, e.g. "refs/heads/". An event
+  // with no update left is not sent. Empty keeps every update.
+  repeated string ref_prefixes = 5;
+}
+
+message StreamRefUpdatesResponse {
+  // events are in commit order of their repository; may be empty, to move the cursor past
+  // events the filter dropped or to show the stream is alive.
+  repeated RefEvent events = 1;
+  // cursor resumes after these events.
+  string cursor = 2;
+}
+
+// RefEvent is one committed ref transaction: one generation of one repository.
+message RefEvent {
+  int64 repository_id = 1;
+  int64 org_id = 2;
+  int64 generation = 3;
+  repeated RefUpdate updates = 4;
+  // principal_id is who pushed; auth_method how they authenticated (token, ssh_key,
+  // ssh_cert, oidc_session, federated).
+  int64 principal_id = 5;
+  string auth_method = 6;
+  // acting_for_principal_id is the user a service acted for (M5.A3); 0 when none.
+  int64 acting_for_principal_id = 7;
+  google.protobuf.Timestamp committed_at = 8;
+  // transaction_id is the push transaction's id.
+  string transaction_id = 9;
+}
+
+// RefUpdate is one ref's change. old_target is empty for a created ref, new_target for a
+// deleted one.
+message RefUpdate {
+  string name = 1;
+  string old_target = 2;
+  string new_target = 3;
+}

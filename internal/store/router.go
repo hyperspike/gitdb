@@ -61,6 +61,113 @@ func (s RouterStore) ResolveRepo(ctx context.Context, path string) (router.Repo,
 	}, nil
 }
 
+// ResolveRepoByID implements router.Store: the repo's org through gitdb.repo_org (migration
+// 0025), then the repo under that org's context.
+func (s RouterStore) ResolveRepoByID(ctx context.Context, id transport.RepoID) (router.Repo, error) {
+	orgID, err := db.New(s.Pool).RepoOrg(ctx, int64(id))
+	if err != nil {
+		return router.Repo{}, err
+	}
+	if orgID == 0 {
+		return router.Repo{}, router.ErrNotFound
+	}
+	var r db.GetRepoByIDRow
+	err = SecureTx(ctx, s.Pool, orgID, func(tx pgx.Tx) error {
+		var err error
+		r, err = db.New(tx).GetRepoByID(ctx, int64(id))
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return router.Repo{}, router.ErrNotFound
+	}
+	if err != nil {
+		return router.Repo{}, err
+	}
+	return router.Repo{
+		ID: transport.RepoID(r.ID), Org: r.OrgID, Path: r.Path, ObjectFormat: r.ObjectFormat,
+		Generation: transport.Generation(r.Generation), Head: r.Head, ReadOnly: r.ReadOnly,
+		PublicRead: r.PublicRead, Tier: r.Tier, ProtectionLevel: r.ProtectionLevel, WriteQuorum: int(deref(r.WriteQuorum)),
+	}, nil
+}
+
+// RefsPage implements router.Store. The generation comes from the same statement as the
+// refs: the commit CAS changes both in one transaction, so one snapshot has them agree.
+func (s RouterStore) RefsPage(ctx context.Context, repo router.Repo, prefixes []string, after string, limit int) (transport.Generation, []router.Ref, error) {
+	var gen int64 = -1
+	var refs []router.Ref
+	lim := any(nil)
+	if limit > 0 {
+		lim = limit
+	}
+	if prefixes == nil {
+		prefixes = []string{}
+	}
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT r.generation, f.name, f.target
+			  FROM repos r
+			  LEFT JOIN LATERAL (
+			    SELECT name, target FROM refs
+			     WHERE repo_id = r.id AND name COLLATE "C" > $2
+			       AND (cardinality($3::text[]) = 0 OR EXISTS (
+			             SELECT 1 FROM unnest($3::text[]) p WHERE starts_with(name, p)))
+			     ORDER BY name COLLATE "C"
+			     LIMIT $4) f ON true
+			 WHERE r.id = $1`, int64(repo.ID), after, prefixes, lim)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name *string
+			var target []byte
+			if err := rows.Scan(&gen, &name, &target); err != nil {
+				return err
+			}
+			if name != nil {
+				refs = append(refs, router.Ref{Name: *name, Target: target})
+			}
+		}
+		return rows.Err()
+	})
+	if err == nil && gen < 0 {
+		err = router.ErrNotFound
+	}
+	return transport.Generation(gen), refs, err
+}
+
+// RefLogAfter implements router.Store.
+func (s RouterStore) RefLogAfter(ctx context.Context, repo router.Repo, gen transport.Generation, limit int) ([]router.GenerationUpdates, error) {
+	var out []router.GenerationUpdates
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT generation, updates FROM ref_log
+			 WHERE repo_id = $1 AND generation > $2
+			 ORDER BY generation LIMIT $3`, int64(repo.ID), int64(gen), limit+1)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var g int64
+			var raw []byte
+			if err := rows.Scan(&g, &raw); err != nil {
+				return err
+			}
+			u, err := reflog.Decode(raw)
+			if err != nil {
+				return err
+			}
+			out = append(out, router.GenerationUpdates{Generation: transport.Generation(g), Updates: u})
+		}
+		return rows.Err()
+	})
+	if err == nil && len(out) > limit {
+		return nil, router.ErrTooFarBack
+	}
+	return out, err
+}
+
 func cutOrg(path string) (org, rest string, ok bool) {
 	for i := 0; i < len(path); i++ {
 		if path[i] == '/' {

@@ -25,6 +25,45 @@ func (q *Queries) GetOrgByName(ctx context.Context, name string) (int64, error) 
 	return id, err
 }
 
+const getRepoByID = `-- name: GetRepoByID :one
+SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum
+  FROM repos
+ WHERE id = $1 AND deleted_at IS NULL
+`
+
+type GetRepoByIDRow struct {
+	ID              int64
+	OrgID           int64
+	Path            string
+	ObjectFormat    string
+	Generation      int64
+	Head            string
+	ReadOnly        bool
+	PublicRead      bool
+	Tier            string
+	ProtectionLevel string
+	WriteQuorum     *int16
+}
+
+func (q *Queries) GetRepoByID(ctx context.Context, id int64) (GetRepoByIDRow, error) {
+	row := q.db.QueryRow(ctx, getRepoByID, id)
+	var i GetRepoByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Path,
+		&i.ObjectFormat,
+		&i.Generation,
+		&i.Head,
+		&i.ReadOnly,
+		&i.PublicRead,
+		&i.Tier,
+		&i.ProtectionLevel,
+		&i.WriteQuorum,
+	)
+	return i, err
+}
+
 const getRepoByPath = `-- name: GetRepoByPath :one
 SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum
   FROM repos
@@ -62,4 +101,16 @@ func (q *Queries) GetRepoByPath(ctx context.Context, path string) (GetRepoByPath
 		&i.WriteQuorum,
 	)
 	return i, err
+}
+
+const repoOrg = `-- name: RepoOrg :one
+SELECT coalesce(gitdb.repo_org($1::bigint), 0)::bigint AS org_id
+`
+
+// The org of a repo named by id (migration 0025), before opening its org context.
+func (q *Queries) RepoOrg(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, repoOrg, id)
+	var org_id int64
+	err := row.Scan(&org_id)
+	return org_id, err
 }

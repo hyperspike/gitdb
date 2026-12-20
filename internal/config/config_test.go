@@ -180,6 +180,37 @@ tee_buffer_budget: 2 GiB
 	}
 }
 
+// The single-node profile (M5.S1) sets replication_factor and write_quorum to 1, except where
+// a file, the environment or a flag set them.
+func TestProfile(t *testing.T) {
+	load := func(args []string, env ...string) Router {
+		t.Helper()
+		var c Router
+		err := Load("gitdb-router", &c, Options{Args: args, Environ: append([]string{"GITDB_PG_DSN=x"}, env...),
+			ReadFile: func(string) ([]byte, error) { return []byte("write_quorum: 1\n"), nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c := load(nil, "GITDB_PROFILE=single-node"); c.ReplicationFactor != 1 || c.WriteQuorum != 1 {
+		t.Fatalf("single-node: rf %d, quorum %d", c.ReplicationFactor, c.WriteQuorum)
+	}
+	if c := load(nil); c.ReplicationFactor != 3 || c.WriteQuorum != 2 {
+		t.Fatalf("no profile: rf %d, quorum %d", c.ReplicationFactor, c.WriteQuorum)
+	}
+	if c := load([]string{"--profile=single-node", "--replication-factor=3"}); c.ReplicationFactor != 3 || c.WriteQuorum != 1 {
+		t.Fatalf("flag over profile: rf %d, quorum %d", c.ReplicationFactor, c.WriteQuorum)
+	}
+	if c := load([]string{"--config=f"}, "GITDB_PROFILE=single-node", "GITDB_REPLICATION_FACTOR=3"); c.ReplicationFactor != 3 || c.WriteQuorum != 1 {
+		t.Fatalf("file and env over profile: rf %d, quorum %d", c.ReplicationFactor, c.WriteQuorum)
+	}
+	var c Router
+	if err := Load("gitdb-router", &c, Options{Environ: []string{"GITDB_PG_DSN=x", "GITDB_PROFILE=tiny"}}); err == nil || !strings.Contains(err.Error(), `unknown profile "tiny"`) {
+		t.Fatalf("unknown profile: %v", err)
+	}
+}
+
 func TestLoadRejects(t *testing.T) {
 	cases := map[string]struct {
 		args, env []string

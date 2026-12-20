@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/reflog"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -115,4 +116,60 @@ type Store interface {
 	CheckBypassApproval(ctx context.Context, repo Repo, pusher int64, approval string) (bool, error)
 	// RecordBlockedFindings stores the findings of a push the scan blocked.
 	RecordBlockedFindings(ctx context.Context, repo Repo, tx transport.TxID, pusher int64, findings []Finding) error
+
+	// ResolveRepoByID resolves a repo the public API names by id (M5.R1).
+	ResolveRepoByID(ctx context.Context, id transport.RepoID) (Repo, error)
+	// RefsPage returns refs under any of prefixes (all when empty) whose names sort after
+	// after, at most limit of them (0: all), and the generation they are exactly at: one
+	// statement reads both, so they come from one snapshot (M5.R4).
+	RefsPage(ctx context.Context, repo Repo, prefixes []string, after string, limit int) (transport.Generation, []Ref, error)
+	// RefLogAfter returns the ref updates committed after generation gen, oldest first, or
+	// ErrTooFarBack when there are more than limit generations of them.
+	RefLogAfter(ctx context.Context, repo Repo, gen transport.Generation, limit int) ([]GenerationUpdates, error)
+
+	// OrgByName returns the id of the org named name, or ErrNotFound.
+	OrgByName(ctx context.Context, name string) (int64, error)
+	// OrgAdmin tells whether p administers org (site admins included; scoped credentials
+	// never do).
+	OrgAdmin(ctx context.Context, p *auth.Principal, org int64) (bool, error)
+	// EventHorizon returns the oldest running transaction id: every transaction below it
+	// has finished, so the ref_log rows below it are final (M5.E1).
+	EventHorizon(ctx context.Context) (uint64, error)
+	// RefEvents returns the ref_log rows of q's scope with Lo <= xid < Hi and seq > After, in
+	// seq order, at most Limit of them. A query of every org by someone who isn't a site
+	// admin is ErrForbidden.
+	RefEvents(ctx context.Context, q EventQuery) ([]RefEvent, error)
 }
+
+// EventQuery selects ref_log rows for the event stream (M5.E1). Repo set reads that repo
+// (Org must be its org); Org alone, that org; neither, every org, for Actor if a site admin.
+type EventQuery struct {
+	Org    int64
+	Repo   transport.RepoID
+	Actor  *auth.Principal
+	Lo, Hi uint64
+	After  int64
+	Limit  int
+}
+
+// RefEvent is one ref_log row.
+type RefEvent struct {
+	Seq         int64
+	Repo        transport.RepoID
+	Org         int64
+	Generation  transport.Generation
+	TxID        string
+	Updates     []reflog.Update
+	Principal   int64
+	AuthMethod  string
+	CommittedAt time.Time
+}
+
+// GenerationUpdates is one ref_log row's updates.
+type GenerationUpdates struct {
+	Generation transport.Generation
+	Updates    []reflog.Update
+}
+
+// ErrTooFarBack is more history than the caller allows.
+var ErrTooFarBack = errors.New("router: too many generations back")

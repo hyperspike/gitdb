@@ -98,6 +98,13 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 	} else {
 		log.WarnContext(ctx, "kek_store is not set: repo backups are off")
 	}
+	if cfg.ReplicationFactor == 1 {
+		msg := "replication_factor is 1: each repo has one replica, and losing its disk loses every push since the last backup (the RPO is backup_interval)"
+		if cfg.KEKStore == "" {
+			msg = "replication_factor is 1 and backups are off: losing a node's disk loses its repos for good"
+		}
+		log.WarnContext(ctx, msg, "profile", cfg.Profile)
+	}
 	rec := reconciler.New(reconciler.Config{
 		Store: store.ReconcilerStore{Pool: pool}, Nodes: reg, Clock: d.Clock, Log: log, Registerer: d.Registry,
 		Quorum: cfg.WriteQuorum, ReplicationFactor: cfg.ReplicationFactor, ReplaceConcurrency: cfg.ReplaceConcurrency,

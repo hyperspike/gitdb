@@ -64,6 +64,9 @@ var Defaults = map[string]string{
 	"backup_retention":           "30d",
 	"erasure_window":             "7d",
 	"kek_snapshot_retention":     "1d",
+	"read_concurrency":           "32",
+	"read_timeout":               "60s",
+	"archive_cache_size":         "1 GiB",
 }
 
 // PG is the PostgreSQL connection (design §4).
@@ -111,9 +114,25 @@ type ObjectStore struct {
 	SecretKeyFile string `key:"secret_key_file" secret:"true" secretfile:"one" help:"file holding the secret access key"`
 }
 
+// Profiles are presets over Defaults, chosen with the profile setting. Each sets keys only
+// where no layer (file, environment, flag) did.
+var Profiles = map[string]map[string]string{
+	// single-node is one node holding the only replica of every repo (M5.S1), for
+	// development and small installs. One disk loss loses every push since the last backup:
+	// the RPO is backup_interval. Leave it by removing the profile once there are three
+	// nodes; healing raises every repo to replication_factor.
+	"single-node": {"replication_factor": "1", "write_quorum": "1"},
+}
+
+// ProfileSingleNode names the single-node profile.
+const ProfileSingleNode = "single-node"
+
 // Common is shared by every service.
 type Common struct {
-	Instance  string    `key:"instance" help:"instance name for logs and metrics (default: hostname)"`
+	Instance string `key:"instance" help:"instance name for logs and metrics (default: hostname)"`
+	// Profile is a preset over the defaults (see Profiles): what it sets, a setting given in
+	// the file, the environment or a flag still overrides.
+	Profile   string    `key:"profile" help:"settings preset: empty for a cluster, or single-node (M5.S1)"`
 	PG        PG        `key:"pg"`
 	Log       Log       `key:"log"`
 	Telemetry Telemetry `key:"telemetry"`
@@ -135,6 +154,9 @@ type Router struct {
 	// only for development and tests.
 	HTTPSCertFile string `key:"https_cert_file" help:"TLS certificate for git over HTTPS"`
 	HTTPSKeyFile  string `key:"https_key_file" secret:"true" secretfile:"one" help:"TLS key for git over HTTPS"`
+	// APIListen serves the public git API (gitdb.git.v1, M5.R1) over gRPC, with the HTTPS
+	// certificate. Empty serves none.
+	APIListen string `key:"api_listen" default:":9443" help:"public git API (gRPC) listener; empty serves none"`
 	// AccessLog is where read access records go (M4.O3). They are Confidential (design
 	// §11.6) where the service log is Internal, so they get their own stream.
 	AccessLog string `key:"access_log" default:"stdout" help:"read access log: stdout, stderr, a file path (appended, mode 0600) or off"`
@@ -189,9 +211,17 @@ type Node struct {
 	DataDir       string `key:"data_dir" required:"true" help:"directory holding the repositories"`
 	ControlListen string `key:"control_listen" default:":7001" help:"control-plane gRPC listener (design §10.1)"`
 	BulkListen    string `key:"bulk_listen" default:":7002" help:"bulk-plane gRPC listener (design §10.1)"`
+	ReadListen    string `key:"read_listen" default:":7003" help:"public git API read listener (M5.R1); empty serves none"`
 	// Addresses the router dials, when they differ from the listeners (e.g. behind NAT).
 	ControlAdvertise string `key:"control_advertise"`
 	BulkAdvertise    string `key:"bulk_advertise"`
+	ReadAdvertise    string `key:"read_advertise"`
+	// The public API's reads (M5.R1): admission, time bound, and the cgroup v2 directory their
+	// git processes start in, so they can't starve Apply or upload-pack (empty: nice/ionice).
+	ReadConcurrency  int      `key:"read_concurrency" design:"read_concurrency"`
+	ReadTimeout      Duration `key:"read_timeout" design:"read_timeout"`
+	ReadCgroup       string   `key:"read_cgroup" help:"cgroup v2 directory for the public API's git processes; empty runs them under nice"`
+	ArchiveCacheSize Size     `key:"archive_cache_size" design:"archive_cache_size"`
 	// Failure domains: replicas of a repo spread over zones, then hosts (design §7,
 	// "Placement"). Empty leaves what the nodes row has, which gitdb-operator fills in on
 	// Kubernetes; a node with no host known counts as a host of its own.

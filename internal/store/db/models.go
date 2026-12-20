@@ -88,6 +88,7 @@ type Node struct {
 	BulkQueueDepth    int32
 	Zone              string
 	Host              string
+	ReadAddr          string
 }
 
 type OidcIdentity struct {
@@ -175,6 +176,8 @@ type RefLog struct {
 	CredentialID *int64
 	AuthMethod   string
 	CommittedAt  pgtype.Timestamptz
+	Seq          int64
+	Xid          pgtype.Uint64
 }
 
 type RefRule struct {

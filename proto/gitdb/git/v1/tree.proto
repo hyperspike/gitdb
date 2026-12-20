@@ -1,0 +1,126 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+
+// TreeService and BlobService read trees and file contents from a replica. Objects are
+// addressed by revision and path, never by bare object id, so only what a ref reaches is
+// readable (see CommitService).
+service TreeService {
+  rpc GetTreeEntries(GetTreeEntriesRequest) returns (GetTreeEntriesResponse);
+  // GetPathInfo is a path at a revision: what it is, without its content.
+  rpc GetPathInfo(GetPathInfoRequest) returns (GetPathInfoResponse);
+}
+
+service BlobService {
+  // GetBlob streams one file. The first message carries the header and the blob's info.
+  rpc GetBlob(GetBlobRequest) returns (stream GetBlobResponse);
+  // GetBlobs returns several small files in one call, up to 16 MiB of content in all.
+  rpc GetBlobs(GetBlobsRequest) returns (GetBlobsResponse);
+}
+
+// EntryMode is a tree entry's git mode.
+enum EntryMode {
+  ENTRY_MODE_UNSPECIFIED = 0;
+  ENTRY_MODE_FILE = 1;       // 100644
+  ENTRY_MODE_EXECUTABLE = 2; // 100755
+  ENTRY_MODE_SYMLINK = 3;    // 120000
+  ENTRY_MODE_TREE = 4;       // 040000
+  ENTRY_MODE_SUBMODULE = 5;  // 160000
+}
+
+message TreeEntry {
+  // path is relative to the repo root.
+  bytes path = 1;
+  EntryMode mode = 2;
+  ObjectType type = 3;
+  // id is the object id: a submodule's is the commit it pins, in another repo.
+  string id = 4;
+  // size is a blob's size; 0 for others.
+  int64 size = 5;
+}
+
+message GetTreeEntriesRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  // path is a directory; empty is the root.
+  bytes path = 3;
+  // recursive lists every entry below path, not just its children.
+  bool recursive = 4;
+  Page page = 5;
+}
+
+message GetTreeEntriesResponse {
+  ResponseHeader header = 1;
+  // commit_id is what revision resolved to; tree_id is path's tree.
+  string commit_id = 2;
+  string tree_id = 3;
+  // entries are directories first, then files, each in byte order, as git hosts list them.
+  // A recursive listing is in git's tree order.
+  repeated TreeEntry entries = 4;
+  string next_page_token = 5;
+}
+
+message GetPathInfoRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  bytes path = 3;
+}
+
+message GetPathInfoResponse {
+  ResponseHeader header = 1;
+  string commit_id = 2;
+  TreeEntry entry = 3;
+}
+
+message GetBlobRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  bytes path = 3;
+  // limit caps the content sent; 0 sends all of it. A blob over limit is sent cut, with
+  // truncated set.
+  int64 limit = 4;
+}
+
+message GetBlobResponse {
+  // header, info and truncated are set on the first message only.
+  ResponseHeader header = 1;
+  BlobInfo info = 2;
+  bool truncated = 3;
+  bytes data = 4;
+}
+
+message BlobInfo {
+  string commit_id = 1;
+  string id = 2;
+  int64 size = 3;
+  EntryMode mode = 4;
+  // binary is git's guess (a NUL in the first 8000 bytes).
+  bool binary = 5;
+  // lfs_pointer says the content is a Git LFS pointer. gitdb serves no LFS objects.
+  bool lfs_pointer = 6;
+}
+
+message GetBlobsRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  // paths: at most 1000.
+  repeated bytes paths = 3;
+  // limit caps each blob's content; 0 means 1 MiB.
+  int64 limit = 4;
+}
+
+message GetBlobsResponse {
+  ResponseHeader header = 1;
+  string commit_id = 2;
+  // blobs are in the order asked. A path that isn't a file is left out.
+  repeated Blob blobs = 3;
+}
+
+message Blob {
+  bytes path = 1;
+  BlobInfo info = 2;
+  bytes data = 3;
+  bool truncated = 4;
+}

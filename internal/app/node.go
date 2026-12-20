@@ -14,9 +14,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/gitapi"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/policyhook"
@@ -34,6 +36,9 @@ type NodeDeps struct {
 	Handler transport.NodeServer
 	// Control and Bulk are the node's listeners; nil listens on the configured addresses.
 	Control, Bulk net.Listener
+	// Read is the public API's read listener (M5.R1); nil listens on read_listen, unless
+	// that is empty.
+	Read net.Listener
 	// Dialer connects to sibling nodes for healing; nil uses gRPC with the configured TLS.
 	Dialer transport.Dialer
 }
@@ -85,6 +90,23 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			return fmt.Errorf("listen bulk: %w", err)
 		}
 	}
+	readL := d.Read
+	if readL == nil && cfg.ReadListen != "" {
+		if readL, err = net.Listen("tcp", cfg.ReadListen); err != nil {
+			_, _ = ctl.Close(), bulk.Close()
+			return fmt.Errorf("listen read: %w", err)
+		}
+	}
+	closeReadL := func() {
+		if readL != nil {
+			_ = readL.Close()
+		}
+	}
+	defer closeReadL()
+	if cfg.Profile == config.ProfileSingleNode {
+		log.WarnContext(ctx, "single-node mode: this node holds the only replica of every repo; losing its disk loses every push since the last backup (the RPO is backup_interval)",
+			"data_dir", cfg.DataDir)
+	}
 	if fs, err := node.FSType(cfg.DataDir); err == nil && fs != "xfs" {
 		log.WarnContext(ctx, "data_dir is not on XFS; production nodes should use XFS (design §3)",
 			"data_dir", cfg.DataDir, "fs", fs)
@@ -133,9 +155,18 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 	var maintLoop func(context.Context) error
 	var checkDisk func(context.Context) error
 	var checkReplicas func(context.Context) (int, error)
+	var readSrv *grpc.Server
 	load := func() (int32, int32) { return 0, 0 }
 	if d.Handler == nil {
-		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true, MaintThreads: cfg.MaintPackThreads})
+		cgroups := map[gitexec.Class]string{}
+		if cfg.ReadCgroup != "" {
+			if gitexec.CgroupsAvailable(cfg.ReadCgroup) {
+				cgroups[gitexec.Read] = cfg.ReadCgroup
+			} else {
+				log.WarnContext(ctx, "read_cgroup is not a usable cgroup v2 directory; API reads run under nice", "read_cgroup", cfg.ReadCgroup)
+			}
+		}
+		git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(cfg.DataDir, "home"), Nice: true, MaintThreads: cfg.MaintPackThreads, Cgroups: cgroups})
 		if err != nil {
 			_, _ = ctl.Close(), bulk.Close()
 			return err
@@ -183,6 +214,16 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		v := git.Version()
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
 		d.Handler, load, sweep, recoverRepos, maintLoop, checkDisk = n, n.Load, n.SweepIncoming, n.Recover, n.RunMaintenanceLoop, n.CheckDisk
+		if readL != nil {
+			api, err := gitapi.New(gitapi.Config{Repos: n, Git: git, Log: log, Concurrency: cfg.ReadConcurrency,
+				Timeout: cfg.ReadTimeout.D(), ArchiveDir: filepath.Join(cfg.DataDir, "cache", "archives"),
+				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize)})
+			if err != nil {
+				_, _ = ctl.Close(), bulk.Close()
+				return err
+			}
+			readSrv = tgrpc.NewReadServer(api.Register, opts)
+		}
 		checkReplicas = n.CheckReplicas
 		d.Registry.MustRegister(
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_quarantine_bytes",
@@ -202,7 +243,8 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 
 	hb := &node.Heartbeater{
 		ID: cfg.NodeID, ControlAddr: advertise(cfg.ControlAdvertise, ctl), BulkAddr: advertise(cfg.BulkAdvertise, bulk),
-		Zone: cfg.Zone, Host: cfg.Host,
+		ReadAddr: readAdvertise(cfg.ReadAdvertise, readL, readSrv),
+		Zone:     cfg.Zone, Host: cfg.Host,
 		Store: db.New(pool), Clock: d.Clock, Interval: cfg.HeartbeatInterval.D(), Log: log,
 		Load: func() (node.Load, error) {
 			l, err := node.DiskLoad(cfg.DataDir)
@@ -231,12 +273,23 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		return err
 	}
 	g.Go(func() error { return srv.Serve(ctl, bulk) })
+	if readSrv != nil {
+		l := readL
+		readL = nil // Serve closes it
+		g.Go(func() error { return readSrv.Serve(l) })
+	}
 	g.Go(func() error {
 		<-gctx.Done()
 		if errors.Is(context.Cause(ctx), ErrKilled) {
 			srv.Stop() // a crash: drop connections, no drain
+			if readSrv != nil {
+				readSrv.Stop()
+			}
 		} else {
 			srv.GracefulStop()
+			if readSrv != nil {
+				readSrv.GracefulStop()
+			}
 		}
 		return nil
 	})
@@ -289,6 +342,18 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		return nil // a requested stop
 	}
 	return err
+}
+
+// readAdvertise is the read listener's address for the nodes row, empty when the node serves
+// no reads (no listener, or a test handler without the API).
+func readAdvertise(configured string, l net.Listener, srv *grpc.Server) string {
+	if l == nil || srv == nil {
+		return ""
+	}
+	if configured != "" {
+		return configured
+	}
+	return l.Addr().String()
 }
 
 // newScanner builds the secret scanner (design §11.9), or nil when it's turned off.

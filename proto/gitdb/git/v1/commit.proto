@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// CommitService reads commits and history from a replica.
+//
+// A revision is "HEAD", a branch or tag name ("main", "v1.0"), a full ref name
+// ("refs/heads/main") or a full object id. Expressions such as "main~2" or "a..b" are not
+// accepted; ranges have their own fields. An object id must be a commit some ref reaches, the
+// rule fetches follow (F5): objects no ref reaches, such as a force-pushed-away commit or a
+// fork's objects in a shared pool, are NOT_FOUND.
+service CommitService {
+  rpc GetCommit(GetCommitRequest) returns (GetCommitResponse);
+  rpc GetCommits(GetCommitsRequest) returns (GetCommitsResponse);
+  rpc ListCommits(ListCommitsRequest) returns (ListCommitsResponse);
+  rpc CountCommits(CountCommitsRequest) returns (CountCommitsResponse);
+  rpc IsAncestor(IsAncestorRequest) returns (IsAncestorResponse);
+  rpc MergeBase(MergeBaseRequest) returns (MergeBaseResponse);
+  rpc LastCommitForPaths(LastCommitForPathsRequest) returns (LastCommitForPathsResponse);
+  rpc GetTag(GetTagRequest) returns (GetTagResponse);
+}
+
+message GetCommitRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+}
+
+message GetCommitResponse {
+  ResponseHeader header = 1;
+  Commit commit = 2;
+}
+
+message GetCommitsRequest {
+  ReadHeader header = 1;
+  // revisions: at most 1000.
+  repeated string revisions = 2;
+}
+
+message GetCommitsResponse {
+  ResponseHeader header = 1;
+  // commits are in the order asked; a revision that resolves to nothing is left out.
+  repeated Commit commits = 2;
+}
+
+// CommitFilter narrows a history walk.
+message CommitFilter {
+  // revision is where the walk starts; empty means the default branch.
+  string revision = 1;
+  // exclude stops the walk at commits these reach: the "base" of "base..revision".
+  repeated string exclude = 2;
+  // paths keep only commits that change one of them.
+  repeated bytes paths = 3;
+  // author keeps commits whose author name or email contains it.
+  bytes author = 4;
+  google.protobuf.Timestamp after = 5;
+  google.protobuf.Timestamp before = 6;
+  // first_parent follows only first parents.
+  bool first_parent = 7;
+  // no_merges leaves out merge commits.
+  bool no_merges = 8;
+  // follow follows renames; it needs exactly one path.
+  bool follow = 9;
+}
+
+message ListCommitsRequest {
+  ReadHeader header = 1;
+  CommitFilter filter = 2;
+  Page page = 3;
+  // order: "" or "date" (git's default), "topo".
+  string order = 4;
+}
+
+message ListCommitsResponse {
+  ResponseHeader header = 1;
+  repeated Commit commits = 2;
+  string next_page_token = 3;
+}
+
+message CountCommitsRequest {
+  ReadHeader header = 1;
+  CommitFilter filter = 2;
+  // max stops counting there; 0 means 100000. truncated says it was reached.
+  int64 max = 3;
+}
+
+message CountCommitsResponse {
+  ResponseHeader header = 1;
+  int64 count = 2;
+  bool truncated = 3;
+}
+
+message IsAncestorRequest {
+  ReadHeader header = 1;
+  string ancestor = 2;
+  string descendant = 3;
+}
+
+message IsAncestorResponse {
+  ResponseHeader header = 1;
+  bool ancestor = 2;
+}
+
+message MergeBaseRequest {
+  ReadHeader header = 1;
+  // revisions: two or more.
+  repeated string revisions = 2;
+}
+
+message MergeBaseResponse {
+  ResponseHeader header = 1;
+  // id is empty when the histories are unrelated.
+  string id = 2;
+}
+
+message LastCommitForPathsRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  // paths: at most 1000, e.g. a tree's entries for the tree page.
+  repeated bytes paths = 3;
+}
+
+message LastCommitForPathsResponse {
+  ResponseHeader header = 1;
+  repeated PathCommit commits = 2;
+  // truncated says the walk hit its time cap; paths without an entry weren't found in time.
+  bool truncated = 3;
+}
+
+// PathCommit is the last commit that changed a path.
+message PathCommit {
+  bytes path = 1;
+  Commit commit = 2;
+}
+
+message GetTagRequest {
+  ReadHeader header = 1;
+  // name is a tag name or full ref name.
+  string name = 2;
+}
+
+message GetTagResponse {
+  ResponseHeader header = 1;
+  string name = 2;
+  // id is the ref's target: an annotated tag's object id, or for a lightweight tag the
+  // object itself.
+  string id = 3;
+  // annotated says the tag is a tag object; tagger and message are set only then.
+  bool annotated = 4;
+  Signature tagger = 5;
+  bytes message = 6;
+  bool signed = 7;
+  // target_id and target_type are what the tag points at, peeled through nested tags.
+  string target_id = 8;
+  ObjectType target_type = 9;
+  // commit is the target when it is a commit.
+  Commit commit = 10;
+}

@@ -54,10 +54,12 @@ Here are the key metrics of design §13 and the names they export under. All car
 | Replicas behind (count, age) | `gitdb_replicas_behind`, `gitdb_replicas_behind_max_age_seconds` | reconciler |
 | Reads served stale | `gitdb_read_freshness_violations_total` | router |
 | Reads | `gitdb_reads_total{kind,outcome}`, `gitdb_read_seconds{kind}`, `gitdb_read_replica_retries_total` | router |
+| Public git API (M5) | `gitdb_api_requests_total{method,code}`, `gitdb_api_seconds{method}`, `gitdb_api_replica_retries_total`, `gitdb_api_event_streams` | router |
 | Repos below Q | `gitdb_repos_below_quorum` | reconciler |
 | Repos lost (no replica on disk) | `gitdb_repos_lost` | reconciler |
 | Repos with replicas sharing a host or short of a zone | `gitdb_repos_misplaced{domain}`, `gitdb_reconciler_replicas_moved_total{reason="spread"}` | reconciler |
 | Replicas moved off full nodes | `gitdb_reconciler_replicas_moved_total{reason="space"}` | reconciler |
+| Repos with one healthy replica, and replicas added to reach `replication_factor` (M5.S1) | `gitdb_single_replica_repos`, `gitdb_reconciler_replicas_moved_total{reason="replication"}` | reconciler |
 | Replicas missing from a node's disk | `gitdb_node_replicas_missing` | node |
 | Quarantine bytes | `gitdb_node_quarantine_bytes` | node |
 | Maintenance queue depth | `gitdb_maintenance_due_replicas` | reconciler |

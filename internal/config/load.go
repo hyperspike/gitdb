@@ -155,7 +155,8 @@ type Options struct {
 var ErrPrinted = errors.New("config printed")
 
 // Load fills cfg in order: built-in defaults, the YAML file named by --config (or
-// GITDB_CONFIG), GITDB_* environment variables, then flags. It then validates cfg.
+// GITDB_CONFIG), GITDB_* environment variables, then flags; then the profile's presets
+// (Profiles) for the keys none of those set. It then validates cfg.
 func Load(name string, cfg any, opts Options) error {
 	fs, err := fields(cfg)
 	if err != nil {
@@ -177,6 +178,7 @@ func Load(name string, cfg any, opts Options) error {
 		}
 	}
 
+	explicit := map[string]bool{} // keys a layer above the defaults set
 	env := map[string]string{}
 	for _, kv := range opts.Environ {
 		if k, v, ok := strings.Cut(kv, "="); ok {
@@ -205,12 +207,13 @@ func Load(name string, cfg any, opts Options) error {
 		if err != nil {
 			return fmt.Errorf("config: %w", err)
 		}
-		if err := applyYAML(data, byKey); err != nil {
+		if err := applyYAML(data, byKey, explicit); err != nil {
 			return fmt.Errorf("config: %s: %w", *configFile, err)
 		}
 	}
 	for _, f := range fs {
 		if v, ok := env[f.envName()]; ok {
+			explicit[f.key] = true
 			if err := f.set(v); err != nil {
 				return fmt.Errorf("config: %s: %w", f.envName(), err)
 			}
@@ -218,8 +221,23 @@ func Load(name string, cfg any, opts Options) error {
 	}
 	for _, f := range fs {
 		if v, ok := set[f.key]; ok {
+			explicit[f.key] = true
 			if err := f.set(v); err != nil {
 				return fmt.Errorf("config: --%s: %w", f.flagName(), err)
+			}
+		}
+	}
+
+	if p, ok := byKey["profile"]; ok && p.String() != "" {
+		preset, known := Profiles[p.String()]
+		if !known {
+			return fmt.Errorf("config: unknown profile %q", p.String())
+		}
+		for k, v := range preset {
+			if f, has := byKey[k]; has && !explicit[k] {
+				if err := f.set(v); err != nil {
+					return fmt.Errorf("config: profile %s: %s: %w", p.String(), k, err)
+				}
 			}
 		}
 	}
@@ -235,7 +253,7 @@ func Load(name string, cfg any, opts Options) error {
 
 // applyYAML sets fields from a YAML document whose nesting mirrors the dotted keys. Unknown
 // keys are errors, so a typo never silently leaves a default in place.
-func applyYAML(data []byte, byKey map[string]field) error {
+func applyYAML(data []byte, byKey map[string]field, explicit map[string]bool) error {
 	var doc map[string]any
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
@@ -258,6 +276,7 @@ func applyYAML(data []byte, byKey map[string]field) error {
 			if !ok {
 				return fmt.Errorf("unknown setting %q", key)
 			}
+			explicit[key] = true
 			if err := f.set(fmt.Sprint(v)); err != nil {
 				return err
 			}

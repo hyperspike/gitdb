@@ -33,6 +33,8 @@ type Load struct {
 type Heartbeater struct {
 	ID                    string
 	ControlAddr, BulkAddr string
+	// ReadAddr is the public API's read listener (M5.R1); empty when the node serves none.
+	ReadAddr string
 	// Zone and Host are written at registration when set (design §7, "Placement").
 	Zone, Host string
 	Store      Registrar
@@ -54,7 +56,7 @@ func (h *Heartbeater) Register(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("node: measure load: %w", err)
 	}
 	st, err := h.Store.RegisterNode(ctx, db.RegisterNodeParams{
-		ID: h.ID, ControlAddr: h.ControlAddr, BulkAddr: h.BulkAddr, CapacityBytes: l.CapacityBytes,
+		ID: h.ID, ControlAddr: h.ControlAddr, BulkAddr: h.BulkAddr, ReadAddr: h.ReadAddr, CapacityBytes: l.CapacityBytes,
 		Zone: h.Zone, Host: h.Host,
 	})
 	if err != nil {

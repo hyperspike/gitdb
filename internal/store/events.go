@@ -1,0 +1,108 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/reflog"
+	"github.com/hyperspike/gitdb/internal/router"
+	"github.com/hyperspike/gitdb/internal/store/db"
+	"github.com/hyperspike/gitdb/internal/transport"
+)
+
+// RefLogChannel is the channel 0026_ref_events notifies on when ref_log rows commit.
+const RefLogChannel = "gitdb_ref_log"
+
+// OrgByName implements router.Store.
+func (s RouterStore) OrgByName(ctx context.Context, name string) (int64, error) {
+	id, err := db.New(s.Pool).GetOrgByName(ctx, name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, router.ErrNotFound
+	}
+	return id, err
+}
+
+// OrgAdmin implements router.Store with gitdb.is_org_admin, which refuses scoped credentials.
+func (s RouterStore) OrgAdmin(ctx context.Context, p *auth.Principal, org int64) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT gitdb.is_org_admin($1, $2, $3)`, p.ID, cred(p), org).Scan(&ok)
+	if isForbidden(err) {
+		return false, nil
+	}
+	return ok, err
+}
+
+// EventHorizon implements router.Store.
+func (s RouterStore) EventHorizon(ctx context.Context) (uint64, error) {
+	var h string
+	if err := s.Pool.QueryRow(ctx, `SELECT pg_snapshot_xmin(pg_current_snapshot())::text`).Scan(&h); err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(h, 10, 64)
+}
+
+const refEventCols = `seq, repo_id, org_id, generation, txid::text, updates, principal_id, auth_method, committed_at`
+
+// RefEvents implements router.Store. A repo's or an org's rows are read under its org
+// context; every org's, through gitdb.ref_events, which checks for a site admin.
+func (s RouterStore) RefEvents(ctx context.Context, q router.EventQuery) ([]router.RefEvent, error) {
+	lo, hi := strconv.FormatUint(q.Lo, 10), strconv.FormatUint(q.Hi, 10)
+	read := func(rows pgx.Rows, err error) ([]router.RefEvent, error) {
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []router.RefEvent
+		for rows.Next() {
+			var e router.RefEvent
+			var repo, gen int64
+			var updates []byte
+			if err := rows.Scan(&e.Seq, &repo, &e.Org, &gen, &e.TxID, &updates, &e.Principal, &e.AuthMethod, &e.CommittedAt); err != nil {
+				return nil, err
+			}
+			e.Repo, e.Generation, e.CommittedAt = transport.RepoID(repo), transport.Generation(gen), e.CommittedAt.UTC()
+			if e.Updates, err = reflog.Decode(updates); err != nil {
+				return nil, err
+			}
+			out = append(out, e)
+		}
+		return out, rows.Err()
+	}
+	if q.Org == 0 {
+		if q.Actor == nil {
+			return nil, router.ErrForbidden
+		}
+		out, err := read(s.Pool.Query(ctx, `SELECT `+refEventCols+` FROM gitdb.ref_events($1, $2, $3::xid8, $4::xid8, $5, $6)`,
+			q.Actor.ID, cred(q.Actor), lo, hi, q.After, q.Limit))
+		if isForbidden(err) {
+			return nil, router.ErrForbidden
+		}
+		return out, err
+	}
+	var out []router.RefEvent
+	err := SecureTx(ctx, s.Pool, q.Org, func(tx pgx.Tx) error {
+		var err error
+		// The fence keeps the org's rows; a repo's have an index of their own.
+		if q.Repo != 0 {
+			out, err = read(tx.Query(ctx, `SELECT `+refEventCols+` FROM ref_log
+				WHERE repo_id = $4 AND xid >= $1::xid8 AND xid < $2::xid8 AND seq > $3
+				ORDER BY seq LIMIT $5`, lo, hi, q.After, int64(q.Repo), q.Limit))
+			return err
+		}
+		out, err = read(tx.Query(ctx, `SELECT `+refEventCols+` FROM ref_log
+			WHERE org_id = $4 AND xid >= $1::xid8 AND xid < $2::xid8 AND seq > $3
+			ORDER BY seq LIMIT $5`, lo, hi, q.After, q.Org, q.Limit))
+		return err
+	})
+	return out, err
+}
+
+func isForbidden(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "42501"
+}

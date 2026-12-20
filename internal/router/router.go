@@ -55,6 +55,9 @@ type Config struct {
 	// (design §7.1); 0 disables breakers.
 	BreakerFailures int
 	BreakerCooldown time.Duration
+	// EventPoll is how often a caught-up event stream looks for rows no NOTIFY announced
+	// (M5.E1); 0 means 1s. Real time: it waits on PostgreSQL, not on a GitDB timeout.
+	EventPoll time.Duration
 }
 
 // Router is the git front end: it serves smart HTTP, runs the write path (design §5) and
@@ -66,6 +69,13 @@ type Router struct {
 
 	mu       sync.Mutex
 	inflight map[transport.NodeID]int
+
+	apiOnce sync.Once
+	api     apiMetrics
+
+	refLog      *wake
+	endStreams  sync.Once
+	streamsDone chan struct{}
 }
 
 type metrics struct {
@@ -82,7 +92,7 @@ func New(cfg Config) *Router {
 	if cfg.WriteQuorum <= 0 {
 		cfg.WriteQuorum = 2
 	}
-	r := &Router{cfg: cfg, inflight: map[transport.NodeID]int{}}
+	r := &Router{cfg: cfg, inflight: map[transport.NodeID]int{}, refLog: newWake(), streamsDone: make(chan struct{})}
 	if cfg.Clock == nil {
 		r.cfg.Clock = clockwork.NewRealClock()
 	}

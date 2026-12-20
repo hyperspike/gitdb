@@ -42,7 +42,7 @@ func (q *Queries) Heartbeat(ctx context.Context, arg HeartbeatParams) (string, e
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, used_bytes,
+SELECT id, control_addr, bulk_addr, read_addr, state, last_heartbeat, capacity_bytes, used_bytes,
        active_upload_packs, bulk_queue_depth
   FROM nodes
  ORDER BY id
@@ -52,6 +52,7 @@ type ListNodesRow struct {
 	ID                string
 	ControlAddr       string
 	BulkAddr          string
+	ReadAddr          string
 	State             string
 	LastHeartbeat     pgtype.Timestamptz
 	CapacityBytes     int64
@@ -74,6 +75,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]ListNodesRow, error) {
 			&i.ID,
 			&i.ControlAddr,
 			&i.BulkAddr,
+			&i.ReadAddr,
 			&i.State,
 			&i.LastHeartbeat,
 			&i.CapacityBytes,
@@ -93,11 +95,12 @@ func (q *Queries) ListNodes(ctx context.Context) ([]ListNodesRow, error) {
 
 const registerNode = `-- name: RegisterNode :one
 
-INSERT INTO nodes (id, control_addr, bulk_addr, state, last_heartbeat, capacity_bytes, zone, host)
-VALUES ($1, $2, $3, 'active', now(), $4, $5, $6)
+INSERT INTO nodes (id, control_addr, bulk_addr, read_addr, state, last_heartbeat, capacity_bytes, zone, host)
+VALUES ($1, $2, $3, $4, 'active', now(), $5, $6, $7)
 ON CONFLICT (id) DO UPDATE
    SET control_addr   = EXCLUDED.control_addr,
        bulk_addr      = EXCLUDED.bulk_addr,
+       read_addr      = EXCLUDED.read_addr,
        capacity_bytes = EXCLUDED.capacity_bytes,
        zone           = CASE WHEN EXCLUDED.zone = '' THEN nodes.zone ELSE EXCLUDED.zone END,
        host           = CASE WHEN EXCLUDED.host = '' THEN nodes.host ELSE EXCLUDED.host END,
@@ -109,6 +112,7 @@ type RegisterNodeParams struct {
 	ID            string
 	ControlAddr   string
 	BulkAddr      string
+	ReadAddr      string
 	CapacityBytes int64
 	Zone          string
 	Host          string
@@ -124,6 +128,7 @@ func (q *Queries) RegisterNode(ctx context.Context, arg RegisterNodeParams) (str
 		arg.ID,
 		arg.ControlAddr,
 		arg.BulkAddr,
+		arg.ReadAddr,
 		arg.CapacityBytes,
 		arg.Zone,
 		arg.Host,
