@@ -35,7 +35,9 @@ var (
 	// queue and only reads and consumes approvals, so the read/write matrix above doesn't fit;
 	// TestPolicySnapshot pins their policies.
 	rlsTables = append(append([]string{}, orgFenced...), "replicas", "nodes",
-		"secret_scan_queue", "secret_scan_baselines", "secret_bypass_approvals", "backup_jobs", "org_keks", "restore_jobs", "org_erasures")
+		"secret_scan_queue", "secret_scan_baselines", "secret_bypass_approvals", "backup_jobs", "org_keks", "restore_jobs", "org_erasures",
+		// The router only reads repo_redirects (M5.M1); renames write it through a function.
+		"repo_redirects")
 	// Tables with an org_id column that are identity tables, readable by the router only
 	// through SECURITY DEFINER functions, so not fenced.
 	orgIDNotFenced = map[string]bool{"teams": true, "grants": true, "org_members": true}

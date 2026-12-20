@@ -1,6 +1,6 @@
 # M5 — Public git API for the forge
 
-Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider) and A3 (acting for a user) built the same day. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, without cross-org transfers) built the same day. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -347,6 +347,24 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - **Forks** keep using object pools (design §8.2).
 - **Renames and transfers:** repo ids are stable, so only the `org/name` mapping changes. Old names redirect for a grace period. That window is a forge decision, and gitdb serves the lookup.
 
+*As built (M1), 2026-12-20* (migration 0029):
+- **Reserved namespaces.** `refs/pull/` and `refs/merge-queue/` are built into the router's admission rather than stored as a deletable ref-rule row.
+  - Without an AuthzProvider, only "the forge" may write them: a service principal holding `act_as` (A3), checked through `gitdb.has_act_as`. Everyone else's commands on them are refused, over git and the API alike, with "refs/pull/ and refs/merge-queue/ are written by the forge".
+  - With a provider, the forge's own answer decides, as for every ref.
+- **Wikis** need nothing from gitdb: `<repo>.wiki` is a valid repo name, and its lifecycle is the forge's.
+- **Renames.** `POST /api/v1/orgs/{org}/repos/{repo}/rename` takes `{name, redirect_seconds}` (CLI: `gitdb repo rename <org>/<name> <new-name> [--redirect 30d]`). It needs an org admin and is audited as `repo.rename`.
+  - The repo keeps its id. The old path goes into `repo_redirects` (org-fenced) until `expires_at`, and the forge picks the grace period, at most a year, where 0 means no redirect.
+  - Routers resolve an unknown path through the redirects, so clones, fetches, pushes and API calls by the old name keep working, transparently and not as an HTTP redirect, since git over SSH has none.
+  - A repo created or renamed onto a redirected path takes it over: a trigger drops the redirect.
+  - The admin API itself answers only to current names.
+- **Cross-org transfers are not built.** A repo's org fences its rows (refs, `ref_log`, replicas, backups) and its backups are encrypted under the org's KEK. A transfer would have to re-fence all of them and re-key or re-take the backups. This needs a decision on how much history moves with the repo.
+- **Test.** `TestRepoModel` (testcluster) covers:
+  - reserved refs refused to a user and written by the forge, over git and the API;
+  - a wiki repo;
+  - a rename serving `FindBranch`, `ls-remote` and a push by the old name with the same id;
+  - a new repo taking the old name over;
+  - a rename with no grace period.
+
 ### Tests
 
 #### M5.T1 Differential tests
@@ -386,6 +404,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Router plus a node read listener, built 2026-12-20 (M5.R1 as-built) |
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
 | Token issuer (SDLC §8 open 2) | Open; the forge is recommended |
+| Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Open; renames within an org are built |
 | Event transport beyond Postgres plus gRPC streams, such as NATS (SDLC §8 open 7) | Open; Postgres is recommended to start |
 | Server-side commit signing (M5.W1) | Open; writes are unsigned, with the caller's author and committer (M5.W1 as-built) |
 | Licence for the public API and its clients (SDLC §8 open 8) | Open |

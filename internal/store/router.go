@@ -46,6 +46,16 @@ func (s RouterStore) ResolveRepo(ctx context.Context, path string) (router.Repo,
 	err = SecureTx(ctx, s.Pool, orgID, func(tx pgx.Tx) error {
 		var err error
 		r, err = db.New(tx).GetRepoByPath(ctx, path)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		// A renamed repo's old path redirects to it for a grace period (M5.M1).
+		var cur string
+		if err := tx.QueryRow(ctx, `SELECT r.path FROM repo_redirects d JOIN repos r ON r.id = d.repo_id
+			WHERE d.path = $1 AND d.expires_at > now() AND r.deleted_at IS NULL`, path).Scan(&cur); err != nil {
+			return err
+		}
+		r, err = db.New(tx).GetRepoByPath(ctx, cur)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

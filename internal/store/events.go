@@ -246,3 +246,14 @@ func actingForRole(ctx context.Context, tx pgx.Tx, p *auth.Principal, repo route
 	}
 	return nil
 }
+
+// ForgeService implements router.Store (M5.M1): whether p holds act_as, which makes it the
+// forge for the reserved ref namespaces.
+func (s RouterStore) ForgeService(ctx context.Context, p *auth.Principal) (bool, error) {
+	if p == nil {
+		return false, nil
+	}
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT gitdb.has_act_as($1)`, p.ID).Scan(&ok)
+	return ok, err
+}

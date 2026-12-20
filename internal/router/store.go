@@ -175,6 +175,9 @@ type Store interface {
 	// ActingFor resolves the user actor acts for (M5.A3): ErrForbidden if actor lacks act_as,
 	// ErrNotFound if there is no such active user.
 	ActingFor(ctx context.Context, actor *auth.Principal, user string) (int64, error)
+	// ForgeService says whether p holds act_as: the forge, the only writer of the reserved
+	// ref namespaces when no AuthzProvider decides (M5.M1).
+	ForgeService(ctx context.Context, p *auth.Principal) (bool, error)
 }
 
 // EventQuery selects ref_log rows for the event stream (M5.E1). Repo set reads that repo

@@ -38,6 +38,7 @@ const usage = `usage: gitdb <command> [args]
   repo list <org>
   repo delete <org>/<name>
   repo fork <org>/<name> [--to <org>] [--name <name>]   fork into a fork network sharing objects
+  repo rename <org>/<name> <new-name> [--redirect 30d]   the old name redirects meanwhile (M5.M1)
   repo detach <org>/<name>                    give a fork its own copy and leave the network
   repo quorum <org>/<name> <n|default>        replicas a push waits for, above write_quorum (F14)
   repo protection set <org>/<name> <level>    raise, or ask to lower (a second admin confirms); alias: repo protect
@@ -278,6 +279,22 @@ func Run(ctx context.Context, args []string, env Env) error {
 			}
 		}
 		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+org+"/repos/"+name+"/write-quorum", map[string]any{"quorum": q}))
+	case "repo rename":
+		fs := newFlags("repo rename")
+		redirect := fs.String("redirect", "30d", "how long the old name keeps working, e.g. 30d or 0")
+		if err := parse(fs, args, 2); err != nil {
+			return err
+		}
+		org, name, err := splitRepo(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		d, err := parseDays(*redirect)
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+name+"/rename",
+			map[string]any{"name": strings.TrimSuffix(fs.Arg(1), ".git"), "redirect_seconds": int64(d.Seconds())}))
 	case "repo detach":
 		if len(args) != 1 {
 			return ErrUsage

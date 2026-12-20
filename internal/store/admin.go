@@ -192,6 +192,15 @@ func (s AdminStore) DeleteRepo(ctx context.Context, actor *auth.Principal, org, 
 	})
 }
 
+// RenameRepo implements adminapi.Store.
+func (s AdminStore) RenameRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string, redirect time.Duration) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_rename_repo($1, $2, $3, $4, make_interval(secs => $5))`,
+			actor.ID, cred(actor), repo, path, redirect.Seconds())
+		return err
+	})
+}
+
 // ListRepos implements adminapi.Store: the org's repos the actor can at least read.
 func (s AdminStore) ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.Repo, error) {
 	// An org admin (site admins included) sees every repo; anyone else, those they can read.

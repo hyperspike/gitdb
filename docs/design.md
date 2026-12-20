@@ -126,6 +126,16 @@ CREATE TABLE repos (
   CHECK (protection_level = 'standard' OR NOT public_read)
 );
 
+-- A renamed repo's old path, served until expires_at (M5.M1). Ids never change.
+CREATE TABLE repo_redirects (
+  path       text PRIMARY KEY,
+  org_id     bigint NOT NULL REFERENCES orgs(id),
+  repo_id    bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  FOREIGN KEY (repo_id, org_id) REFERENCES repos (id, org_id)
+);
+
 CREATE TABLE refs (
   repo_id  bigint NOT NULL,
   org_id   bigint NOT NULL,                         -- org fence (§11.7)

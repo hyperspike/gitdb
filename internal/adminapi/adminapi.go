@@ -73,6 +73,8 @@ type Store interface {
 	// SetActAs lets service account name (org/name) act for users on the public API, or stops
 	// it (M5.A3). Site admins only.
 	SetActAs(ctx context.Context, actor *auth.Principal, name string, enabled bool) (int64, error)
+	// RenameRepo renames repo within org to path; the old path redirects for redirect (M5.M1).
+	RenameRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string, redirect time.Duration) error
 	CreateToken(ctx context.Context, actor *auth.Principal, principal int64, lookup []byte, expires time.Time, scope json.RawMessage, desc string) (int64, error)
 	RevokeToken(ctx context.Context, actor *auth.Principal, credential int64) error
 	CreateGrant(ctx context.Context, actor *auth.Principal, org, principal int64, repo *int64, role string) (int64, error)
@@ -176,6 +178,7 @@ func New(cfg Config) *API {
 	h("PUT /api/v1/orgs/{org}/protection-default", a.setOrgProtectionDefault)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/forks", a.createFork)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/detach", a.detachFork)
+	h("POST /api/v1/orgs/{org}/repos/{repo}/rename", a.renameRepo)
 	h("PUT /api/v1/orgs/{org}/repos/{repo}/write-quorum", a.setWriteQuorum)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/bypass-approvals", a.createBypassApproval)
 	h("GET /api/v1/orgs/{org}/secret-findings", a.listSecretFindings)
@@ -640,6 +643,33 @@ func (a *API) repo(r *request) (Org, Repo, error) {
 	}
 	rp, err := a.cfg.Store.RepoByPath(r.ctx, o.ID, o.Name+"/"+r.PathValue("repo"))
 	return o, rp, err
+}
+
+// renameRepo renames a repo within its org (M5.M1). Its id stays, and the old name redirects
+// for redirect_seconds, the forge's grace period (0: no redirect, at most a year).
+func (a *API) renameRepo(r *request) (any, error) {
+	o, rp, err := a.repo(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Name            string `json:"name"`
+		RedirectSeconds int64  `json:"redirect_seconds"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkName("repo", in.Name); err != nil {
+		return nil, err
+	}
+	if in.RedirectSeconds < 0 || in.RedirectSeconds > 366*24*3600 {
+		return nil, bad("redirect_seconds must be between 0 and a year")
+	}
+	path := o.Name + "/" + in.Name
+	if err := a.cfg.Store.RenameRepo(r.ctx, r.actor, o.ID, rp.ID, path, time.Duration(in.RedirectSeconds)*time.Second); err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": rp.ID, "path": path, "redirect_seconds": in.RedirectSeconds}, nil
 }
 
 func (a *API) deleteRepo(r *request) (any, error) {

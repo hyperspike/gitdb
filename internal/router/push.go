@@ -158,6 +158,10 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		live = precheck(repo, req.Commands, refs)
 		if r.cfg.Provider == nil {
 			live, blockForce = admitRefs(rules, role, p, live)
+			if live, err = r.admitReserved(actx, p, live); err != nil {
+				r.cfg.Log.ErrorContext(ctx, "push: reserved refs", "err", err)
+				return failAll(msgInternal)
+			}
 		} else if live, blockForce, err = r.providerAdmit(actx, repo, p, live); err != nil {
 			r.cfg.Log.WarnContext(ctx, "push: authorize refs", "err", err)
 			return failAll(msgAuthzRetry)

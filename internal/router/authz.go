@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/authzprovider"
@@ -121,4 +122,37 @@ func (r *Router) providerRecheck(ctx context.Context, repo Repo, p *auth.Princip
 		}
 	}
 	return true, nil
+}
+
+// reservedRefs are the namespaces only the forge writes (M5.M1): pull request heads and
+// merges, and merge-queue candidates.
+var reservedRefs = []string{"refs/pull/", "refs/merge-queue/"}
+
+const msgReservedRef = "gitdb: refs/pull/ and refs/merge-queue/ are written by the forge"
+
+func reservedRef(name string) bool {
+	for _, p := range reservedRefs {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// admitReserved refuses commands on reserved refs unless p is the forge. With an
+// AuthzProvider the forge decides instead, so this runs only without one.
+func (r *Router) admitReserved(ctx context.Context, p *auth.Principal, cmds []*command) ([]*command, error) {
+	if !slices.ContainsFunc(cmds, func(c *command) bool { return reservedRef(c.Name) }) {
+		return cmds, nil
+	}
+	forge, err := r.cfg.Store.ForgeService(ctx, p)
+	if err != nil || forge {
+		return cmds, err
+	}
+	for _, c := range cmds {
+		if reservedRef(c.Name) {
+			c.Result = msgReservedRef
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" }), nil
 }

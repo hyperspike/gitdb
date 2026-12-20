@@ -16,7 +16,7 @@ import (
 
 // SchemaVersion is the schema version this build knows: the number of the newest migration.
 // A test checks it against the embedded migrations.
-const SchemaVersion = 28
+const SchemaVersion = 29
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
