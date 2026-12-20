@@ -32,7 +32,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // OperationService computes commits on the server and writes them through the push path
-// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on SDLC spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
+// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on Hagane spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
 // or the full id of a commit some ref reaches. Author and committer are the caller's; gitdb
 // doesn't sign commits.
 type OperationServiceClient interface {
@@ -133,7 +133,7 @@ type OperationService_ResolveConflictsClient = grpc.ClientStreamingClient[Resolv
 // for forward compatibility.
 //
 // OperationService computes commits on the server and writes them through the push path
-// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on SDLC spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
+// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on Hagane spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
 // or the full id of a commit some ref reaches. Author and committer are the caller's; gitdb
 // doesn't sign commits.
 type OperationServiceServer interface {

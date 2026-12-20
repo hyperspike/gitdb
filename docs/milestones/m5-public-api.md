@@ -6,11 +6,11 @@ Status: **In progress**. Built 2026-12-20 and tested end to end:
 - Phase 3: A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, with transfers between orgs);
 - T1, the differential tests.
 
-Still open, each waiting on something outside the code: R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4; A2 waits on the token-issuer decision; T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Still open, each waiting on something outside the code: R3 waits on Hagane spike 3 and SpeculativeMerge on spike 4; A2 waits on the token-issuer decision; T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
-**Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
+**Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. Hagane, the Hyperspike forge, is new code, built API-first. Its architecture draft (`hagane/docs/README.md` §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
-**Why it's needed.** The SDLC research (`research/gitdb.md`, "Forge-relevant gaps") found six gaps between gitdb and a forge:
+**Why it's needed.** Hagane's research (`hagane/docs/research/gitdb.md`, "Forge-relevant gaps") found six gaps between gitdb and a forge:
 1. There is no API for reading content: no tree, blob, log, diff, blame, archive or merge-base.
 2. There are no server-side writes, so PR merges and web edits are impossible.
 3. There are no post-receive hooks or events.
@@ -22,11 +22,11 @@ M5 closes gaps 1–5. Gap 6 stays with M2's benchmark and open question 3.
 
 **Gates:**
 - **Hardware validation.** M4's hardware validation (the soak, B1, LazyFS and the game day) must finish before anyone outside this team uses M5. Design work and Phase 1 can start now.
-- **Read RPCs (R2, R3).** These are designed together with the forge's OpenAPI operations (SDLC spike 3, "page-shaped gitdb RPCs"), not here alone.
-- **Token issuer (A2).** The forge issues tokens and gitdb verifies them, or both trust the IdP (SDLC §8, open 2; the forge is recommended). This must be settled before A2.
-- **Speculative merge (W3).** Its shape comes from SDLC spike 4: `MergeBranch` and a merge-queue batch on `merge-tree --write-tree`, through Promote and the CAS.
+- **Read RPCs (R2, R3).** These are designed together with the forge's OpenAPI operations (Hagane spike 3, "page-shaped gitdb RPCs"), not here alone.
+- **Token issuer (A2).** The forge issues tokens and gitdb verifies them, or both trust the IdP (Hagane architecture §8 open 2; the forge is recommended). This must be settled before A2.
+- **Speculative merge (W3).** Its shape comes from Hagane spike 4: `MergeBranch` and a merge-queue batch on `merge-tree --write-tree`, through Promote and the CAS.
 
-The phases line up with the SDLC build stages. Phase 1 is stage S1, and it runs in parallel with the forge's stage S0. Phase 3's authz work is needed by stage S2. Phase 2 is stage S3.
+The phases line up with Hagane's build stages. Phase 1 is stage S1, and it runs in parallel with the forge's stage S0. Phase 3's authz work is needed by stage S2. Phase 2 is stage S3.
 
 ---
 
@@ -94,7 +94,7 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
 
 #### M5.R3 Page-shaped composite RPCs
 
-**Deps:** M5.R2, SDLC spike 3
+**Deps:** M5.R2, Hagane spike 3
 
 - RPCs shaped around forge pages, so each page needs only a few calls. Examples:
   - `GetTreeWithLastCommits` (repo home and tree);
@@ -208,7 +208,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 
 #### M5.W3 Operations
 
-**Deps:** M5.W1, SDLC spike 4
+**Deps:** M5.W1, Hagane spike 4
 
 | RPC | Notes |
 |---|---|
@@ -218,7 +218,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | `CreateBranchFromCommit` | an `UpdateRefs` shorthand |
 | `SpeculativeMerge` | for the merge queue. It computes a stack of merges (base, PR 1, PR 1 and 2, …) into the quarantine and returns their tree and commit ids, **publishing nothing**. CI runs against a temporary ref the forge creates under a namespace only it can write, such as `refs/merge-queue/*`. Landing the stack is a single `UpdateRefs` with the expected old oid of the base. |
 
-*As built (W3), 2026-12-20:* every RPC above except **SpeculativeMerge, which waits on SDLC spike 4**. Each is a compute on the node (`internal/gitapi/compute.go`, `files.go`) through the W1 path.
+*As built (W3), 2026-12-20:* every RPC above except **SpeculativeMerge, which waits on Hagane spike 4**. Each is a compute on the node (`internal/gitapi/compute.go`, `files.go`) through the W1 path.
 - **MergeBranch:** merge (the default) and squash use `merge-tree --write-tree`. Fast-forward needs the target to be an ancestor of the source. A source already in the target is a success that writes nothing. Rebase replays the source's commits since the merge base one by one: `merge-tree --merge-base=<parent>`, keeping each commit's author and message, with the caller as committer. It refuses merge commits and stops at 1000. Conflicts are FAILED_PRECONDITION, with a `ListConflictsResponse` in the status details. A caller message replaces the default "Merge X into Y"; there is no template syntax yet.
 - **CherryPick and Revert:** onto `expected_target`, or into a new branch at `start_point`. The picked commit must have exactly one parent. A change already on the branch is FAILED_PRECONDITION. Cherry-pick keeps the original author and message; revert's default message is git's.
 - **CommitFiles:** a client stream of the header, then one content per create or update action, in pieces. The router forwards the content to the compute node as it arrives, so a write with content isn't retried on another replica. Each action is checked against the tree as earlier actions left it: create needs an absent path with no file among its parents; update, delete, move and chmod need a file; directories can't be deleted or moved. Paths are bytes; `.git`, `.`, `..` and empty components are refused. With no `expected_target` and no `start_point`, it writes a root commit on a new branch. One file is capped at `MaxFileBytes` (100 MiB); the whole write at the push's `max_pack_input_size`.
@@ -458,11 +458,11 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 |---|---|
 | Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Router plus a node read listener, built 2026-12-20 (M5.R1 as-built) |
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
-| Token issuer (SDLC §8 open 2) | Open; the forge is recommended |
+| Token issuer (Hagane architecture §8 open 2) | Open; the forge is recommended |
 | Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Decided 2026-12-20: two approvals, one to release the repo and one to accept it and re-encrypt its backups; the whole repo moves, history and backups included, and backup DEKs are re-wrapped under the receiving org's KEK (M5.M1 as-built) |
-| Event transport beyond Postgres plus gRPC streams, such as NATS (SDLC §8 open 7) | Open; Postgres is recommended to start |
+| Event transport beyond Postgres plus gRPC streams, such as NATS (Hagane architecture §8 open 7) | Open; Postgres is recommended to start |
 | Server-side commit signing (M5.W1) | Open; writes are unsigned, with the caller's author and committer (M5.W1 as-built) |
-| Licence for the public API and its clients (SDLC §8 open 8) | Open |
+| Licence for the public API and its clients (Hagane architecture §8 open 8) | Open |
 
 ## Risks for this milestone
 
