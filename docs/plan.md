@@ -307,7 +307,7 @@ Detail: [milestones/m4-production-readiness.md](milestones/m4-production-readine
 
 ### M5 — Public git API for the forge
 
-Source: the SDLC architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6, stages S1 and S3; research/gitdb.md, "Forge-relevant gaps"). Detail doc: to be written (`milestones/m5-public-api.md`).
+Source: the SDLC architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6, stages S1 and S3; research/gitdb.md, "Forge-relevant gaps"). Detail: [milestones/m5-public-api.md](milestones/m5-public-api.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. This milestone reverses the v1 non-goal "a server-side merge or edit API" (design §1). The rest of v1's non-goals stand.
 
