@@ -1,13 +1,14 @@
 # M5 — Public git API for the forge
 
-Status: **In progress**. Built 2026-12-20 and tested end to end:
+Status: **Code-complete**. Built 2026-12-20 and tested end to end:
 - Phase 1 (R1, R2, R4, E1, S1): the public API's reads, the ref event stream and single-node mode;
 - Phase 2 (W1–W5): server-side writes through the push path, with SpeculativeMerge from Hagane spike 4;
-- Phase 3: A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, with transfers between orgs);
+- Phase 3: A1 (the forge's AuthzProvider), A2 (the forge's tokens), A3 (acting for a user) and M1 (the repo model, with transfers between orgs);
 - T1, the differential tests;
-- R3 (the page views, with their latency budgets), from Hagane spike 3.
+- R3 (the page views, with their latency budgets), from Hagane spike 3;
+- the importable Go client: the public contract and a thin dialer in the `github.com/hyperspike/gitdb/api` module.
 
-Still open, each waiting on something outside the code: A2 waits on the token-issuer decision; T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Still open: T2 and the `upload-pack` p99 exit criterion need benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. Hagane, the Hyperspike forge, is new code, built API-first. Its architecture draft (`hagane/docs/README.md` §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -24,7 +25,7 @@ M5 closes gaps 1–5. Gap 6 stays with M2's benchmark and open question 3.
 **Gates:**
 - **Hardware validation.** M4's hardware validation (the soak, B1, LazyFS and the game day) must finish before anyone outside this team uses M5. Design work and Phase 1 can start now.
 - **Read RPCs (R2, R3).** These are designed together with the forge's OpenAPI operations (Hagane spike 3, "page-shaped gitdb RPCs"), not here alone.
-- **Token issuer (A2).** The forge issues tokens and gitdb verifies them, or both trust the IdP (Hagane architecture §8 open 2; the forge is recommended). This must be settled before A2.
+- **Token issuer (A2).** The forge issues tokens and gitdb verifies them, or both trust the IdP (Hagane architecture §8 open 2). *Decided 2026-12-20: the forge issues them.*
 - **Speculative merge (W3).** Its shape comes from Hagane spike 4: `MergeBranch` and a merge-queue batch on `merge-tree --write-tree`, through Promote and the CAS.
 
 The phases line up with Hagane's build stages. Phase 1 is stage S1, and it runs in parallel with the forge's stage S0. Phase 3's authz work is needed by stage S2. Phase 2 is stage S3.
@@ -54,7 +55,7 @@ The phases line up with Hagane's build stages. Phase 1 is stage S1, and it runs 
 - **mTLS and role identities** for the new listener, the same as M4.X1.
 
 *As built (R1):* the proposed shape, taken as the decision.
-- **Proto.** `proto/gitdb/git/v1` (common, repository, ref, commit, tree, diff, blame, archive), generated into `internal/gen/gitdb/git/v1`, linted with buf's STANDARD rules (every RPC has its own request and response types). Every request's field 1 is a header whose field 1 is the `Repository`, by id or `org/name`; every response's field 1 is a `ResponseHeader` with the generation and repo id. Paths, messages and identities are `bytes`, since git doesn't require UTF-8. `common.proto` documents the status codes.
+- **Proto.** `proto/gitdb/git/v1` (common, repository, ref, commit, tree, diff, blame, archive), generated into `internal/gen/gitdb/git/v1` (since 2026-12-20, `api/gen/gitdb/git/v1` in the `api` module), linted with buf's STANDARD rules (every RPC has its own request and response types). Every request's field 1 is a header whose field 1 is the `Repository`, by id or `org/name`; every response's field 1 is a `ResponseHeader` with the generation and repo id. Paths, messages and identities are `bytes`, since git doesn't require UTF-8. `common.proto` documents the status codes.
 - **Router.** `api_listen` (default `:9443`) serves gRPC with the HTTPS certificate (`internal/router/api.go`). It authenticates with the git front door's credentials (Bearer or Basic in the `authorization` metadata, so tokens, OIDC sessions and federated JWTs all work) and resolves the repo by path or by id. By id, it gets the org from `gitdb.repo_org` (migration 0025) and then reads the repo under the org fence. Authz is the same as for fetch: a repo the caller can't read is NOT_FOUND, or UNAUTHENTICATED for an anonymous caller. RefService and RepositoryService's Exists and ObjectFormat are answered from PostgreSQL. Every other read is **forwarded as raw frames** through `grpc.UnknownServiceHandler`: the router decodes only the first request's header (protowire), rewrites it to name the repo by id with `min_generation` set to the generation it chose, adds the repo's HEAD and object format as metadata, and copies frames both ways. A new read RPC therefore needs no router change. The router tries up to 3 replicas while nothing has been sent yet (`gitdb_api_replica_retries_total`). Metrics are `gitdb_api_requests_total{method,code}` and `gitdb_api_seconds{method}`, and each call writes one access record with `transport=api`. The router drains the API with the other front doors: GracefulStop within `drain_timeout`, then Stop.
 - **Node.** A third listener, `read_listen` (default `:7003`, advertised as `nodes.read_addr`, migration 0025), runs its own gRPC server (`tgrpc.NewReadServer`). On it only router certificates may call `gitdb.git.v1.*` (`rolesFor`). `internal/gitapi` serves the reads. Admission is `read_concurrency` (32) requests at once, each bounded by `read_timeout` (60s). Its git processes are a new resource class, `gitexec.Read`, started in `read_cgroup` when one is set and otherwise under nice/ionice like bulk work. The router reaches the listener through `transport.NodeClient.Reads()`, so the depguard rule that keeps gRPC out of the router exempts only `internal/router/api*.go`.
 - **Packaging.** Compose exposes `:9443` and advertises `nodeN:7003`. The chart and gitdb-operator add the `read` (7003) and `api` (9443) ports, the Service port `router.service.apiPort` and the NetworkPolicy rules.
@@ -166,7 +167,7 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
 - **Ordering decision: hold back at xmin, not serialize.** Migration 0026 gives every `ref_log` row `seq` (a sequence) and `xid` (`pg_current_xact_id()`), both column defaults, so the push CAS, restore and fork write nothing new and pushes take no new lock. The stream reads in batches: a batch is the rows with `lo ≤ xid < hi`, where `hi` is `pg_snapshot_xmin(pg_current_snapshot())` when the batch began. Every transaction below it has finished and none can start below it, so a batch is final when read and has no gaps to wait out. Rows go in `seq` order within a batch. Within a repo that is generation order: the CAS takes the `repos` row lock before inserting, so the next push's `nextval` comes after this one commits, and generation *n* is final whenever *n+1* is. The cursor is (lo, hi, seq), base64url JSON, opaque to consumers. The cost is latency, not throughput: an event waits for every transaction older than it, so a long-running transaction anywhere in the database (a migration, a stuck session) stalls the stream until it ends, and `TestRefEventStream` holds one open to show this. The M2 benchmark comparison against serialized assignment was not run; serialization was ruled out because it puts a cluster-wide lock in every push.
 - **`EventService.StreamRefUpdates`** (`proto/gitdb/git/v1/event.proto`, `internal/router/api_events.go`) is answered by the router from PostgreSQL. The first response carries the starting cursor; later responses carry events (filtered by `ref_prefixes`, events left with no update dropped) or, when only the cursor moved, the cursor alone at most every 10s. Each event has the repo, org, generation, updates (old/new hex, empty for create/delete), `principal_id`, `auth_method`, `committed_at` and the push's txid. `acting_for_principal_id` is the user a service acted for (M5.A3), or 0.
 - **Waking:** a statement trigger sends `NOTIFY gitdb_ref_log` with no payload. Each router keeps one LISTEN connection (`store.RefLogListener`, which shares its reconnect loop with the authz listener) and wakes every stream. A caught-up stream also polls every second, for rows held back behind a transaction that sends no NOTIFY and for a lost listener.
-- **Who may stream:** a repo's readers for that repo; an org's admins for the org (`gitdb.is_org_admin`, which refuses scoped credentials); a site admin for every org, through `gitdb.ref_events` (a `SECURITY DEFINER` function that checks `is_site_admin` before it reads). A scope the caller can't read is NOT_FOUND, or UNAUTHENTICATED for an anonymous caller; every-org streams by anyone else are PERMISSION_DENIED. Org and repo streams read under the org fence. Forge workers need a site-admin principal until M5.A2's service identities.
+- **Who may stream:** a repo's readers for that repo; an org's admins for the org (`gitdb.is_org_admin`, which refuses scoped credentials); a site admin for every org, through `gitdb.ref_events` (a `SECURITY DEFINER` function that checks `is_site_admin` before it reads). A scope the caller can't read is NOT_FOUND, or UNAUTHENTICATED for an anonymous caller; every-org streams by anyone else are PERMISSION_DENIED. Org and repo streams read under the org fence. Forge workers stream as the forge's service account (M5.A2): an org-admin grant streams one org, and every-org streams need a site-admin principal.
 - **Cursors:** malformed is INVALID_ARGUMENT. A cursor whose `hi` is above the current horizon (another database, or a restore to an older one) is OUT_OF_RANGE, meaning "resync, then start_at_now". Nothing prunes `ref_log` yet (the retention job comes with design §11.10's audit tail), so cursors don't expire. When pruning lands it must record its horizon, and cursors below it get the same OUT_OF_RANGE.
 - **Drain:** a draining router ends its streams with UNAVAILABLE before `GracefulStop` and refuses new ones, so a drain doesn't wait `drain_timeout` on streams that never end. Consumers resume from their cursor on another router. `gitdb_api_event_streams` counts the open streams.
 - **Not done:** reading from a PostgreSQL replica (there is no read-replica DSN yet; on a replica, xmin would have to come from the replica's own snapshot, which works the same way).
@@ -342,6 +343,25 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - SPIFFE JWT-SVIDs for agents and bots use the existing federated trust policies (M3). The forge binds each SPIFFE ID to scopes and a repo list, and the AuthzProvider enforces them.
 - The forge's own service identity, which calls the public API, uses mTLS with a SPIFFE ID or a client certificate.
 
+*As built (A2), 2026-12-20:* the forge issues the tokens (Hagane architecture §8 open 2, decided). Setup: [ops/federated-identity.md](../ops/federated-identity.md#a-forge-as-token-issuer).
+- **User tokens.** Migration 0031 adds `trusted_issuers.user_tokens`, which an OIDC issuer may have only if it's site-wide (`gitdb issuer add --oidc … --user-tokens`, or `"user_tokens": true` on `POST /api/v1/issuers`).
+  - A JWT from such an issuer authenticates the user its `sub` is linked to through `oidc_identities` (`gitdb.issuer_token_user`, SECURITY DEFINER). It's checked exactly as an M3.O2 JWT: JWKS, `aud`, lifetime and clock skew.
+  - `gitdb identity link` now takes user-token issuers as well as login issuers.
+  - With `auto_provision`, an unlinked subject's first token creates the user from `preferred_username`, audited as `identity.provision`. Team sync is left out, since the forge is the authz source. A login that's invalid or already taken refuses the token.
+  - `ref_log.auth_method` is `issuer_token`.
+- **Scope.** The `gitdb_scope` claim carries a credential-shaped scope (`repos`, `max_role`, `ref_patterns`), applied as a trust policy's is (`Principal.CapScope`, the ref-pattern check, and the commit-time re-check). An unknown key or role refuses the token.
+- **Workloads.** SPIFFE JWT-SVIDs for the forge's service identity, its bots and its agents go through trust policies on the same issuer, as in M3. A token that would be both a linked user and a service account is refused as ambiguous.
+- **Revocation.** `oidc_identities` joins the authz NOTIFY tables, so unlinking cuts a user's tokens off on every router at once. Disabling the issuer or the user did so already.
+- **Not built:** mTLS client certificates as the forge's identity. A JWT-SVID covers the same need through existing code, so certificates wait until a deployment can't use JWTs.
+- **Test.** `TestUserTokens` (unit) covers mapping, scope parsing, ambiguity and an ordinary issuer ignoring links. `TestIssuerTokens` (testcluster) covers:
+  - an org-owned user-token issuer refused;
+  - a push with a forge token, recorded as `issuer_token`;
+  - a read-only token limited to one repo: it can read that repo, but can't push to it or read the other;
+  - refusals for a bad username, a taken one, a bad scope and the wrong audience;
+  - auto-provisioning, with no access until a grant;
+  - the public API through `api/client` with a user token, and with the forge's JWT-SVID acting for alice (recorded as `federated`, acting for alice) and refused for read-only bob;
+  - unlinking cutting access through NOTIFY.
+
 #### M5.A3 Acting for a user
 
 **Deps:** M5.A1
@@ -487,9 +507,9 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | Item | Status |
 |---|---|
 | Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Router plus a node read listener, built 2026-12-20 (M5.R1 as-built) |
-| A Go client the forge can import: the generated code is under `internal/gen`, which other modules can't import (Hagane spike 3) | Open: move it to `gen/` or a separate module |
+| A Go client the forge can import: the generated code is under `internal/gen`, which other modules can't import (Hagane spike 3) | Decided 2026-12-20: a separate module, `github.com/hyperspike/gitdb/api`, depending only on gRPC and protobuf. It holds the public contract (`gen/gitdb/{git,authz,hook}/v1`) and `client`, a thin dialer with bearer credentials and `ActingFor`. The node protocol and everything else stays under `internal`. The main module uses it through a `replace`. |
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
-| Token issuer (Hagane architecture §8 open 2) | Open; the forge is recommended |
+| Token issuer (Hagane architecture §8 open 2) | Decided 2026-12-20: the forge issues tokens, and gitdb trusts it as a user-token issuer (M5.A2 as-built) |
 | Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Decided 2026-12-20: two approvals, one to release the repo and one to accept it and re-encrypt its backups; the whole repo moves, history and backups included, and backup DEKs are re-wrapped under the receiving org's KEK (M5.M1 as-built) |
 | Event transport beyond Postgres plus gRPC streams, such as NATS (Hagane architecture §8 open 7) | Open; Postgres is recommended to start |
 | Server-side commit signing (M5.W1) | Open; writes are unsigned, with the caller's author and committer (M5.W1 as-built) |

@@ -118,12 +118,13 @@ func (a *API) addIssuer(r *request) (any, error) {
 		Audience      string `json:"audience"`
 		Login         bool   `json:"login"`
 		AutoProvision bool   `json:"auto_provision"`
+		UserTokens    bool   `json:"user_tokens"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	if in.Kind == "oidc" {
-		return a.addOIDCIssuer(r, in.Issuer, in.Audience, in.Org, in.Login, in.AutoProvision)
+		return a.addOIDCIssuer(r, in.Issuer, in.Audience, in.Org, in.Login, in.AutoProvision, in.UserTokens)
 	}
 	if in.Kind != "ssh_ca" {
 		return nil, bad("kind must be ssh_ca or oidc")

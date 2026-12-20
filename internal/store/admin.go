@@ -403,21 +403,21 @@ func (s AdminStore) DeleteRefRule(ctx context.Context, actor *auth.Principal, or
 }
 
 // AddOIDCIssuer implements adminapi.Store.
-func (s AdminStore) AddOIDCIssuer(ctx context.Context, actor *auth.Principal, issuer, audience string, org *int64, login, autoProvision bool) (int64, error) {
-	return s.scalar(ctx, `SELECT gitdb.admin_add_oidc_issuer($1, $2, $3, $4, $5, $6, $7)`,
-		actor.ID, cred(actor), issuer, audience, org, login, autoProvision)
+func (s AdminStore) AddOIDCIssuer(ctx context.Context, actor *auth.Principal, issuer, audience string, org *int64, login, autoProvision, userTokens bool) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_add_oidc_issuer($1, $2, $3, $4, $5, $6, $7, $8)`,
+		actor.ID, cred(actor), issuer, audience, org, login, autoProvision, userTokens)
 }
 
 // ListIssuers implements adminapi.Store.
 func (s AdminStore) ListIssuers(ctx context.Context, actor *auth.Principal) ([]adminapi.Issuer, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT id, kind, issuer, coalesce(audience, ''), coalesce(org, ''), login, auto_provision,
-		coalesce(principal_pattern, ''), disabled FROM gitdb.admin_list_issuers($1, $2)`, actor.ID, cred(actor))
+		coalesce(principal_pattern, ''), disabled, user_tokens FROM gitdb.admin_list_issuers($1, $2)`, actor.ID, cred(actor))
 	if err != nil {
 		return nil, adminErr(err)
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Issuer, error) {
 		var i adminapi.Issuer
-		return i, r.Scan(&i.ID, &i.Kind, &i.Issuer, &i.Audience, &i.Org, &i.Login, &i.AutoProvision, &i.PrincipalPattern, &i.Disabled)
+		return i, r.Scan(&i.ID, &i.Kind, &i.Issuer, &i.Audience, &i.Org, &i.Login, &i.AutoProvision, &i.PrincipalPattern, &i.Disabled, &i.UserTokens)
 	})
 	return out, adminErr(err)
 }

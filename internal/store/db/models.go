@@ -379,6 +379,7 @@ type TrustedIssuer struct {
 	Login            bool
 	AutoProvision    bool
 	DisabledAt       pgtype.Timestamptz
+	UserTokens       bool
 }
 
 type Txn struct {

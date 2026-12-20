@@ -15,8 +15,14 @@ import (
 
 type fedStore struct {
 	auth.Store
-	iss  auth.OIDCIssuer
-	pols []auth.TrustPolicy
+	iss   auth.OIDCIssuer
+	pols  []auth.TrustPolicy
+	users map[string]int64 // subject → user, for a user-token issuer
+}
+
+func (s *fedStore) IssuerTokenUser(_ context.Context, _ int64, sub, _ string) (int64, bool, error) {
+	id, ok := s.users[sub]
+	return id, ok, nil
 }
 
 func (s *fedStore) LookupOIDCIssuer(_ context.Context, iss string) (auth.OIDCIssuer, bool, error) {
@@ -142,5 +148,58 @@ func TestCapScope(t *testing.T) {
 	p.CredentialID = 9 // PostgreSQL applied it already
 	if p.CapScope(6, auth.Admin) != auth.Admin {
 		t.Fatal("scope applied twice")
+	}
+}
+
+// M5.A2: a user-token issuer's token authenticates the user its subject is linked to, narrowed
+// by its gitdb_scope claim. A subject linked to no one, a bad scope claim, or a token that is
+// both a user and a service account is refused; another issuer's linked subjects mean nothing.
+func TestUserTokens(t *testing.T) {
+	idp := oidctest.New(t)
+	agent := auth.TrustPolicy{ID: 1, Principal: 50, Claims: map[string]string{"sub": "spiffe://forge/agent/*"}}
+	a, clock := fedAuth(idp, agent)
+	idp.Now = clock.Now
+	ctx := context.Background()
+	tok := func(c map[string]any) string { c["aud"] = "gitdb"; return idp.Token(c) }
+
+	// Not a user-token issuer: the linked subject is ignored, so only policies count.
+	if _, err := a.Authenticate(ctx, tok(map[string]any{"sub": "u-alice"})); !errors.Is(err, auth.ErrUnauthenticated) {
+		t.Fatalf("user token from an ordinary issuer: %v", err)
+	}
+
+	s := &fedStore{iss: auth.OIDCIssuer{ID: 1, Issuer: idp.Issuer(), Audience: "gitdb", UserTokens: true},
+		pols: []auth.TrustPolicy{agent}, users: map[string]int64{"u-alice": 7, "spiffe://forge/agent/x": 8}}
+	a = auth.NewAuthenticator(s, 30*time.Second, clock)
+	a.SetFederation(&auth.Federation{Store: s, ClockSkew: time.Minute, MaxTTL: time.Hour,
+		Keys: &auth.KeySets{Client: http.DefaultClient, Refresh: 15 * time.Minute, Clock: clock}})
+
+	p, err := a.Authenticate(ctx, tok(map[string]any{"sub": "u-alice"}))
+	if err != nil || p.ID != 7 || p.Kind != "user" || p.Method != "issuer_token" || p.CredentialID != 0 || p.ExpiresAt.IsZero() {
+		t.Fatalf("user token: %+v %v", p, err)
+	}
+	if p.CapScope(3, auth.Admin) != auth.Admin {
+		t.Fatal("a token without a scope claim was narrowed")
+	}
+	p, err = a.Authenticate(ctx, tok(map[string]any{"sub": "u-alice",
+		auth.ScopeClaim: map[string]any{"repos": []int64{3}, "max_role": "read", "ref_patterns": []string{"refs/heads/a/*"}}}))
+	if err != nil || p.CapScope(3, auth.Admin) != auth.Read || p.CapScope(4, auth.Admin) != auth.NoAccess ||
+		len(p.Scope.RefPatterns) != 1 {
+		t.Fatalf("scoped user token: %+v %v", p, err)
+	}
+	// Workloads still go through policies.
+	if p, err := a.Authenticate(ctx, tok(map[string]any{"sub": "spiffe://forge/agent/y"})); err != nil || p.ID != 50 || p.Method != "federated" {
+		t.Fatalf("SPIFFE agent through its policy: %+v %v", p, err)
+	}
+	for name, c := range map[string]map[string]any{
+		"unlinked subject":   {"sub": "u-nobody"},
+		"no subject":         {"jti": "x"},
+		"unknown scope key":  {"sub": "u-alice", auth.ScopeClaim: map[string]any{"role": "admin"}},
+		"bad max_role":       {"sub": "u-alice", auth.ScopeClaim: map[string]any{"max_role": "owner"}},
+		"scope not a object": {"sub": "u-alice", auth.ScopeClaim: "read"},
+		"user and service":   {"sub": "spiffe://forge/agent/x"},
+	} {
+		if _, err := a.Authenticate(ctx, tok(c)); !errors.Is(err, auth.ErrUnauthenticated) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

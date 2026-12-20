@@ -21,6 +21,7 @@ type Issuer struct {
 	AutoProvision    bool   `json:"auto_provision,omitempty"`
 	PrincipalPattern string `json:"principal_pattern,omitempty"`
 	Disabled         bool   `json:"disabled,omitempty"`
+	UserTokens       bool   `json:"user_tokens,omitempty"`
 }
 
 // TrustPolicy is a trust policy as the API shows it.
@@ -37,7 +38,7 @@ type TrustPolicy struct {
 
 // FederationStore is the Store's OIDC part (M3.O2).
 type FederationStore interface {
-	AddOIDCIssuer(ctx context.Context, actor *auth.Principal, issuer, audience string, org *int64, login, autoProvision bool) (int64, error)
+	AddOIDCIssuer(ctx context.Context, actor *auth.Principal, issuer, audience string, org *int64, login, autoProvision, userTokens bool) (int64, error)
 	ListIssuers(ctx context.Context, actor *auth.Principal) ([]Issuer, error)
 	DisableIssuer(ctx context.Context, actor *auth.Principal, id int64) error
 	AddTrustPolicy(ctx context.Context, actor *auth.Principal, issuer int64, claims map[string]string, principal int64, scope json.RawMessage, desc string) (int64, error)
@@ -45,7 +46,7 @@ type FederationStore interface {
 	DisableTrustPolicy(ctx context.Context, actor *auth.Principal, org, id int64) error
 }
 
-func (a *API) addOIDCIssuer(r *request, issuer, audience, org string, login, autoProvision bool) (any, error) {
+func (a *API) addOIDCIssuer(r *request, issuer, audience, org string, login, autoProvision, userTokens bool) (any, error) {
 	u, err := url.Parse(issuer)
 	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, bad("issuer must be an https URL")
@@ -53,8 +54,11 @@ func (a *API) addOIDCIssuer(r *request, issuer, audience, org string, login, aut
 	if audience == "" {
 		return nil, bad("audience is required")
 	}
-	if autoProvision && !login {
-		return nil, bad("auto_provision needs login")
+	if autoProvision && !login && !userTokens {
+		return nil, bad("auto_provision needs login or user_tokens")
+	}
+	if (login || userTokens) && org != "" {
+		return nil, bad("a login or user-token issuer is site-wide")
 	}
 	var orgID *int64
 	if org != "" {
@@ -64,7 +68,7 @@ func (a *API) addOIDCIssuer(r *request, issuer, audience, org string, login, aut
 		}
 		orgID = &o.ID
 	}
-	id, err := a.cfg.Store.AddOIDCIssuer(r.ctx, r.actor, issuer, audience, orgID, login, autoProvision)
+	id, err := a.cfg.Store.AddOIDCIssuer(r.ctx, r.actor, issuer, audience, orgID, login, autoProvision, userTokens)
 	if err != nil {
 		return nil, err
 	}

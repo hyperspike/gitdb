@@ -94,3 +94,27 @@ git -c http.extraHeader="Authorization: Bearer $(cat /var/run/secrets/gitdb/toke
 ```
 
 Match on `sub` (`system:serviceaccount:<namespace>:<name>`), for example `--claim 'sub=system:serviceaccount:build:runner'`. The kubelet refreshes the file before it expires, so read it for each git command rather than once.
+
+## A forge as token issuer
+
+A forge such as Hagane issues the tokens its users, bots and agents present to GitDB (M5.A2). GitDB trusts it as one more OIDC issuer, with **user tokens** on: a JWT it signs for GitDB's audience authenticates the user its `sub` is linked to. There's no session exchange and no trust policy. The forge publishes `/.well-known/openid-configuration` and a JWKS like any IdP, and the same key caching, refetch limit and F30 behavior apply.
+
+1. Trust the forge, site-wide. A site admin does this, because the forge vouches for users in every org:
+
+   ```sh
+   gitdb issuer add --oidc https://forge.example.com --audience gitdb --user-tokens [--auto-provision]
+   ```
+
+2. Link each forge subject to a GitDB user with `gitdb identity link <user> --issuer <id> --subject <sub>`. Alternatively, with `--auto-provision`, the first token for an unlinked subject creates the user from its `preferred_username`. If the name isn't a valid login or is already taken, the token is refused. A provisioned user has no access until it's granted some, or until the forge's AuthzProvider (M5.A1) allows it.
+
+3. Narrow a token by adding a `gitdb_scope` claim, shaped like a credential's scope:
+
+   ```json
+   {"sub": "u-1842", "aud": "gitdb", "gitdb_scope": {"repos": [42], "max_role": "read", "ref_patterns": ["refs/heads/agent/*"]}}
+   ```
+
+   The token can then do no more than the user can, and no more than its scope allows. GitDB refuses a token whose scope has an unknown key or an unknown role. Without the claim, the token carries the user's own access.
+
+The forge's own service identity, and its bots and agents, are workloads. They're best given SPIFFE JWT-SVIDs, which trust policies on the same issuer map to service accounts. For example: `--claim sub=spiffe://forge.example.com/forge`. A token is refused if it would be both a linked user and a service account. To call the public API for a user, the forge's service account needs `act_as` (`gitdb service-account act-as <org> <name> on`). It then names the user in the `gitdb-acting-for` metadata, which the Go client (`github.com/hyperspike/gitdb/api/client`, `client.ActingFor`) sets.
+
+ref_log records a user token's pushes as `issuer_token`. Unlinking an identity (`gitdb identity unlink`) or disabling the issuer cuts its tokens off through `NOTIFY gitdb_authz`. Tokens are bounded by `federated_token_max_ttl` like any federated JWT, so keep them short-lived.

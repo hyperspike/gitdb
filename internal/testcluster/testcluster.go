@@ -662,6 +662,13 @@ func (c *Cluster) GitURL(r int) string {
 	return c.gitURLs[r]
 }
 
+// APIAddr is router r's public API address.
+func (c *Cluster) APIAddr(r int) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.apiAddrs[r]
+}
+
 // APIConn dials router r's public git API (M5.R1). The cluster serves it without TLS.
 func (c *Cluster) APIConn(r int) *grpc.ClientConn {
 	c.t.Helper()

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hyperspike/gitdb/internal/auth"
@@ -112,8 +113,8 @@ var _ auth.FederationStore = AuthStore{}
 func (s AuthStore) LookupOIDCIssuer(ctx context.Context, issuer string) (auth.OIDCIssuer, bool, error) {
 	iss := auth.OIDCIssuer{Issuer: issuer}
 	var org *int64
-	err := s.Pool.QueryRow(ctx, `SELECT issuer_id, audience, owner_org_id, login, auto_provision
-		FROM gitdb.lookup_oidc_issuer($1)`, issuer).Scan(&iss.ID, &iss.Audience, &org, &iss.Login, &iss.AutoProvision)
+	err := s.Pool.QueryRow(ctx, `SELECT issuer_id, audience, owner_org_id, login, auto_provision, user_tokens
+		FROM gitdb.lookup_oidc_issuer($1)`, issuer).Scan(&iss.ID, &iss.Audience, &org, &iss.Login, &iss.AutoProvision, &iss.UserTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.OIDCIssuer{}, false, nil
 	}
@@ -124,6 +125,23 @@ func (s AuthStore) LookupOIDCIssuer(ctx context.Context, issuer string) (auth.OI
 		iss.OrgID = *org
 	}
 	return iss, true, nil
+}
+
+// IssuerTokenUser implements auth.FederationStore. A subject that would auto-provision under
+// an invalid or taken login names no one, so the token is refused like an unlinked one.
+func (s AuthStore) IssuerTokenUser(ctx context.Context, issuer int64, subject, username string) (int64, bool, error) {
+	var id int64
+	err := s.Pool.QueryRow(ctx, `SELECT principal_id FROM gitdb.issuer_token_user($1, $2, $3)`, issuer, subject, username).Scan(&id)
+	var pe *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return 0, false, nil
+	case errors.As(err, &pe) && (pe.Code == "22023" || pe.Code == "23505"): // invalid_parameter_value, unique_violation
+		return 0, false, nil
+	case err != nil:
+		return 0, false, err
+	}
+	return id, true, nil
 }
 
 // TrustPolicies implements auth.FederationStore.

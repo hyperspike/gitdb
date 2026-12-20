@@ -57,7 +57,7 @@ const usage = `usage: gitdb <command> [args]
   ssh-key list [--for <principal>]
   ssh-key remove <id>
   issuer add --ssh-ca <public-key-file> [--org <org>] [--principal-pattern <glob>]
-  issuer add --oidc <issuer-url> --audience <aud> [--org <org>] [--login [--auto-provision]]
+  issuer add --oidc <issuer-url> --audience <aud> [--org <org>] [--login] [--user-tokens] [--auto-provision]
   issuer list
   issuer remove <id>                          disable the issuer
   trust-policy add <org> --issuer <id> --service-account <name> --claim <name>=<value|glob>...
@@ -463,7 +463,8 @@ func Run(ctx context.Context, args []string, env Env) error {
 		oidc := fs.String("oidc", "", "the OIDC issuer URL (the tokens' iss)")
 		aud := fs.String("audience", "", "oidc: the aud tokens must carry")
 		login := fs.Bool("login", false, "oidc: use this issuer for gitdb login")
-		provision := fs.Bool("auto-provision", false, "oidc: create users on their first login")
+		provision := fs.Bool("auto-provision", false, "oidc: create users on their first login or user token")
+		userTokens := fs.Bool("user-tokens", false, "oidc: the issuer's tokens authenticate the users their subjects are linked to (a forge)")
 		org := fs.String("org", "", "trust the issuer for this org only (default: site-wide)")
 		pattern := fs.String("principal-pattern", "", "glob the certified user names must match")
 		if err := parse(fs, args, 0); err != nil {
@@ -471,7 +472,7 @@ func Run(ctx context.Context, args []string, env Env) error {
 		}
 		if *oidc != "" {
 			return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers", map[string]any{"kind": "oidc", "issuer": *oidc,
-				"audience": *aud, "org": *org, "login": *login, "auto_provision": *provision}))
+				"audience": *aud, "org": *org, "login": *login, "auto_provision": *provision, "user_tokens": *userTokens}))
 		}
 		if *caFile == "" {
 			return ErrUsage

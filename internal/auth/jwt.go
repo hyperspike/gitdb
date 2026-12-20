@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -23,7 +25,10 @@ type OIDCIssuer struct {
 	// org's service accounts.
 	OrgID         int64
 	Login         bool // used by gitdb login
-	AutoProvision bool // gitdb login may create users on first login
+	AutoProvision bool // gitdb login, or a user token, may create the user on first use
+	// UserTokens: the issuer's tokens authenticate the user their subject is linked to (M5.A2),
+	// as the forge's do. Such an issuer is site-wide.
+	UserTokens bool
 }
 
 // TrustPolicy maps a federated workload identity to a service account (design §11.2).
@@ -40,6 +45,9 @@ type FederationStore interface {
 	LookupOIDCIssuer(ctx context.Context, issuer string) (iss OIDCIssuer, ok bool, err error)
 	// TrustPolicies returns the issuer's enabled policies whose service account is active.
 	TrustPolicies(ctx context.Context, issuerID int64) ([]TrustPolicy, error)
+	// IssuerTokenUser returns the active user a user-token issuer's subject is linked to,
+	// creating it as username when the issuer auto-provisions; ok=false when there is none.
+	IssuerTokenUser(ctx context.Context, issuerID int64, subject, username string) (principal int64, ok bool, err error)
 }
 
 // Federation configures JWT checks.
@@ -117,8 +125,16 @@ func (a *Authenticator) VerifyJWT(ctx context.Context, raw string) (*OIDCIssuer,
 	return iss, claims, nil
 }
 
-// authenticateJWT maps a federated JWT to a service account through the issuer's trust
-// policies. Exactly one service account must match; several is ambiguous and refused.
+// ScopeClaim is the claim in which a user-token issuer narrows the token (M5.A2), with the
+// same shape as a credential's scope: {"repos": [ids], "max_role": "read", "ref_patterns":
+// ["refs/heads/agent/*"]}. Without it the token carries the user's own access.
+const ScopeClaim = "gitdb_scope"
+
+// authenticateJWT maps a JWT to a principal. A token from a user-token issuer whose subject
+// is linked to a user authenticates that user (M5.A2); otherwise the issuer's trust policies
+// map it to a service account, and exactly one service account must match. A token that
+// would be both a user and a service account is ambiguous and refused, as are several
+// service accounts.
 func (a *Authenticator) authenticateJWT(ctx context.Context, raw string) (*Principal, error) {
 	sum := sha256.Sum256([]byte(raw))
 	key := "jwt:" + hex.EncodeToString(sum[:])
@@ -157,8 +173,51 @@ func (a *Authenticator) authenticateJWT(ctx context.Context, raw string) (*Princ
 	if match != nil {
 		e.p = &Principal{ID: match.Principal, Kind: "service", Method: "federated", Scope: match.Scope, ExpiresAt: exp}
 	}
+	if iss.UserTokens {
+		user, err := a.issuerTokenUser(ctx, iss, claims)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case user != nil && e.p != nil:
+			return nil, ErrUnauthenticated // ambiguous: a user and a service account
+		case user != nil:
+			user.ExpiresAt = exp
+			e.p = user
+		}
+	}
 	a.store1(key, e, now)
 	return a.use(ctx, e, now)
+}
+
+// issuerTokenUser maps a user token's subject to its user, with the token's scope; nil when
+// the subject names no active user. A scope claim that doesn't parse refuses the token.
+func (a *Authenticator) issuerTokenUser(ctx context.Context, iss *OIDCIssuer, c Claims) (*Principal, error) {
+	sub, _ := c["sub"].(string)
+	if sub == "" {
+		return nil, nil
+	}
+	var scope Scope
+	if raw, ok := c[ScopeClaim]; ok {
+		b, err := json.Marshal(raw)
+		if err != nil {
+			return nil, ErrUnauthenticated
+		}
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&scope); err != nil {
+			return nil, ErrUnauthenticated
+		}
+		if scope.MaxRole != "" && ParseRole(scope.MaxRole) == NoAccess {
+			return nil, ErrUnauthenticated
+		}
+	}
+	name, _ := c["preferred_username"].(string)
+	id, ok, err := a.fed.Store.IssuerTokenUser(ctx, iss.ID, sub, name)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &Principal{ID: id, Kind: "user", Method: "issuer_token", Scope: scope}, nil
 }
 
 func minTime(a, b time.Time) time.Time {
