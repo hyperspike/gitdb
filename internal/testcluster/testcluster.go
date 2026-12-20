@@ -60,6 +60,12 @@ type Options struct {
 	// ObjectLock (with Backups) sets the bucket up as production's: object lock for a day,
 	// and nodes holding write-only credentials (M4.B4, F23).
 	ObjectLock bool
+	// Postgres is the server to clone the cluster's database on; nil uses the package's,
+	// which Main starts.
+	Postgres *pgtest.Server
+	// RealTime keeps the fake clock at the wall clock, advancing it every 50ms, for callers
+	// that mint time-bound credentials with the real time and never move the clock themselves.
+	RealTime bool
 }
 
 // Cluster is GitDB running in-process: real PostgreSQL (a fresh database), real gRPC on
@@ -126,11 +132,15 @@ type nodeProc struct {
 // ends.
 func New(t testing.TB, o Options) *Cluster {
 	t.Helper()
-	if server == nil {
-		t.Fatal("testcluster: call testcluster.Main from TestMain")
+	pg := o.Postgres
+	if pg == nil {
+		pg = server
+	}
+	if pg == nil {
+		t.Fatal("testcluster: call testcluster.Main from TestMain, or set Options.Postgres")
 	}
 	c := &Cluster{
-		t: t, opts: o, DB: server.NewDB(t), clock: clockwork.NewFakeClockAt(time.Now()), faults: faulty.New(),
+		t: t, opts: o, DB: pg.NewDB(t), clock: clockwork.NewFakeClockAt(time.Now()), faults: faulty.New(),
 		logs: &syncBuffer{}, access: &syncBuffer{}, nodes: map[transport.NodeID]*nodeProc{},
 	}
 	c.pki = newPKI(t)
@@ -155,6 +165,26 @@ func New(t testing.TB, o Options) *Cluster {
 		}
 	})
 
+	if o.RealTime {
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-tick.C:
+					if d := time.Until(c.clock.Now()); d < 0 {
+						c.clock.Advance(-d)
+					}
+				}
+			}
+		}()
+		t.Cleanup(func() { close(stop); <-done })
+	}
 	for i := 1; i <= o.Nodes; i++ {
 		c.startNode(transport.NodeID(fmt.Sprintf("n%d", i)), true)
 	}

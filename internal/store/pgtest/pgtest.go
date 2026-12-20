@@ -35,12 +35,16 @@ const template = "gitdb_template"
 // Roles that get a test password.
 var serviceRoles = []string{"gitdb_migrator", "gitdb_router", "gitdb_reconciler", "gitdb_backup", "gitdb_operator"}
 
-// Server is a PostgreSQL container holding a migrated template database.
+// Server is a PostgreSQL server holding a migrated template database: a container of its
+// own (Start), or a server the caller runs (Connect).
 type Server struct {
-	ctr   *postgres.PostgresContainer
-	base  *url.URL // superuser DSN, database "postgres"
-	admin *pgxpool.Pool
-	seq   atomic.Int64
+	ctr      *postgres.PostgresContainer
+	base     *url.URL // superuser DSN, database "postgres"
+	admin    *pgxpool.Pool
+	seq      atomic.Int64
+	template string
+	prefix   string // of the per-test databases
+	made     bool   // the template was created
 }
 
 // Image returns the image from GITDB_TEST_PG_IMAGE, or DefaultImage.
@@ -65,7 +69,7 @@ func Start(ctx context.Context, image string) (_ *Server, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgtest: start %s: %w", image, err)
 	}
-	s := &Server{ctr: ctr}
+	s := &Server{ctr: ctr, template: template, prefix: "t"}
 	defer func() {
 		if err != nil {
 			s.Close()
@@ -75,29 +79,52 @@ func Start(ctx context.Context, image string) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
+	return s, s.setup(ctx, dsn)
+}
+
+// Connect uses a PostgreSQL server the caller runs (16 or later), given a superuser DSN: it
+// migrates a template database of its own into it and sets the service roles' passwords to
+// Password. gitdb's roles are cluster-wide, so the server should be one the tests own. Close
+// drops the template; each test's database is dropped when the test ends.
+func Connect(ctx context.Context, superDSN string) (_ *Server, err error) {
+	sfx := fmt.Sprintf("%d_%d", os.Getpid(), time.Now().UnixNano()%1e9)
+	s := &Server{template: "gitdb_template_" + sfx, prefix: "gitdb_" + sfx + "_"}
+	defer func() {
+		if err != nil {
+			s.Close()
+		}
+	}()
+	return s, s.setup(ctx, superDSN)
+}
+
+func (s *Server) setup(ctx context.Context, dsn string) (err error) {
 	if s.base, err = url.Parse(dsn); err != nil {
-		return nil, err
+		return err
 	}
 	if s.admin, err = pgxpool.New(ctx, dsn); err != nil {
-		return nil, err
+		return err
 	}
-	if _, err = s.admin.Exec(ctx, "CREATE DATABASE "+template); err != nil {
-		return nil, err
+	if _, err = s.admin.Exec(ctx, "CREATE DATABASE "+s.template); err != nil {
+		return err
 	}
-	if _, err = store.Migrate(ctx, s.dsn(template, "postgres")); err != nil {
-		return nil, err
+	s.made = true
+	if _, err = store.Migrate(ctx, s.dsn(s.template, s.base.User.Username())); err != nil {
+		return err
 	}
 	for _, r := range serviceRoles {
 		if _, err = s.admin.Exec(ctx, fmt.Sprintf("ALTER ROLE %s PASSWORD '%s'", r, Password)); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return s, nil
+	return nil
 }
 
-// Close stops the container.
+// Close stops the container, or drops the template from a caller's server.
 func (s *Server) Close() {
 	if s.admin != nil {
+		if s.ctr == nil && s.made {
+			_, _ = s.admin.Exec(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", s.template))
+		}
 		s.admin.Close()
 	}
 	if s.ctr != nil {
@@ -105,10 +132,14 @@ func (s *Server) Close() {
 	}
 }
 
+// dsn is a DSN for db as user. The superuser keeps the caller's password; every other role
+// has Password.
 func (s *Server) dsn(db, user string) string {
 	u := *s.base
 	u.Path = "/" + db
-	u.User = url.UserPassword(user, Password)
+	if user != s.base.User.Username() {
+		u.User = url.UserPassword(user, Password)
+	}
 	return u.String()
 }
 
@@ -124,12 +155,12 @@ type DB struct {
 func (s *Server) NewDB(t testing.TB) *DB {
 	t.Helper()
 	ctx := context.Background()
-	name := fmt.Sprintf("t%d_%s", s.seq.Add(1), sanitize(t.Name()))
-	if _, err := s.admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", name, template)); err != nil {
+	name := fmt.Sprintf("%s%d_%s", s.prefix, s.seq.Add(1), sanitize(t.Name()))
+	if _, err := s.admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", name, s.template)); err != nil {
 		t.Fatalf("pgtest: create database: %v", err)
 	}
 	db := &DB{Name: name, server: s}
-	db.Super = db.Pool(t, "postgres")
+	db.Super = db.Pool(t, s.base.User.Username())
 	t.Cleanup(func() {
 		db.Super.Close()
 		_, _ = s.admin.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name))
@@ -142,12 +173,12 @@ func (s *Server) NewDB(t testing.TB) *DB {
 func (s *Server) NewEmptyDB(t testing.TB) *DB {
 	t.Helper()
 	ctx := context.Background()
-	name := fmt.Sprintf("t%d_%s", s.seq.Add(1), sanitize(t.Name()))
+	name := fmt.Sprintf("%s%d_%s", s.prefix, s.seq.Add(1), sanitize(t.Name()))
 	if _, err := s.admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatalf("pgtest: create database: %v", err)
 	}
 	db := &DB{Name: name, server: s}
-	db.Super = db.Pool(t, "postgres")
+	db.Super = db.Pool(t, s.base.User.Username())
 	t.Cleanup(func() {
 		db.Super.Close()
 		_, _ = s.admin.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name))
