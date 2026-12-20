@@ -172,6 +172,9 @@ type Store interface {
 	SetHead(ctx context.Context, req HeadRequest) (transport.Generation, error)
 	// KeyedWrite finds the newest API write on repo committed with key; ok is false if none.
 	KeyedWrite(ctx context.Context, repo Repo, key string) (w KeyedWrite, ok bool, err error)
+	// ActingFor resolves the user actor acts for (M5.A3): ErrForbidden if actor lacks act_as,
+	// ErrNotFound if there is no such active user.
+	ActingFor(ctx context.Context, actor *auth.Principal, user string) (int64, error)
 }
 
 // EventQuery selects ref_log rows for the event stream (M5.E1). Repo set reads that repo
@@ -199,6 +202,8 @@ type RefEvent struct {
 	// Via is "git" or "api"; IdempotencyKey is an API write's key.
 	Via            string
 	IdempotencyKey string
+	// ActingFor is the user a service acted for (M5.A3), 0 when none.
+	ActingFor int64
 }
 
 // GenerationUpdates is one ref_log row's updates.

@@ -257,7 +257,42 @@ func (r *Router) apiAuthenticate(ctx context.Context) (context.Context, *auth.Pr
 			}
 		}
 	}
+	p, err := r.actingFor(ctx, p)
+	if err != nil {
+		return ctx, nil, err
+	}
 	return withCaller(ctx, "api", p), p, nil
+}
+
+// actingForHeader names the user a service acts for on a public API call (M5.A3).
+const actingForHeader = "gitdb-acting-for"
+
+// actingFor applies the call's acting-for header, if any: p must hold act_as, and the user
+// must be an active user. It returns a copy of p, since authenticated principals are shared
+// through the credential cache.
+func (r *Router) actingFor(ctx context.Context, p *auth.Principal) (*auth.Principal, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	vals := md.Get(actingForHeader)
+	switch {
+	case len(vals) == 0:
+		return p, nil
+	case len(vals) > 1 || vals[0] == "":
+		return nil, status.Errorf(codes.InvalidArgument, "%s takes one user name", actingForHeader)
+	case p == nil:
+		return nil, status.Error(codes.Unauthenticated, "acting for a user needs credentials")
+	}
+	id, err := r.cfg.Store.ActingFor(ctx, p, vals[0])
+	switch {
+	case errors.Is(err, ErrForbidden):
+		return nil, status.Error(codes.PermissionDenied, "acting for a user needs act_as")
+	case errors.Is(err, ErrNotFound):
+		return nil, status.Errorf(codes.PermissionDenied, "no active user %q to act for", vals[0])
+	case err != nil:
+		return nil, r.apiInternal(ctx, "acting for", err)
+	}
+	cp := *p
+	cp.ActingFor = id
+	return &cp, nil
 }
 
 // apiHidden is the answer for something p may not see: NOT_FOUND, so names don't leak, or

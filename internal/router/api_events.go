@@ -264,7 +264,7 @@ func (r *Router) apiErr(ctx context.Context, what string, err error) error {
 func refEvent(e RefEvent, prefixes []string) *gitv1.RefEvent {
 	ev := &gitv1.RefEvent{
 		RepositoryId: int64(e.Repo), OrgId: e.Org, Generation: int64(e.Generation),
-		PrincipalId: e.Principal, AuthMethod: e.AuthMethod, CommittedAt: timestamppb.New(e.CommittedAt),
+		PrincipalId: e.Principal, ActingForPrincipalId: e.ActingFor, AuthMethod: e.AuthMethod, CommittedAt: timestamppb.New(e.CommittedAt),
 		TransactionId: e.TxID, Via: e.Via, IdempotencyKey: e.IdempotencyKey,
 	}
 	for _, u := range e.Updates {

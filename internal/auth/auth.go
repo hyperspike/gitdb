@@ -58,6 +58,9 @@ type Principal struct {
 	// OrgLimit, when set, confines the principal to one org's repos: an SSH certificate from
 	// an org's own CA authenticates the user for that org only (design §11.5).
 	OrgLimit int64
+	// ActingFor is the user a service acts for on a public API call (M5.A3), 0 when none.
+	// The call is authorized as both, and the user is recorded next to the principal.
+	ActingFor int64
 }
 
 // Store is what auth reads from PostgreSQL.

@@ -46,7 +46,7 @@ func (s RouterStore) EventHorizon(ctx context.Context) (uint64, error) {
 	return strconv.ParseUint(h, 10, 64)
 }
 
-const refEventCols = `seq, repo_id, org_id, generation, txid::text, updates, principal_id, auth_method, committed_at, via, coalesce(idempotency_key, '')`
+const refEventCols = `seq, repo_id, org_id, generation, txid::text, updates, principal_id, auth_method, committed_at, via, coalesce(idempotency_key, ''), coalesce(acting_for_principal_id, 0)`
 
 // RefEvents implements router.Store. A repo's or an org's rows are read under its org
 // context; every org's, through gitdb.ref_events, which checks for a site admin.
@@ -63,7 +63,7 @@ func (s RouterStore) RefEvents(ctx context.Context, q router.EventQuery) ([]rout
 			var repo, gen int64
 			var updates []byte
 			if err := rows.Scan(&e.Seq, &repo, &e.Org, &gen, &e.TxID, &updates, &e.Principal, &e.AuthMethod, &e.CommittedAt,
-				&e.Via, &e.IdempotencyKey); err != nil {
+				&e.Via, &e.IdempotencyKey, &e.ActingFor); err != nil {
 				return nil, err
 			}
 			e.Repo, e.Generation, e.CommittedAt = transport.RepoID(repo), transport.Generation(gen), e.CommittedAt.UTC()
@@ -108,6 +108,11 @@ func isForbidden(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "42501"
 }
 
+func isNoData(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "P0002"
+}
+
 // SetHead implements router.Store: HEAD moves in a generation of its own (M5.W2), checked
 // against the branch's existence and the expected head under the repos row lock, which every
 // commit takes, so it is ordered with pushes like any CAS.
@@ -139,8 +144,13 @@ func (s RouterStore) SetHead(ctx context.Context, req router.HeadRequest) (trans
 		if err := tx.QueryRow(ctx, `SELECT gitdb_effective_role($1, $2, $3)`, req.Principal.ID, cred, int64(req.Repo.ID)).Scan(&role); err != nil {
 			return err
 		}
-		if !req.Authorized && (role == nil || req.Principal.CapScope(int64(req.Repo.ID), auth.ParseRole(*role)) < auth.Admin) {
-			return router.ErrForbidden
+		if !req.Authorized {
+			if role == nil || req.Principal.CapScope(int64(req.Repo.ID), auth.ParseRole(*role)) < auth.Admin {
+				return router.ErrForbidden
+			}
+			if err := actingForRole(ctx, tx, req.Principal, req.Repo, auth.Admin); err != nil {
+				return err
+			}
 		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM refs WHERE repo_id = $1 AND name = $2)`, int64(req.Repo.ID), req.Head).Scan(&exists); err != nil {
@@ -164,9 +174,9 @@ func (s RouterStore) SetHead(ctx context.Context, req router.HeadRequest) (trans
 		// No txns row: nothing is prepared or promoted, so there is nothing to sweep. The
 		// txid is a fresh one, so the row still names a transaction of its own.
 		_, err = tx.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method,
-				via, idempotency_key)
-			VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, $6, $7, 'api', $8)`,
-			int64(req.Repo.ID), req.Repo.Org, gen, updates, req.Principal.ID, cred, req.Principal.Method, key)
+				via, idempotency_key, acting_for_principal_id)
+			VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, $6, $7, 'api', $8, $9)`,
+			int64(req.Repo.ID), req.Repo.Org, gen, updates, req.Principal.ID, cred, req.Principal.Method, key, actingFor(req.Principal))
 		return err
 	})
 	return transport.Generation(gen), err
@@ -198,4 +208,41 @@ func (s RouterStore) KeyedWrite(ctx context.Context, repo router.Repo, key strin
 		return nil
 	})
 	return w, found, err
+}
+
+// ActingFor implements router.Store (M5.A3).
+func (s RouterStore) ActingFor(ctx context.Context, actor *auth.Principal, user string) (int64, error) {
+	var id int64
+	err := s.Pool.QueryRow(ctx, `SELECT gitdb.acting_for($1, $2)`, actor.ID, user).Scan(&id)
+	switch {
+	case isForbidden(err):
+		return 0, router.ErrForbidden
+	case isNoData(err):
+		return 0, router.ErrNotFound
+	}
+	return id, err
+}
+
+// actingFor is ref_log.acting_for_principal_id for p: NULL when it acts for no one.
+func actingFor(p *auth.Principal) *int64 {
+	if p == nil || p.ActingFor == 0 {
+		return nil
+	}
+	return &p.ActingFor
+}
+
+// actingForRole is the commit-time re-check (design §11.4) for the user p acts for, if any:
+// the user needs at least need too.
+func actingForRole(ctx context.Context, tx pgx.Tx, p *auth.Principal, repo router.Repo, need auth.Role) error {
+	if p == nil || p.ActingFor == 0 {
+		return nil
+	}
+	var role *string
+	if err := tx.QueryRow(ctx, `SELECT gitdb_effective_role($1, NULL, $2)`, p.ActingFor, int64(repo.ID)).Scan(&role); err != nil {
+		return err
+	}
+	if role == nil || auth.ParseRole(*role) < need {
+		return router.ErrForbidden
+	}
+	return nil
 }

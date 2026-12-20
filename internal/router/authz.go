@@ -26,7 +26,7 @@ var ErrAuthzUnavailable = errors.New("router: authorization provider unavailable
 func providerRequest(repo Repo, p *auth.Principal, op authzprovider.Op, ref string) authzprovider.Request {
 	r := authzprovider.Request{Org: repo.Org, Repo: int64(repo.ID), RepoPath: repo.Path, Op: op, Ref: ref}
 	if p != nil {
-		r.Principal, r.Credential, r.AuthMethod = p.ID, p.CredentialID, p.Method
+		r.Principal, r.Credential, r.AuthMethod, r.ActingFor = p.ID, p.CredentialID, p.Method, p.ActingFor
 	}
 	return r
 }
@@ -35,7 +35,13 @@ func providerRequest(repo Repo, p *auth.Principal, op authzprovider.Op, ref stri
 // admin, write and read it allows.
 func (r *Router) role(ctx context.Context, repo Repo, p *auth.Principal) (auth.Role, error) {
 	if r.cfg.Provider == nil {
-		return r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+		role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
+		if err != nil || p == nil || p.ActingFor == 0 {
+			return role, err
+		}
+		// Acting for a user (M5.A3): the lesser of the service's role and the user's.
+		user, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, &auth.Principal{ID: p.ActingFor, Kind: "user", Method: p.Method})
+		return min(role, user), err
 	}
 	if p != nil && p.OrgLimit != 0 && p.OrgLimit != repo.Org {
 		return auth.NoAccess, nil // an org CA's certificate is for that org only (design §11.5)

@@ -150,6 +150,7 @@ CREATE TABLE ref_log (
   xid           xid8   NOT NULL DEFAULT pg_current_xact_id(),    -- writer's transaction, for the stream's hold-back
   via           text   NOT NULL DEFAULT 'git',                   -- 'git' (a push) or 'api' (a public API write, M5.W1)
   idempotency_key text,                                          -- an API write's key, to answer its retry (M5.W1)
+  acting_for_principal_id bigint REFERENCES principals(id),     -- the user a service acted for (M5.A3)
   PRIMARY KEY (repo_id, generation)
 );
 

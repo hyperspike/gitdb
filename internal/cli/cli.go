@@ -44,6 +44,7 @@ const usage = `usage: gitdb <command> [args]
   org protection-default set <org> <level>    the level new repos start at
   user create <login> [--site-admin]
   service-account create <org> <name>
+  service-account act-as <org> <name> on|off   (site admin; M5.A3)
   token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin]
                [--ref-pattern <glob>]... [--description <text>]
   token revoke <id>
@@ -340,6 +341,12 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return ErrUsage
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(args[0])+"/service-accounts", map[string]any{"name": args[1]}))
+	case "service-account act-as":
+		if len(args) != 3 || (args[2] != "on" && args[2] != "off") {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodPut, "/api/v1/orgs/"+url.PathEscape(args[0])+"/service-accounts/"+
+			url.PathEscape(args[1])+"/act-as", map[string]any{"enabled": args[2] == "on"}))
 	case "token create":
 		fs := newFlags("token create")
 		forP := fs.String("for", "", "principal to create the token for (default: you)")

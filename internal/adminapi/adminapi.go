@@ -70,6 +70,9 @@ type Store interface {
 	PrincipalID(ctx context.Context, actor *auth.Principal, name string) (int64, error)
 	CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (int64, error)
 	CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error)
+	// SetActAs lets service account name (org/name) act for users on the public API, or stops
+	// it (M5.A3). Site admins only.
+	SetActAs(ctx context.Context, actor *auth.Principal, name string, enabled bool) (int64, error)
 	CreateToken(ctx context.Context, actor *auth.Principal, principal int64, lookup []byte, expires time.Time, scope json.RawMessage, desc string) (int64, error)
 	RevokeToken(ctx context.Context, actor *auth.Principal, credential int64) error
 	CreateGrant(ctx context.Context, actor *auth.Principal, org, principal int64, repo *int64, role string) (int64, error)
@@ -178,6 +181,7 @@ func New(cfg Config) *API {
 	h("GET /api/v1/orgs/{org}/secret-findings", a.listSecretFindings)
 	h("POST /api/v1/orgs/{org}/secret-findings/{id}/resolve", a.resolveSecretFinding)
 	h("POST /api/v1/orgs/{org}/service-accounts", a.createServiceAccount)
+	h("PUT /api/v1/orgs/{org}/service-accounts/{name}/act-as", a.setActAs)
 	h("POST /api/v1/orgs/{org}/grants", a.createGrant)
 	h("GET /api/v1/orgs/{org}/members", a.listMembers)
 	h("PUT /api/v1/orgs/{org}/members/{name}", a.addMember)
@@ -391,6 +395,25 @@ func (a *API) createServiceAccount(r *request) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"id": id, "name": o.Name + "/" + in.Name}, nil
+}
+
+func (a *API) setActAs(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	name := o.Name + "/" + r.PathValue("name")
+	id, err := a.cfg.Store.SetActAs(r.ctx, r.actor, name, in.Enabled)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "name": name, "act_as": in.Enabled}, nil
 }
 
 // tokenScope is a credential's scope (design §11.2).

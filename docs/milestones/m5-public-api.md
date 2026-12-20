@@ -1,6 +1,6 @@
 # M5 — Public git API for the forge
 
-Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider) built the same day. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. Phase 3's A1 (the forge's AuthzProvider) and A3 (acting for a user) built the same day. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -129,7 +129,7 @@ These are built on `internal/gitexec`, which already has the `cat-file --batch` 
 
 *As built (E1), 2026-12-20:*
 - **Ordering decision: hold back at xmin, not serialize.** Migration 0026 gives every `ref_log` row `seq` (a sequence) and `xid` (`pg_current_xact_id()`), both column defaults, so the push CAS, restore and fork write nothing new and pushes take no new lock. The stream reads in batches: a batch is the rows with `lo ≤ xid < hi`, where `hi` is `pg_snapshot_xmin(pg_current_snapshot())` when the batch began. Every transaction below it has finished and none can start below it, so a batch is final when read and has no gaps to wait out. Rows go in `seq` order within a batch. Within a repo that is generation order: the CAS takes the `repos` row lock before inserting, so the next push's `nextval` comes after this one commits, and generation *n* is final whenever *n+1* is. The cursor is (lo, hi, seq), base64url JSON, opaque to consumers. The cost is latency, not throughput: an event waits for every transaction older than it, so a long-running transaction anywhere in the database (a migration, a stuck session) stalls the stream until it ends, and `TestRefEventStream` holds one open to show this. The M2 benchmark comparison against serialized assignment was not run; serialization was ruled out because it puts a cluster-wide lock in every push.
-- **`EventService.StreamRefUpdates`** (`proto/gitdb/git/v1/event.proto`, `internal/router/api_events.go`) is answered by the router from PostgreSQL. The first response carries the starting cursor; later responses carry events (filtered by `ref_prefixes`, events left with no update dropped) or, when only the cursor moved, the cursor alone at most every 10s. Each event has the repo, org, generation, updates (old/new hex, empty for create/delete), `principal_id`, `auth_method`, `committed_at` and the push's txid. `acting_for_principal_id` is reserved for M5.A3 and is 0.
+- **`EventService.StreamRefUpdates`** (`proto/gitdb/git/v1/event.proto`, `internal/router/api_events.go`) is answered by the router from PostgreSQL. The first response carries the starting cursor; later responses carry events (filtered by `ref_prefixes`, events left with no update dropped) or, when only the cursor moved, the cursor alone at most every 10s. Each event has the repo, org, generation, updates (old/new hex, empty for create/delete), `principal_id`, `auth_method`, `committed_at` and the push's txid. `acting_for_principal_id` is the user a service acted for (M5.A3), or 0.
 - **Waking:** a statement trigger sends `NOTIFY gitdb_ref_log` with no payload. Each router keeps one LISTEN connection (`store.RefLogListener`, which shares its reconnect loop with the authz listener) and wakes every stream. A caught-up stream also polls every second, for rows held back behind a transaction that sends no NOTIFY and for a lost listener.
 - **Who may stream:** a repo's readers for that repo; an org's admins for the org (`gitdb.is_org_admin`, which refuses scoped credentials); a site admin for every org, through `gitdb.ref_events` (a `SECURITY DEFINER` function that checks `is_site_admin` before it reads). A scope the caller can't read is NOT_FOUND, or UNAUTHENTICATED for an anonymous caller; every-org streams by anyone else are PERMISSION_DENIED. Org and repo streams read under the org fence. Forge workers need a site-admin principal until M5.A2's service identities.
 - **Cursors:** malformed is INVALID_ARGUMENT. A cursor whose `hi` is above the current horizon (another database, or a restore to an older one) is OUT_OF_RANGE, meaning "resync, then start_at_now". Nothing prunes `ref_log` yet (the retention job comes with design §11.10's audit tail), so cursors don't expire. When pruning lands it must record its horizon, and cursors below it get the same OUT_OF_RANGE.
@@ -313,6 +313,30 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - Public API calls from the forge carry both the forge's service identity and the principal it acts for.
 - The acting-for principal is checked by the AuthzProvider and recorded in `ref_log` and `audit_log` next to `principal_id`. This is a new nullable column and a forward-only migration.
 - Only identities with an explicit `act_as` permission may set it.
+
+*As built (A3), 2026-12-20:*
+- **Permission.** Migration 0028 adds `principals.act_as`, which only a service principal may hold (a CHECK constraint).
+  - A site admin turns it on and off: `PUT /api/v1/orgs/{org}/service-accounts/{name}/act-as`, or `gitdb service-account act-as <org> <name> on|off`. The change is written to `audit_log` as `principal.act_as`.
+- **The call.** A public API call names the user in the `gitdb-acting-for` metadata.
+  - After authenticating the caller, the router resolves the name through `gitdb.acting_for` (SECURITY DEFINER). It requires the caller's `act_as`, and the user must be an active user (not disabled or erased). One PG read per call that carries the header.
+  - Refusals: without `act_as`, or for an unknown or inactive user, PERMISSION_DENIED; two names, INVALID_ARGUMENT; no credentials, UNAUTHENTICATED.
+  - Git over HTTPS and SSH don't take it, since the forge writes through the API.
+- **Authorization.**
+  - Without a provider, the call gets the lesser of the service's role and the user's. The commit-time re-check in PostgreSQL checks the user too (`write`, or `admin` for SetHead), so neither identity gains anything from the other.
+  - With a provider, `CheckRequest.acting_for_principal_id` carries the user, and the forge decides for the pair. Cached answers are keyed by it.
+- **Recorded.**
+  - `ref_log.acting_for_principal_id`, next to `principal_id` (the service).
+  - `RefEvent.acting_for_principal_id` in the event stream, through `gitdb.ref_events` too.
+  - `audit_log.acting_for_id` exists for audited actions taken for a user. None of the public API's calls write `audit_log` today, since writes are recorded in `ref_log`.
+  - Erasure keeps principal rows under a surrogate name (0018), so the references stay valid.
+- **Not yet:** the PolicyHook isn't told the acting-for user.
+- **Test.** `TestActingFor` (testcluster) covers:
+  - refusal before `act_as`;
+  - `act_as` refused for a user principal;
+  - a write recorded as the service acting for alice, in `ref_log` and the event stream;
+  - the lesser role (read-only rita can read but not write, and nora can't see the repo);
+  - refusals for an unknown user, a disabled user, two names and no credentials;
+  - refusal again once `act_as` is off.
 
 #### M5.M1 Repo model
 
