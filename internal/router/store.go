@@ -70,6 +70,25 @@ type CommitRequest struct {
 	Atomic    bool
 	// Secrets is the secret scan's outcome, committed with the refs (design §11.9).
 	Secrets SecretOutcome
+	// Via is "git" (the default) or "api"; IdempotencyKey is an API write's key.
+	Via            string
+	IdempotencyKey string
+}
+
+// HeadRequest is SetHead's commit (M5.W2): HEAD moves to Head, which must be an existing
+// branch, in a generation of its own. Expected, when set, is where HEAD must point now.
+type HeadRequest struct {
+	Repo           Repo
+	Principal      *auth.Principal
+	Head, Expected string
+	IdempotencyKey string
+}
+
+// KeyedWrite is the API write committed with an idempotency key: its generation and the
+// refs it changed (HEAD for SetHead).
+type KeyedWrite struct {
+	Generation transport.Generation
+	Refs       []string
 }
 
 // CommitResult says what the CAS did. Generation is 0 when nothing was accepted.
@@ -92,6 +111,10 @@ var (
 	// ErrNoOrgContext: the repo row wasn't visible under the org context at commit. Always
 	// an internal error, never "not found" or "stale" (F33, design §11.7).
 	ErrNoOrgContext = errors.New("router: repo row missing under org context")
+	// ErrHeadMoved: SetHead's expected head didn't match.
+	ErrHeadMoved = errors.New("router: HEAD moved")
+	// ErrNoBranch: SetHead's branch doesn't exist.
+	ErrNoBranch = errors.New("router: no such branch")
 )
 
 // Store is the router's PostgreSQL access. Every tenant read and write runs in SecureTx with
@@ -139,6 +162,11 @@ type Store interface {
 	// seq order, at most Limit of them. A query of every org by someone who isn't a site
 	// admin is ErrForbidden.
 	RefEvents(ctx context.Context, q EventQuery) ([]RefEvent, error)
+	// SetHead commits a HEAD change (M5.W2) and returns its generation; HEAD already at
+	// req.Head commits nothing and returns the current generation.
+	SetHead(ctx context.Context, req HeadRequest) (transport.Generation, error)
+	// KeyedWrite finds the newest API write on repo committed with key; ok is false if none.
+	KeyedWrite(ctx context.Context, repo Repo, key string) (w KeyedWrite, ok bool, err error)
 }
 
 // EventQuery selects ref_log rows for the event stream (M5.E1). Repo set reads that repo
@@ -163,6 +191,9 @@ type RefEvent struct {
 	Principal   int64
 	AuthMethod  string
 	CommittedAt time.Time
+	// Via is "git" or "api"; IdempotencyKey is an API write's key.
+	Via            string
+	IdempotencyKey string
 }
 
 // GenerationUpdates is one ref_log row's updates.

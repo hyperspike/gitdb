@@ -18,6 +18,10 @@ const (
 	// NodeBackupBeforeManifest fires in Backup after the bundle is uploaded and before its
 	// manifest, the commit marker, is (F17).
 	NodeBackupBeforeManifest = "node/backup-before-manifest"
+	// NodeComputeAfterWrite fires in Compute after the write's objects are built in the
+	// scratch quarantine and before the result is sent: the compute node failing there
+	// (F36) leaves nothing behind.
+	NodeComputeAfterWrite = "node/compute/after-write"
 
 	// The router's write path (design §5.1), one point before and after each step.
 	RouterBeforePrepare = "router/before-prepare"
@@ -37,12 +41,16 @@ const (
 	// RouterAuthzListen fires before the router (re)connects its LISTEN gitdb_authz; an error
 	// keeps it disconnected, so notifications are missed (F31).
 	RouterAuthzListen = "router/authz-listen"
+	// RouterAPIAfterCompute fires in a public API write after the compute node answered and
+	// before the push path starts (F37).
+	RouterAPIAfterCompute = "router/api/after-compute"
 )
 
 // Names lists every failpoint, for the admin endpoint and for validating GITDB_FAILPOINTS.
 var Names = []string{
 	NodeHeartbeat, NodeControlRPC, NodeBulkRPC, NodeApplyBeforeCAS, NodeMaintBeforePrune, NodeBackupBeforeManifest,
+	NodeComputeAfterWrite,
 	RouterBeforePrepare, RouterAfterPrepared, RouterBeforePromote, RouterAfterPromote,
 	RouterBeforeCommit, RouterAfterCommit, RouterAfterApply, RouterCommitNoOrg,
-	RouterCommitLostAck, RouterCommitLostBefore, RouterAuthzListen,
+	RouterCommitLostAck, RouterCommitLostBefore, RouterAuthzListen, RouterAPIAfterCompute,
 }

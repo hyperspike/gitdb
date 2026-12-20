@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
+	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -69,14 +71,23 @@ type Config struct {
 	ArchiveDir string
 	// ArchiveCacheBytes caps the cache; 0 means 1 GiB.
 	ArchiveCacheBytes int64
+	// ScratchDir holds the scratch quarantines of writes and merge checks (M5.W1, W4),
+	// each removed when its call ends; New empties it. Empty disables both.
+	ScratchDir string
+	// MaxFileBytes caps one file's content in CommitFiles and ResolveConflicts; 0 means
+	// 100 MiB.
+	MaxFileBytes int64
+	// Scope is the failpoint scope, the node's id.
+	Scope string
 }
 
 // Server serves the read services of gitdb.git.v1.
 type Server struct {
-	cfg      Config
-	sem      *semaphore.Weighted
-	archives *archiveCache
-	langs    *lruCache[[]*gitv1.Language]
+	cfg       Config
+	sem       *semaphore.Weighted
+	archives  *archiveCache
+	langs     *lruCache[[]*gitv1.Language]
+	mergeable *lruCache[*gitv1.CheckMergeableResponse]
 }
 
 // New returns a Server.
@@ -96,7 +107,20 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ArchiveCacheBytes <= 0 {
 		cfg.ArchiveCacheBytes = 1 << 30
 	}
-	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), langs: newLRU[[]*gitv1.Language](1024)}
+	if cfg.MaxFileBytes <= 0 {
+		cfg.MaxFileBytes = 100 << 20
+	}
+	if cfg.ScratchDir != "" {
+		// Left over from a crash: nothing outlives its call.
+		if err := os.RemoveAll(cfg.ScratchDir); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(cfg.ScratchDir, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), langs: newLRU[[]*gitv1.Language](1024),
+		mergeable: newLRU[*gitv1.CheckMergeableResponse](4096)}
 	if cfg.ArchiveDir != "" {
 		a, err := newArchiveCache(cfg.ArchiveDir, cfg.ArchiveCacheBytes)
 		if err != nil {
@@ -117,6 +141,8 @@ func (s *Server) Register(g grpc.ServiceRegistrar) {
 	gitv1.RegisterDiffServiceServer(g, diffServer{s: s})
 	gitv1.RegisterBlameServiceServer(g, blameServer{s: s})
 	gitv1.RegisterArchiveServiceServer(g, archiveServer{s: s})
+	gitv1.RegisterConflictServiceServer(g, conflictServer{s: s})
+	nodev1.RegisterComputeServiceServer(g, computeServer{s: s})
 }
 
 // repo is one request's view of a replica: pinned at gen, with its revisions resolved.
@@ -212,14 +238,30 @@ func toStatus(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, errInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, errAborted):
+		return status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, errPrecondition):
+		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	return status.Error(codes.Internal, err.Error())
 }
 
 var (
-	errNotFound = errors.New("not found")
-	errInvalid  = errors.New("invalid argument")
+	errNotFound     = errors.New("not found")
+	errInvalid      = errors.New("invalid argument")
+	errAborted      = errors.New("ref changed")
+	errPrecondition = errors.New("failed precondition")
 )
+
+// aborted is a ref that isn't at the write's expected old target.
+func aborted(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", errAborted, fmt.Sprintf(format, a...))
+}
+
+// precondition is a write the repo's state doesn't allow.
+func precondition(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", errPrecondition, fmt.Sprintf(format, a...))
+}
 
 func notFound(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", errNotFound, fmt.Sprintf(format, a...))

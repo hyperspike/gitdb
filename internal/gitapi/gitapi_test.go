@@ -46,6 +46,8 @@ type fixture struct {
 	conn *grpc.ClientConn
 	ctx  context.Context
 	ids  map[string]string // commit ids by label
+	// scratchDir is the server's ScratchDir.
+	scratchDir string
 }
 
 // clientGit is git as a client, for building the fixture.
@@ -84,7 +86,7 @@ func write(t *testing.T, dir, name, content string) {
 
 func newFixture(t *testing.T) *fixture {
 	work := t.TempDir()
-	f := &fixture{t: t, work: work, ids: map[string]string{}}
+	f := &fixture{t: t, work: work, ids: map[string]string{}, scratchDir: filepath.Join(t.TempDir(), "scratch")}
 	git(t, work, "init", "-q", "--initial-branch=main", ".")
 	write(t, work, "README.md", "hello\n")
 	write(t, work, "src/main.go", "package main\n\nfunc main() {}\n")
@@ -116,7 +118,8 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Skip("git too old for the node:", err)
 	}
-	s, err := New(Config{Repos: &fakeRepos{dir: filepath.Join(work, ".git"), gen: 5}, Git: runner, ArchiveDir: t.TempDir()})
+	s, err := New(Config{Repos: &fakeRepos{dir: filepath.Join(work, ".git"), gen: 5}, Git: runner, ArchiveDir: t.TempDir(),
+		ScratchDir: f.scratchDir})
 	if err != nil {
 		t.Fatal(err)
 	}

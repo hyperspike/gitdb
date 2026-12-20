@@ -206,8 +206,15 @@ type RefEvent struct {
 	CommittedAt          *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=committed_at,json=committedAt,proto3" json:"committed_at,omitempty"`
 	// transaction_id is the push transaction's id.
 	TransactionId string `protobuf:"bytes,9,opt,name=transaction_id,json=transactionId,proto3" json:"transaction_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// via is how the change came in: "git" (a push) or "api" (a public API write).
+	Via string `protobuf:"bytes,10,opt,name=via,proto3" json:"via,omitempty"`
+	// head is set when this generation changed HEAD (SetHead): the full ref it now points to.
+	// Such a generation has no updates.
+	Head string `protobuf:"bytes,11,opt,name=head,proto3" json:"head,omitempty"`
+	// idempotency_key is the API write's key, if it gave one.
+	IdempotencyKey string `protobuf:"bytes,12,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RefEvent) Reset() {
@@ -303,6 +310,27 @@ func (x *RefEvent) GetTransactionId() string {
 	return ""
 }
 
+func (x *RefEvent) GetVia() string {
+	if x != nil {
+		return x.Via
+	}
+	return ""
+}
+
+func (x *RefEvent) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *RefEvent) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
 // RefUpdate is one ref's change. old_target is empty for a created ref, new_target for a
 // deleted one.
 type RefUpdate struct {
@@ -382,7 +410,7 @@ const file_gitdb_git_v1_event_proto_rawDesc = "" +
 	"\x05scope\"b\n" +
 	"\x18StreamRefUpdatesResponse\x12.\n" +
 	"\x06events\x18\x01 \x03(\v2\x16.gitdb.git.v1.RefEventR\x06events\x12\x16\n" +
-	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"\xfa\x02\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"\xc9\x03\n" +
 	"\bRefEvent\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\x03R\frepositoryId\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\x03R\x05orgId\x12\x1e\n" +
@@ -395,7 +423,11 @@ const file_gitdb_git_v1_event_proto_rawDesc = "" +
 	"authMethod\x125\n" +
 	"\x17acting_for_principal_id\x18\a \x01(\x03R\x14actingForPrincipalId\x12=\n" +
 	"\fcommitted_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\vcommittedAt\x12%\n" +
-	"\x0etransaction_id\x18\t \x01(\tR\rtransactionId\"]\n" +
+	"\x0etransaction_id\x18\t \x01(\tR\rtransactionId\x12\x10\n" +
+	"\x03via\x18\n" +
+	" \x01(\tR\x03via\x12\x12\n" +
+	"\x04head\x18\v \x01(\tR\x04head\x12'\n" +
+	"\x0fidempotency_key\x18\f \x01(\tR\x0eidempotencyKey\"]\n" +
 	"\tRefUpdate\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +

@@ -65,6 +65,13 @@ message RefEvent {
   google.protobuf.Timestamp committed_at = 8;
   // transaction_id is the push transaction's id.
   string transaction_id = 9;
+  // via is how the change came in: "git" (a push) or "api" (a public API write).
+  string via = 10;
+  // head is set when this generation changed HEAD (SetHead): the full ref it now points to.
+  // Such a generation has no updates.
+  string head = 11;
+  // idempotency_key is the API write's key, if it gave one.
+  string idempotency_key = 12;
 }
 
 // RefUpdate is one ref's change. old_target is empty for a created ref, new_target for a

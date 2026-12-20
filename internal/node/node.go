@@ -64,7 +64,9 @@ type Snapshot struct {
 	ObjectFormat string
 	// PoolID is the repo's fork network pool (design §8.2), 0 for none.
 	PoolID int64
-	Refs   map[string]string
+	// Head is the ref HEAD points to.
+	Head string
+	Refs map[string]string
 }
 
 // Peers gives the node a client for a sibling node, for healing; *transport.Registry
@@ -534,10 +536,19 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 	case gen > applied+1:
 		return applied, fmt.Errorf("%w: repo %d is at generation %d, can't apply %d (needs heal)", transport.ErrConflict, repo, applied, gen)
 	}
-	updates, err := n.cfg.Store.RefLog(ctx, repo, gen)
+	all, err := n.cfg.Store.RefLog(ctx, repo, gen)
 	if err != nil {
 		return applied, err
 	}
+	for _, u := range all {
+		if u.IsHead() {
+			// SetHead (M5.W2): idempotent, so a retry after a crash just sets it again.
+			if err := n.cfg.Git.SetHead(ctx, repoDir, u.Head); err != nil {
+				return applied, err
+			}
+		}
+	}
+	updates := reflog.Refs(all)
 	local, err := n.cfg.Git.ForEachRef(ctx, repoDir)
 	if err != nil {
 		return applied, err
@@ -553,7 +564,8 @@ func (n *Node) Apply(ctx context.Context, repo transport.RepoID, gen transport.G
 	}
 	switch {
 	case atNew:
-		// A retry after a crash between update-ref and the CAS: only the CAS is left.
+		// A retry after a crash between update-ref and the CAS: only the CAS is left. Also
+		// a HEAD change, which has no ref updates.
 	case atOld:
 		zero := strings.Repeat("0", 40)
 		if len(updates) > 0 && (len(updates[0].Old) == 64 || len(updates[0].New) == 64) {

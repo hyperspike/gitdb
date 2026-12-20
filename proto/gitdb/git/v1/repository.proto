@@ -3,14 +3,34 @@ syntax = "proto3";
 package gitdb.git.v1;
 
 import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/write.proto";
 
 // RepositoryService describes a repo. Exists and ObjectFormat come from PostgreSQL; Size and
-// Languages from a replica.
+// Languages from a replica. SetHead is a write (write.proto).
 service RepositoryService {
   rpc Exists(ExistsRequest) returns (ExistsResponse);
   rpc ObjectFormat(ObjectFormatRequest) returns (ObjectFormatResponse);
   rpc Size(SizeRequest) returns (SizeResponse);
   rpc Languages(LanguagesRequest) returns (LanguagesResponse);
+  // SetHead changes the default branch (M5.W2). HEAD is part of the repo's state in
+  // PostgreSQL: the change commits a generation of its own, which replicas apply like a ref
+  // update, so clones and FindDefaultBranch see it at that generation. It needs the admin
+  // role. The branch must exist.
+  rpc SetHead(SetHeadRequest) returns (SetHeadResponse);
+}
+
+message SetHeadRequest {
+  WriteHeader header = 1;
+  // branch is a branch name or a full ref under refs/heads/.
+  string branch = 2;
+  // expected_head, when set, is the full ref HEAD must point to now (else ABORTED).
+  string expected_head = 3;
+}
+
+message SetHeadResponse {
+  WriteResponseHeader header = 1;
+  // head is the full ref HEAD now points to.
+  string head = 2;
 }
 
 message ExistsRequest {

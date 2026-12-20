@@ -101,7 +101,7 @@ func hookRequestToPB(r transport.HookRequest) *nodev1.RunHooksRequest {
 	return &nodev1.RunHooksRequest{
 		RepoId: int64(r.Repo), Txid: r.Tx[:], Commands: commandsToPB(r.Commands),
 		BlockForce: r.BlockForce, ProtectionLevel: protectionToPB(r.ProtectionLevel), KnownTips: r.KnownTips,
-		PushOptions: r.PushOptions, Pusher: r.Pusher, RepoPath: r.RepoPath,
+		PushOptions: r.PushOptions, Pusher: r.Pusher, RepoPath: r.RepoPath, Via: r.Via, AuthMethod: r.AuthMethod,
 	}
 }
 

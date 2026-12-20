@@ -51,6 +51,12 @@ message Push {
   int64 pusher_id = 5;
   // "sha1" or "sha256".
   string object_format = 6;
+  // via is "git" for a push or "api" for a public API write (M5.W1), which goes through
+  // the same checks.
+  string via = 7;
+  // auth_method is how the pusher authenticated: token, ssh_key, ssh_cert, oidc_session or
+  // federated.
+  string auth_method = 8;
 }
 
 // RefUpdate is one ref update; old_oid is empty for a create, new_oid for a delete.

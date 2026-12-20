@@ -124,7 +124,7 @@ func refsAt(ctx context.Context, env Env, repo int64, refs map[string]string, cu
 		if err != nil {
 			return nil, err
 		}
-		for _, u := range ups {
+		for _, u := range reflog.Refs(ups) {
 			if u.Old == "" {
 				delete(out, u.Name)
 			} else {

@@ -50,6 +50,8 @@ var callerEnv = map[string]bool{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
 	"GIT_PROTOCOL":                     true,
 	"GIT_QUARANTINE_PATH":              true,
+	// A scratch index, for building trees in a write's quarantine (M5.W1).
+	"GIT_INDEX_FILE": true,
 }
 
 // Options configure a Runner.

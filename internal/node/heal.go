@@ -120,6 +120,9 @@ func (n *Node) ensureRepoCreated(ctx context.Context, repo transport.RepoID, obj
 
 // converge makes repoDir's refs exactly snap.Refs, fetching missing objects from sibling.
 func (n *Node) converge(ctx context.Context, repo transport.RepoID, repoDir string, snap Snapshot, sibling transport.NodeID) error {
+	if err := n.convergeHead(ctx, repoDir, snap.Head); err != nil {
+		return err
+	}
 	local, err := n.cfg.Git.ForEachRef(ctx, repoDir)
 	if err != nil {
 		return err
@@ -169,6 +172,18 @@ func (n *Node) converge(ctx context.Context, repo transport.RepoID, repoDir stri
 		}
 	}
 	return n.updateRefs(ctx, repoDir, ups, zero)
+}
+
+// convergeHead points HEAD where PostgreSQL says (M5.W2), if it doesn't already.
+func (n *Node) convergeHead(ctx context.Context, repoDir, head string) error {
+	if head == "" {
+		return nil
+	}
+	cur, err := n.cfg.Git.Head(ctx, repoDir)
+	if err == nil && cur == head {
+		return nil
+	}
+	return n.cfg.Git.SetHead(ctx, repoDir, head)
 }
 
 // maxHaves bounds the have lines a heal sends; past that the sibling just sends more.

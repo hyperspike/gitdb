@@ -112,6 +112,7 @@ func ClientTLS(f TLSFiles) (credentials.TransportCredentials, error) {
 // missing here is refused, so a new one must be added deliberately.
 var methodRoles = map[string][]certs.Role{
 	nodev1.BulkService_Prepare_FullMethodName:           {certs.RoleRouter},
+	nodev1.ComputeService_Compute_FullMethodName:        {certs.RoleRouter},
 	nodev1.BulkService_UploadPack_FullMethodName:        {certs.RoleRouter, certs.RoleAdmin},
 	nodev1.BulkService_InternalFetch_FullMethodName:     {certs.RoleNode},
 	nodev1.ControlService_Promote_FullMethodName:        {certs.RoleRouter, certs.RoleReconciler},

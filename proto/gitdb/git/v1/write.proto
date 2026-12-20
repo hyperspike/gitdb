@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+
+// Writes (M5.W1). An API write is a second way into the push path (design §5.1), not a new
+// commit protocol: a current replica computes the new objects in a scratch quarantine and
+// publishes nothing; the router replicates them to the write quorum as it would a pushed
+// pack; the policy hooks run (ref rules, the force-push check, the secret scan, PolicyHook,
+// which sees transport "api"); and the PostgreSQL ref CAS commits. So a write is exactly as
+// durable as a push, and as linearizable.
+//
+// Every write names the expected old target of each ref it changes. Errors, besides those in
+// common.proto:
+//   - ABORTED: a ref wasn't at its expected old target (another write or push moved it);
+//     nothing changed. Read the ref again and retry with its new target.
+//   - FAILED_PRECONDITION: the operation has merge conflicts (the conflicts are in the
+//     status details as ListConflictsResponse), or the repo is read-only or archived.
+//   - PERMISSION_DENIED: a ref rule, the force-push check, the secret scan or PolicyHook
+//     refused; the message says which.
+//   - UNAVAILABLE: retry, with the same idempotency key.
+
+// WriteHeader is field 1 of every write request.
+message WriteHeader {
+  Repository repository = 1;
+  // idempotency_key, when set, is recorded with the write's commit (ref_log). A retry whose
+  // expected targets no longer match because this key's own write already committed answers
+  // with that write's generation and already_applied set, instead of ABORTED. At most 128
+  // bytes.
+  string idempotency_key = 2;
+}
+
+// WriteResponseHeader is field 1 of every write response.
+message WriteResponseHeader {
+  int64 repository_id = 1;
+  // generation is the one the write committed at. Pass it as min_generation to read it.
+  int64 generation = 2;
+  string idempotency_key = 3;
+  // already_applied: a retry; generation is the earlier write's.
+  bool already_applied = 4;
+}
+
+// RefChange is one ref's compare-and-swap.
+message RefChange {
+  // name is a full ref name, e.g. "refs/heads/main".
+  string name = 1;
+  // old_target is the id the ref must be at; empty means it must not exist.
+  string old_target = 2;
+  // new_target is the id to set (a commit or tag some ref reaches); empty deletes the ref.
+  string new_target = 3;
+}

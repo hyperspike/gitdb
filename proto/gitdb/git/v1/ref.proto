@@ -3,15 +3,32 @@ syntax = "proto3";
 package gitdb.git.v1;
 
 import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/write.proto";
 
-// RefService reads refs. The router serves it from PostgreSQL, the source of truth for refs
-// (design §4), so it needs no replica; the generation is the one the refs were read at.
+// RefService reads and writes refs. The router serves the reads from PostgreSQL, the source of
+// truth for refs (design §4), so they need no replica; the generation is the one the refs were
+// read at. UpdateRefs is a write (write.proto).
 service RefService {
   rpc ListRefs(ListRefsRequest) returns (ListRefsResponse);
   rpc FindBranch(FindBranchRequest) returns (FindBranchResponse);
   rpc FindTag(FindTagRequest) returns (FindTagResponse);
   rpc FindDefaultBranch(FindDefaultBranchRequest) returns (FindDefaultBranchResponse);
   rpc RefExists(RefExistsRequest) returns (RefExistsResponse);
+  // UpdateRefs compares and swaps refs, all or none: creating, moving and deleting branches
+  // and tags, to objects the repo already has (M5.W2). A new target must be a commit or tag
+  // some ref reaches. It runs the same checks as a push: ref rules, the force-push check,
+  // PolicyHook.
+  rpc UpdateRefs(UpdateRefsRequest) returns (UpdateRefsResponse);
+}
+
+message UpdateRefsRequest {
+  WriteHeader header = 1;
+  // changes are applied in one generation, all or none; at most 1000, each ref once.
+  repeated RefChange changes = 2;
+}
+
+message UpdateRefsResponse {
+  WriteResponseHeader header = 1;
 }
 
 // Ref is one ref.

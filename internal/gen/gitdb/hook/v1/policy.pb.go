@@ -236,7 +236,13 @@ type Push struct {
 	// The pusher's principal id.
 	PusherId int64 `protobuf:"varint,5,opt,name=pusher_id,json=pusherId,proto3" json:"pusher_id,omitempty"`
 	// "sha1" or "sha256".
-	ObjectFormat  string `protobuf:"bytes,6,opt,name=object_format,json=objectFormat,proto3" json:"object_format,omitempty"`
+	ObjectFormat string `protobuf:"bytes,6,opt,name=object_format,json=objectFormat,proto3" json:"object_format,omitempty"`
+	// via is "git" for a push or "api" for a public API write (M5.W1), which goes through
+	// the same checks.
+	Via string `protobuf:"bytes,7,opt,name=via,proto3" json:"via,omitempty"`
+	// auth_method is how the pusher authenticated: token, ssh_key, ssh_cert, oidc_session or
+	// federated.
+	AuthMethod    string `protobuf:"bytes,8,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -309,6 +315,20 @@ func (x *Push) GetPusherId() int64 {
 func (x *Push) GetObjectFormat() string {
 	if x != nil {
 		return x.ObjectFormat
+	}
+	return ""
+}
+
+func (x *Push) GetVia() string {
+	if x != nil {
+		return x.Via
+	}
+	return ""
+}
+
+func (x *Push) GetAuthMethod() string {
+	if x != nil {
+		return x.AuthMethod
 	}
 	return ""
 }
@@ -793,14 +813,17 @@ const file_gitdb_hook_v1_policy_proto_rawDesc = "" +
 	"readObject\x12I\n" +
 	"\x10list_new_objects\x18\x02 \x01(\v2\x1d.gitdb.hook.v1.ListNewObjectsH\x00R\x0elistNewObjects\x122\n" +
 	"\averdict\x18\x03 \x01(\v2\x16.gitdb.hook.v1.VerdictH\x00R\averdictB\x05\n" +
-	"\x03msg\"\xd5\x01\n" +
+	"\x03msg\"\x88\x02\n" +
 	"\x04Push\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1b\n" +
 	"\trepo_path\x18\x02 \x01(\tR\brepoPath\x122\n" +
 	"\aupdates\x18\x03 \x03(\v2\x18.gitdb.hook.v1.RefUpdateR\aupdates\x12!\n" +
 	"\fpush_options\x18\x04 \x03(\tR\vpushOptions\x12\x1b\n" +
 	"\tpusher_id\x18\x05 \x01(\x03R\bpusherId\x12#\n" +
-	"\robject_format\x18\x06 \x01(\tR\fobjectFormat\"X\n" +
+	"\robject_format\x18\x06 \x01(\tR\fobjectFormat\x12\x10\n" +
+	"\x03via\x18\a \x01(\tR\x03via\x12\x1f\n" +
+	"\vauth_method\x18\b \x01(\tR\n" +
+	"authMethod\"X\n" +
 	"\tRefUpdate\x12\x19\n" +
 	"\bref_name\x18\x01 \x01(\tR\arefName\x12\x17\n" +
 	"\aold_oid\x18\x02 \x01(\tR\x06oldOid\x12\x17\n" +

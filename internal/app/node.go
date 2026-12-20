@@ -217,7 +217,8 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		if readL != nil {
 			api, err := gitapi.New(gitapi.Config{Repos: n, Git: git, Log: log, Concurrency: cfg.ReadConcurrency,
 				Timeout: cfg.ReadTimeout.D(), ArchiveDir: filepath.Join(cfg.DataDir, "cache", "archives"),
-				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize)})
+				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize), ScratchDir: filepath.Join(cfg.DataDir, "scratch"),
+				Scope: cfg.NodeID})
 			if err != nil {
 				_, _ = ctl.Close(), bulk.Close()
 				return err

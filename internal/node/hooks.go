@@ -104,7 +104,12 @@ func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transpo
 	if n.cfg.Policy == nil {
 		return res, nil
 	}
-	push := policyhook.Push{RepoID: int64(req.Repo), RepoPath: req.RepoPath, PushOptions: req.PushOptions, PusherID: req.Pusher}
+	via := req.Via
+	if via == "" {
+		via = "git"
+	}
+	push := policyhook.Push{RepoID: int64(req.Repo), RepoPath: req.RepoPath, PushOptions: req.PushOptions, PusherID: req.Pusher,
+		Via: via, AuthMethod: req.AuthMethod}
 	var tips []string
 	for _, c := range req.Commands {
 		if rejected[c.Name] {

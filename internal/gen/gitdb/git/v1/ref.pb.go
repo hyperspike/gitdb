@@ -21,6 +21,103 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type UpdateRefsRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *WriteHeader           `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	// changes are applied in one generation, all or none; at most 1000, each ref once.
+	Changes       []*RefChange `protobuf:"bytes,2,rep,name=changes,proto3" json:"changes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateRefsRequest) Reset() {
+	*x = UpdateRefsRequest{}
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateRefsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateRefsRequest) ProtoMessage() {}
+
+func (x *UpdateRefsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateRefsRequest.ProtoReflect.Descriptor instead.
+func (*UpdateRefsRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *UpdateRefsRequest) GetHeader() *WriteHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *UpdateRefsRequest) GetChanges() []*RefChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+type UpdateRefsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Header        *WriteResponseHeader   `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateRefsResponse) Reset() {
+	*x = UpdateRefsResponse{}
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateRefsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateRefsResponse) ProtoMessage() {}
+
+func (x *UpdateRefsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateRefsResponse.ProtoReflect.Descriptor instead.
+func (*UpdateRefsResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *UpdateRefsResponse) GetHeader() *WriteResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
 // Ref is one ref.
 type Ref struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -32,7 +129,7 @@ type Ref struct {
 
 func (x *Ref) Reset() {
 	*x = Ref{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[0]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -44,7 +141,7 @@ func (x *Ref) String() string {
 func (*Ref) ProtoMessage() {}
 
 func (x *Ref) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[0]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -57,7 +154,7 @@ func (x *Ref) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ref.ProtoReflect.Descriptor instead.
 func (*Ref) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{0}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Ref) GetName() string {
@@ -86,7 +183,7 @@ type ListRefsRequest struct {
 
 func (x *ListRefsRequest) Reset() {
 	*x = ListRefsRequest{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[1]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -98,7 +195,7 @@ func (x *ListRefsRequest) String() string {
 func (*ListRefsRequest) ProtoMessage() {}
 
 func (x *ListRefsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[1]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -111,7 +208,7 @@ func (x *ListRefsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRefsRequest.ProtoReflect.Descriptor instead.
 func (*ListRefsRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{1}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListRefsRequest) GetHeader() *ReadHeader {
@@ -147,7 +244,7 @@ type ListRefsResponse struct {
 
 func (x *ListRefsResponse) Reset() {
 	*x = ListRefsResponse{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[2]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -159,7 +256,7 @@ func (x *ListRefsResponse) String() string {
 func (*ListRefsResponse) ProtoMessage() {}
 
 func (x *ListRefsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[2]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -172,7 +269,7 @@ func (x *ListRefsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRefsResponse.ProtoReflect.Descriptor instead.
 func (*ListRefsResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{2}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ListRefsResponse) GetHeader() *ResponseHeader {
@@ -207,7 +304,7 @@ type FindBranchRequest struct {
 
 func (x *FindBranchRequest) Reset() {
 	*x = FindBranchRequest{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[3]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -219,7 +316,7 @@ func (x *FindBranchRequest) String() string {
 func (*FindBranchRequest) ProtoMessage() {}
 
 func (x *FindBranchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[3]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -232,7 +329,7 @@ func (x *FindBranchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindBranchRequest.ProtoReflect.Descriptor instead.
 func (*FindBranchRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{3}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *FindBranchRequest) GetHeader() *ReadHeader {
@@ -260,7 +357,7 @@ type FindTagRequest struct {
 
 func (x *FindTagRequest) Reset() {
 	*x = FindTagRequest{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[4]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -272,7 +369,7 @@ func (x *FindTagRequest) String() string {
 func (*FindTagRequest) ProtoMessage() {}
 
 func (x *FindTagRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[4]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -285,7 +382,7 @@ func (x *FindTagRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindTagRequest.ProtoReflect.Descriptor instead.
 func (*FindTagRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{4}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *FindTagRequest) GetHeader() *ReadHeader {
@@ -313,7 +410,7 @@ type FindBranchResponse struct {
 
 func (x *FindBranchResponse) Reset() {
 	*x = FindBranchResponse{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[5]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -325,7 +422,7 @@ func (x *FindBranchResponse) String() string {
 func (*FindBranchResponse) ProtoMessage() {}
 
 func (x *FindBranchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[5]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -338,7 +435,7 @@ func (x *FindBranchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindBranchResponse.ProtoReflect.Descriptor instead.
 func (*FindBranchResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{5}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FindBranchResponse) GetHeader() *ResponseHeader {
@@ -367,7 +464,7 @@ type FindTagResponse struct {
 
 func (x *FindTagResponse) Reset() {
 	*x = FindTagResponse{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[6]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -379,7 +476,7 @@ func (x *FindTagResponse) String() string {
 func (*FindTagResponse) ProtoMessage() {}
 
 func (x *FindTagResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[6]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +489,7 @@ func (x *FindTagResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindTagResponse.ProtoReflect.Descriptor instead.
 func (*FindTagResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{6}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FindTagResponse) GetHeader() *ResponseHeader {
@@ -418,7 +515,7 @@ type FindDefaultBranchRequest struct {
 
 func (x *FindDefaultBranchRequest) Reset() {
 	*x = FindDefaultBranchRequest{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[7]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -430,7 +527,7 @@ func (x *FindDefaultBranchRequest) String() string {
 func (*FindDefaultBranchRequest) ProtoMessage() {}
 
 func (x *FindDefaultBranchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[7]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -443,7 +540,7 @@ func (x *FindDefaultBranchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindDefaultBranchRequest.ProtoReflect.Descriptor instead.
 func (*FindDefaultBranchRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{7}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FindDefaultBranchRequest) GetHeader() *ReadHeader {
@@ -464,7 +561,7 @@ type FindDefaultBranchResponse struct {
 
 func (x *FindDefaultBranchResponse) Reset() {
 	*x = FindDefaultBranchResponse{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[8]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -476,7 +573,7 @@ func (x *FindDefaultBranchResponse) String() string {
 func (*FindDefaultBranchResponse) ProtoMessage() {}
 
 func (x *FindDefaultBranchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[8]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -489,7 +586,7 @@ func (x *FindDefaultBranchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindDefaultBranchResponse.ProtoReflect.Descriptor instead.
 func (*FindDefaultBranchResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{8}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FindDefaultBranchResponse) GetHeader() *ResponseHeader {
@@ -517,7 +614,7 @@ type RefExistsRequest struct {
 
 func (x *RefExistsRequest) Reset() {
 	*x = RefExistsRequest{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[9]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -529,7 +626,7 @@ func (x *RefExistsRequest) String() string {
 func (*RefExistsRequest) ProtoMessage() {}
 
 func (x *RefExistsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[9]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -542,7 +639,7 @@ func (x *RefExistsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefExistsRequest.ProtoReflect.Descriptor instead.
 func (*RefExistsRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{9}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RefExistsRequest) GetHeader() *ReadHeader {
@@ -569,7 +666,7 @@ type RefExistsResponse struct {
 
 func (x *RefExistsResponse) Reset() {
 	*x = RefExistsResponse{}
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[10]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -581,7 +678,7 @@ func (x *RefExistsResponse) String() string {
 func (*RefExistsResponse) ProtoMessage() {}
 
 func (x *RefExistsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_ref_proto_msgTypes[10]
+	mi := &file_gitdb_git_v1_ref_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -594,7 +691,7 @@ func (x *RefExistsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefExistsResponse.ProtoReflect.Descriptor instead.
 func (*RefExistsResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{10}
+	return file_gitdb_git_v1_ref_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RefExistsResponse) GetHeader() *ResponseHeader {
@@ -615,7 +712,12 @@ var File_gitdb_git_v1_ref_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_ref_proto_rawDesc = "" +
 	"\n" +
-	"\x16gitdb/git/v1/ref.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\"1\n" +
+	"\x16gitdb/git/v1/ref.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x18gitdb/git/v1/write.proto\"y\n" +
+	"\x11UpdateRefsRequest\x121\n" +
+	"\x06header\x18\x01 \x01(\v2\x19.gitdb.git.v1.WriteHeaderR\x06header\x121\n" +
+	"\achanges\x18\x02 \x03(\v2\x17.gitdb.git.v1.RefChangeR\achanges\"O\n" +
+	"\x12UpdateRefsResponse\x129\n" +
+	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\"1\n" +
 	"\x03Ref\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\"\x87\x01\n" +
@@ -649,7 +751,7 @@ const file_gitdb_git_v1_ref_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"a\n" +
 	"\x11RefExistsResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x16\n" +
-	"\x06exists\x18\x02 \x01(\bR\x06exists2\xa4\x03\n" +
+	"\x06exists\x18\x02 \x01(\bR\x06exists2\xf5\x03\n" +
 	"\n" +
 	"RefService\x12I\n" +
 	"\bListRefs\x12\x1d.gitdb.git.v1.ListRefsRequest\x1a\x1e.gitdb.git.v1.ListRefsResponse\x12O\n" +
@@ -657,7 +759,9 @@ const file_gitdb_git_v1_ref_proto_rawDesc = "" +
 	"FindBranch\x12\x1f.gitdb.git.v1.FindBranchRequest\x1a .gitdb.git.v1.FindBranchResponse\x12F\n" +
 	"\aFindTag\x12\x1c.gitdb.git.v1.FindTagRequest\x1a\x1d.gitdb.git.v1.FindTagResponse\x12d\n" +
 	"\x11FindDefaultBranch\x12&.gitdb.git.v1.FindDefaultBranchRequest\x1a'.gitdb.git.v1.FindDefaultBranchResponse\x12L\n" +
-	"\tRefExists\x12\x1e.gitdb.git.v1.RefExistsRequest\x1a\x1f.gitdb.git.v1.RefExistsResponseB\xab\x01\n" +
+	"\tRefExists\x12\x1e.gitdb.git.v1.RefExistsRequest\x1a\x1f.gitdb.git.v1.RefExistsResponse\x12O\n" +
+	"\n" +
+	"UpdateRefs\x12\x1f.gitdb.git.v1.UpdateRefsRequest\x1a .gitdb.git.v1.UpdateRefsResponseB\xab\x01\n" +
 	"\x10com.gitdb.git.v1B\bRefProtoP\x01Z;github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
@@ -672,54 +776,64 @@ func file_gitdb_git_v1_ref_proto_rawDescGZIP() []byte {
 	return file_gitdb_git_v1_ref_proto_rawDescData
 }
 
-var file_gitdb_git_v1_ref_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_gitdb_git_v1_ref_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_gitdb_git_v1_ref_proto_goTypes = []any{
-	(*Ref)(nil),                       // 0: gitdb.git.v1.Ref
-	(*ListRefsRequest)(nil),           // 1: gitdb.git.v1.ListRefsRequest
-	(*ListRefsResponse)(nil),          // 2: gitdb.git.v1.ListRefsResponse
-	(*FindBranchRequest)(nil),         // 3: gitdb.git.v1.FindBranchRequest
-	(*FindTagRequest)(nil),            // 4: gitdb.git.v1.FindTagRequest
-	(*FindBranchResponse)(nil),        // 5: gitdb.git.v1.FindBranchResponse
-	(*FindTagResponse)(nil),           // 6: gitdb.git.v1.FindTagResponse
-	(*FindDefaultBranchRequest)(nil),  // 7: gitdb.git.v1.FindDefaultBranchRequest
-	(*FindDefaultBranchResponse)(nil), // 8: gitdb.git.v1.FindDefaultBranchResponse
-	(*RefExistsRequest)(nil),          // 9: gitdb.git.v1.RefExistsRequest
-	(*RefExistsResponse)(nil),         // 10: gitdb.git.v1.RefExistsResponse
-	(*ReadHeader)(nil),                // 11: gitdb.git.v1.ReadHeader
-	(*Page)(nil),                      // 12: gitdb.git.v1.Page
-	(*ResponseHeader)(nil),            // 13: gitdb.git.v1.ResponseHeader
+	(*UpdateRefsRequest)(nil),         // 0: gitdb.git.v1.UpdateRefsRequest
+	(*UpdateRefsResponse)(nil),        // 1: gitdb.git.v1.UpdateRefsResponse
+	(*Ref)(nil),                       // 2: gitdb.git.v1.Ref
+	(*ListRefsRequest)(nil),           // 3: gitdb.git.v1.ListRefsRequest
+	(*ListRefsResponse)(nil),          // 4: gitdb.git.v1.ListRefsResponse
+	(*FindBranchRequest)(nil),         // 5: gitdb.git.v1.FindBranchRequest
+	(*FindTagRequest)(nil),            // 6: gitdb.git.v1.FindTagRequest
+	(*FindBranchResponse)(nil),        // 7: gitdb.git.v1.FindBranchResponse
+	(*FindTagResponse)(nil),           // 8: gitdb.git.v1.FindTagResponse
+	(*FindDefaultBranchRequest)(nil),  // 9: gitdb.git.v1.FindDefaultBranchRequest
+	(*FindDefaultBranchResponse)(nil), // 10: gitdb.git.v1.FindDefaultBranchResponse
+	(*RefExistsRequest)(nil),          // 11: gitdb.git.v1.RefExistsRequest
+	(*RefExistsResponse)(nil),         // 12: gitdb.git.v1.RefExistsResponse
+	(*WriteHeader)(nil),               // 13: gitdb.git.v1.WriteHeader
+	(*RefChange)(nil),                 // 14: gitdb.git.v1.RefChange
+	(*WriteResponseHeader)(nil),       // 15: gitdb.git.v1.WriteResponseHeader
+	(*ReadHeader)(nil),                // 16: gitdb.git.v1.ReadHeader
+	(*Page)(nil),                      // 17: gitdb.git.v1.Page
+	(*ResponseHeader)(nil),            // 18: gitdb.git.v1.ResponseHeader
 }
 var file_gitdb_git_v1_ref_proto_depIdxs = []int32{
-	11, // 0: gitdb.git.v1.ListRefsRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	12, // 1: gitdb.git.v1.ListRefsRequest.page:type_name -> gitdb.git.v1.Page
-	13, // 2: gitdb.git.v1.ListRefsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	0,  // 3: gitdb.git.v1.ListRefsResponse.refs:type_name -> gitdb.git.v1.Ref
-	11, // 4: gitdb.git.v1.FindBranchRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	11, // 5: gitdb.git.v1.FindTagRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	13, // 6: gitdb.git.v1.FindBranchResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	0,  // 7: gitdb.git.v1.FindBranchResponse.ref:type_name -> gitdb.git.v1.Ref
-	13, // 8: gitdb.git.v1.FindTagResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	0,  // 9: gitdb.git.v1.FindTagResponse.ref:type_name -> gitdb.git.v1.Ref
-	11, // 10: gitdb.git.v1.FindDefaultBranchRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	13, // 11: gitdb.git.v1.FindDefaultBranchResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	0,  // 12: gitdb.git.v1.FindDefaultBranchResponse.ref:type_name -> gitdb.git.v1.Ref
-	11, // 13: gitdb.git.v1.RefExistsRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	13, // 14: gitdb.git.v1.RefExistsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	1,  // 15: gitdb.git.v1.RefService.ListRefs:input_type -> gitdb.git.v1.ListRefsRequest
-	3,  // 16: gitdb.git.v1.RefService.FindBranch:input_type -> gitdb.git.v1.FindBranchRequest
-	4,  // 17: gitdb.git.v1.RefService.FindTag:input_type -> gitdb.git.v1.FindTagRequest
-	7,  // 18: gitdb.git.v1.RefService.FindDefaultBranch:input_type -> gitdb.git.v1.FindDefaultBranchRequest
-	9,  // 19: gitdb.git.v1.RefService.RefExists:input_type -> gitdb.git.v1.RefExistsRequest
-	2,  // 20: gitdb.git.v1.RefService.ListRefs:output_type -> gitdb.git.v1.ListRefsResponse
-	5,  // 21: gitdb.git.v1.RefService.FindBranch:output_type -> gitdb.git.v1.FindBranchResponse
-	6,  // 22: gitdb.git.v1.RefService.FindTag:output_type -> gitdb.git.v1.FindTagResponse
-	8,  // 23: gitdb.git.v1.RefService.FindDefaultBranch:output_type -> gitdb.git.v1.FindDefaultBranchResponse
-	10, // 24: gitdb.git.v1.RefService.RefExists:output_type -> gitdb.git.v1.RefExistsResponse
-	20, // [20:25] is the sub-list for method output_type
-	15, // [15:20] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	13, // 0: gitdb.git.v1.UpdateRefsRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	14, // 1: gitdb.git.v1.UpdateRefsRequest.changes:type_name -> gitdb.git.v1.RefChange
+	15, // 2: gitdb.git.v1.UpdateRefsResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	16, // 3: gitdb.git.v1.ListRefsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 4: gitdb.git.v1.ListRefsRequest.page:type_name -> gitdb.git.v1.Page
+	18, // 5: gitdb.git.v1.ListRefsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	2,  // 6: gitdb.git.v1.ListRefsResponse.refs:type_name -> gitdb.git.v1.Ref
+	16, // 7: gitdb.git.v1.FindBranchRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	16, // 8: gitdb.git.v1.FindTagRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	18, // 9: gitdb.git.v1.FindBranchResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	2,  // 10: gitdb.git.v1.FindBranchResponse.ref:type_name -> gitdb.git.v1.Ref
+	18, // 11: gitdb.git.v1.FindTagResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	2,  // 12: gitdb.git.v1.FindTagResponse.ref:type_name -> gitdb.git.v1.Ref
+	16, // 13: gitdb.git.v1.FindDefaultBranchRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	18, // 14: gitdb.git.v1.FindDefaultBranchResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	2,  // 15: gitdb.git.v1.FindDefaultBranchResponse.ref:type_name -> gitdb.git.v1.Ref
+	16, // 16: gitdb.git.v1.RefExistsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	18, // 17: gitdb.git.v1.RefExistsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	3,  // 18: gitdb.git.v1.RefService.ListRefs:input_type -> gitdb.git.v1.ListRefsRequest
+	5,  // 19: gitdb.git.v1.RefService.FindBranch:input_type -> gitdb.git.v1.FindBranchRequest
+	6,  // 20: gitdb.git.v1.RefService.FindTag:input_type -> gitdb.git.v1.FindTagRequest
+	9,  // 21: gitdb.git.v1.RefService.FindDefaultBranch:input_type -> gitdb.git.v1.FindDefaultBranchRequest
+	11, // 22: gitdb.git.v1.RefService.RefExists:input_type -> gitdb.git.v1.RefExistsRequest
+	0,  // 23: gitdb.git.v1.RefService.UpdateRefs:input_type -> gitdb.git.v1.UpdateRefsRequest
+	4,  // 24: gitdb.git.v1.RefService.ListRefs:output_type -> gitdb.git.v1.ListRefsResponse
+	7,  // 25: gitdb.git.v1.RefService.FindBranch:output_type -> gitdb.git.v1.FindBranchResponse
+	8,  // 26: gitdb.git.v1.RefService.FindTag:output_type -> gitdb.git.v1.FindTagResponse
+	10, // 27: gitdb.git.v1.RefService.FindDefaultBranch:output_type -> gitdb.git.v1.FindDefaultBranchResponse
+	12, // 28: gitdb.git.v1.RefService.RefExists:output_type -> gitdb.git.v1.RefExistsResponse
+	1,  // 29: gitdb.git.v1.RefService.UpdateRefs:output_type -> gitdb.git.v1.UpdateRefsResponse
+	24, // [24:30] is the sub-list for method output_type
+	18, // [18:24] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_ref_proto_init() }
@@ -728,13 +842,14 @@ func file_gitdb_git_v1_ref_proto_init() {
 		return
 	}
 	file_gitdb_git_v1_common_proto_init()
+	file_gitdb_git_v1_write_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_ref_proto_rawDesc), len(file_gitdb_git_v1_ref_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

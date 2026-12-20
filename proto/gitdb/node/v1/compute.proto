@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package gitdb.node.v1;
+
+import "gitdb/git/v1/conflict.proto";
+import "gitdb/git/v1/operation.proto";
+import "gitdb/git/v1/ref.proto";
+import "gitdb/git/v1/write.proto";
+
+// ComputeService is on a node's read listener, for routers only (M5.W1). Compute builds a
+// public API write's objects on a current replica, in a scratch quarantine it removes when the
+// call ends, so it publishes nothing and no replica keeps what it built. It answers with the
+// ref changes the write makes and a pack of the new objects they need; the router then sends
+// both through the push path as an atomic push, which Prepares the pack on the write quorum.
+service ComputeService {
+  // Compute: the first request is the header; for CommitFiles and ResolveConflicts the
+  // contents follow. The first response is the result; the pack follows in chunks, unless
+  // the result has conflicts or no new objects.
+  rpc Compute(stream ComputeRequest) returns (stream ComputeResponse);
+}
+
+message ComputeRequest {
+  oneof msg {
+    ComputeHeader header = 1;
+    gitdb.git.v1.FileContent content = 2;
+  }
+}
+
+message ComputeHeader {
+  int64 repo_id = 1;
+  // generation: the replica must be at least here.
+  int64 generation = 2;
+  string object_format = 3;
+  // head is the repo's HEAD in PostgreSQL, for the revision "HEAD".
+  string head = 4;
+  oneof op {
+    gitdb.git.v1.UpdateRefsRequest update_refs = 10;
+    gitdb.git.v1.MergeBranchRequest merge_branch = 11;
+    gitdb.git.v1.CherryPickRequest cherry_pick = 12;
+    gitdb.git.v1.RevertRequest revert = 13;
+    gitdb.git.v1.CommitFilesHeader commit_files = 14;
+    gitdb.git.v1.CreateBranchFromCommitRequest create_branch = 15;
+    gitdb.git.v1.ResolveConflictsHeader resolve_conflicts = 16;
+  }
+}
+
+message ComputeResponse {
+  oneof msg {
+    ComputeResult result = 1;
+    bytes pack = 2;
+  }
+}
+
+message ComputeResult {
+  // generation is the replica's: the changes' old targets are its refs there.
+  int64 generation = 1;
+  // changes are the write's ref compare-and-swap; empty means there is nothing to write.
+  repeated gitdb.git.v1.RefChange changes = 2;
+  // commit_id is the operation's resulting commit (the branch's new tip).
+  string commit_id = 3;
+  // conflicts, when set, mean the operation can't be done: no changes and no pack.
+  repeated gitdb.git.v1.Conflict conflicts = 4;
+  // has_pack says pack chunks follow.
+  bool has_pack = 5;
+}

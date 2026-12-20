@@ -120,6 +120,9 @@ message RunHooksRequest {
   int64 pusher = 8;
   // "org/name", for custom hooks.
   string repo_path = 9;
+  // "git" or "api" (M5.W1), and how the pusher authenticated, for custom hooks.
+  string via = 10;
+  string auth_method = 11;
 }
 
 message RunHooksResponse {

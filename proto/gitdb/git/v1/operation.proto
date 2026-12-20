@@ -1,0 +1,199 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/write.proto";
+
+// OperationService computes commits on the server and writes them through the push path
+// (M5.W3, write.proto). SpeculativeMerge, for the merge queue, waits on SDLC spike 4. Revisions are as in reads: a branch or tag name, a full ref name,
+// or the full id of a commit some ref reaches. Author and committer are the caller's; gitdb
+// doesn't sign commits.
+service OperationService {
+  // MergeBranch merges source into target_branch.
+  rpc MergeBranch(MergeBranchRequest) returns (MergeBranchResponse);
+  // CherryPick applies commit's change onto branch.
+  rpc CherryPick(CherryPickRequest) returns (CherryPickResponse);
+  // Revert applies the reverse of commit's change onto branch.
+  rpc Revert(RevertRequest) returns (RevertResponse);
+  // CommitFiles writes a commit of file actions against the branch's tip: for web edits,
+  // wikis and bot commits. The first message is the header; contents follow, in the order of
+  // the actions that take one.
+  rpc CommitFiles(stream CommitFilesRequest) returns (CommitFilesResponse);
+  // CreateBranchFromCommit creates a branch at a revision: UpdateRefs with no old target.
+  rpc CreateBranchFromCommit(CreateBranchFromCommitRequest) returns (CreateBranchFromCommitResponse);
+  // ResolveConflicts writes the merge of source into target_branch with the caller's
+  // contents for the conflicted paths. The first message is the header; contents follow, one
+  // per resolution in order.
+  rpc ResolveConflicts(stream ResolveConflictsRequest) returns (ResolveConflictsResponse);
+}
+
+// MergeMethod is how a merge lands.
+enum MergeMethod {
+  // MERGE_METHOD_UNSPECIFIED is a merge commit.
+  MERGE_METHOD_UNSPECIFIED = 0;
+  // MERGE_METHOD_MERGE: a merge commit with the target and the source as parents.
+  MERGE_METHOD_MERGE = 1;
+  // MERGE_METHOD_SQUASH: one commit with the merged tree and the target as its only parent.
+  MERGE_METHOD_SQUASH = 2;
+  // MERGE_METHOD_REBASE: the source's commits since the merge base, replayed one by one onto
+  // the target; their authors and messages are kept, the committer is the caller's.
+  MERGE_METHOD_REBASE = 3;
+  // MERGE_METHOD_FAST_FORWARD: the target moves to the source, which must contain it.
+  MERGE_METHOD_FAST_FORWARD = 4;
+}
+
+message MergeBranchRequest {
+  WriteHeader header = 1;
+  // target_branch is a branch name or full ref under refs/heads/.
+  string target_branch = 2;
+  // expected_target is the target's current commit id.
+  string expected_target = 3;
+  // source is a revision.
+  string source = 4;
+  MergeMethod method = 5;
+  Signature author = 6;
+  Signature committer = 7;
+  // message is the merge or squash commit's message (unused by fast-forward and rebase).
+  bytes message = 8;
+}
+
+message MergeBranchResponse {
+  WriteResponseHeader header = 1;
+  // commit_id is the target's new tip.
+  string commit_id = 2;
+}
+
+message CherryPickRequest {
+  WriteHeader header = 1;
+  // commit is a revision naming the commit to apply.
+  string commit = 2;
+  // branch receives the new commit.
+  string branch = 3;
+  // expected_target is the branch's current id; empty creates the branch at start_point.
+  string expected_target = 4;
+  string start_point = 5;
+  Signature committer = 6;
+  // message replaces the original's when set.
+  bytes message = 7;
+}
+
+message CherryPickResponse {
+  WriteResponseHeader header = 1;
+  string commit_id = 2;
+}
+
+message RevertRequest {
+  WriteHeader header = 1;
+  string commit = 2;
+  string branch = 3;
+  string expected_target = 4;
+  string start_point = 5;
+  Signature author = 6;
+  Signature committer = 7;
+  // message defaults to git's "Revert \"<subject>\"" message.
+  bytes message = 8;
+}
+
+message RevertResponse {
+  WriteResponseHeader header = 1;
+  string commit_id = 2;
+}
+
+message CommitFilesRequest {
+  oneof msg {
+    CommitFilesHeader header = 1;
+    // content is the next content-taking action's bytes, whole or in pieces: a piece with
+    // last unset continues it.
+    FileContent content = 2;
+  }
+}
+
+message CommitFilesHeader {
+  WriteHeader header = 1;
+  string branch = 2;
+  // expected_target is the branch's current id; empty creates the branch at start_point,
+  // or as a root commit when start_point is empty too.
+  string expected_target = 3;
+  string start_point = 4;
+  Signature author = 5;
+  Signature committer = 6;
+  bytes message = 7;
+  repeated FileAction actions = 8;
+}
+
+// FileAction is one change to the tree.
+message FileAction {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // KIND_CREATE adds path, which must not exist; takes a content.
+    KIND_CREATE = 1;
+    // KIND_UPDATE replaces path's content; takes a content.
+    KIND_UPDATE = 2;
+    // KIND_DELETE removes path.
+    KIND_DELETE = 3;
+    // KIND_MOVE renames previous_path to path, keeping its content and mode.
+    KIND_MOVE = 4;
+    // KIND_CHMOD sets path's executable bit.
+    KIND_CHMOD = 5;
+  }
+  Kind kind = 1;
+  bytes path = 2;
+  bytes previous_path = 3;
+  // executable sets mode 100755 (create, update, chmod).
+  bool executable = 4;
+}
+
+message FileContent {
+  bytes data = 1;
+  // last ends this action's content.
+  bool last = 2;
+}
+
+message CommitFilesResponse {
+  WriteResponseHeader header = 1;
+  string commit_id = 2;
+}
+
+message CreateBranchFromCommitRequest {
+  WriteHeader header = 1;
+  string branch = 2;
+  // start_point is a revision.
+  string start_point = 3;
+}
+
+message CreateBranchFromCommitResponse {
+  WriteResponseHeader header = 1;
+  string commit_id = 2;
+}
+
+message ResolveConflictsRequest {
+  oneof msg {
+    ResolveConflictsHeader header = 1;
+    FileContent content = 2;
+  }
+}
+
+message ResolveConflictsHeader {
+  WriteHeader header = 1;
+  string target_branch = 2;
+  string expected_target = 3;
+  string source = 4;
+  Signature author = 5;
+  Signature committer = 6;
+  bytes message = 7;
+  // resolutions are the paths to take from the caller; each takes a content, in order. A
+  // resolution with delete set removes the path and takes none.
+  repeated Resolution resolutions = 8;
+}
+
+message Resolution {
+  bytes path = 1;
+  bool delete = 2;
+  bool executable = 3;
+}
+
+message ResolveConflictsResponse {
+  WriteResponseHeader header = 1;
+  string commit_id = 2;
+}

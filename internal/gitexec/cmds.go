@@ -45,6 +45,20 @@ func (r *Runner) Init(ctx context.Context, dir, objectFormat string) error {
 	return r.Run(ctx, Cmd{Args: []string{"init", "-q", "--bare", "--ref-format=reftable", "--initial-branch=main", "--object-format=" + objectFormat, dir}})
 }
 
+// Head returns the ref HEAD points to, e.g. "refs/heads/main".
+func (r *Runner) Head(ctx context.Context, repo string) (string, error) {
+	out, err := r.Output(ctx, Cmd{Dir: repo, Args: []string{"symbolic-ref", "HEAD"}})
+	return strings.TrimSpace(string(out)), err
+}
+
+// SetHead points HEAD at ref, which need not exist yet.
+func (r *Runner) SetHead(ctx context.Context, repo, ref string) error {
+	return r.Run(ctx, Cmd{Dir: repo, Args: []string{"symbolic-ref", "HEAD", ref}})
+}
+
+// Env returns the environment that points git at the quarantine.
+func (q *Quarantine) Env() []string { return q.env() }
+
 // ConfigSet sets a repo config key.
 func (r *Runner) ConfigSet(ctx context.Context, repo, key, value string) error {
 	return r.Run(ctx, Cmd{Dir: repo, Args: []string{"config", key, value}})

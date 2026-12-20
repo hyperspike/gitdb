@@ -46,7 +46,7 @@ func (s RouterStore) EventHorizon(ctx context.Context) (uint64, error) {
 	return strconv.ParseUint(h, 10, 64)
 }
 
-const refEventCols = `seq, repo_id, org_id, generation, txid::text, updates, principal_id, auth_method, committed_at`
+const refEventCols = `seq, repo_id, org_id, generation, txid::text, updates, principal_id, auth_method, committed_at, via, coalesce(idempotency_key, '')`
 
 // RefEvents implements router.Store. A repo's or an org's rows are read under its org
 // context; every org's, through gitdb.ref_events, which checks for a site admin.
@@ -62,7 +62,8 @@ func (s RouterStore) RefEvents(ctx context.Context, q router.EventQuery) ([]rout
 			var e router.RefEvent
 			var repo, gen int64
 			var updates []byte
-			if err := rows.Scan(&e.Seq, &repo, &e.Org, &gen, &e.TxID, &updates, &e.Principal, &e.AuthMethod, &e.CommittedAt); err != nil {
+			if err := rows.Scan(&e.Seq, &repo, &e.Org, &gen, &e.TxID, &updates, &e.Principal, &e.AuthMethod, &e.CommittedAt,
+				&e.Via, &e.IdempotencyKey); err != nil {
 				return nil, err
 			}
 			e.Repo, e.Generation, e.CommittedAt = transport.RepoID(repo), transport.Generation(gen), e.CommittedAt.UTC()
@@ -105,4 +106,96 @@ func (s RouterStore) RefEvents(ctx context.Context, q router.EventQuery) ([]rout
 func isForbidden(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "42501"
+}
+
+// SetHead implements router.Store: HEAD moves in a generation of its own (M5.W2), checked
+// against the branch's existence and the expected head under the repos row lock, which every
+// commit takes, so it is ordered with pushes like any CAS.
+func (s RouterStore) SetHead(ctx context.Context, req router.HeadRequest) (transport.Generation, error) {
+	var gen int64
+	err := SecureTx(ctx, s.Pool, req.Repo.Org, func(tx pgx.Tx) error {
+		var head string
+		var readOnly bool
+		err := tx.QueryRow(ctx, `SELECT generation, head, read_only FROM repos WHERE id = $1 FOR UPDATE`, int64(req.Repo.ID)).Scan(&gen, &head, &readOnly)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return router.ErrNoOrgContext
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case readOnly:
+			return router.ErrReadOnly
+		case req.Expected != "" && head != req.Expected:
+			return router.ErrHeadMoved
+		case head == req.Head:
+			return nil
+		}
+		var cred *int64
+		if req.Principal.CredentialID != 0 {
+			cred = &req.Principal.CredentialID
+		}
+		var role *string
+		if err := tx.QueryRow(ctx, `SELECT gitdb_effective_role($1, $2, $3)`, req.Principal.ID, cred, int64(req.Repo.ID)).Scan(&role); err != nil {
+			return err
+		}
+		if role == nil || req.Principal.CapScope(int64(req.Repo.ID), auth.ParseRole(*role)) < auth.Admin {
+			return router.ErrForbidden
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM refs WHERE repo_id = $1 AND name = $2)`, int64(req.Repo.ID), req.Head).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return router.ErrNoBranch
+		}
+		if err := tx.QueryRow(ctx, `UPDATE repos SET generation = generation + 1, head = $2 WHERE id = $1 RETURNING generation`,
+			int64(req.Repo.ID), req.Head).Scan(&gen); err != nil {
+			return err
+		}
+		updates, err := reflog.Encode([]reflog.Update{{Name: reflog.HeadName, Head: req.Head}})
+		if err != nil {
+			return err
+		}
+		var key *string
+		if req.IdempotencyKey != "" {
+			key = &req.IdempotencyKey
+		}
+		// No txns row: nothing is prepared or promoted, so there is nothing to sweep. The
+		// txid is a fresh one, so the row still names a transaction of its own.
+		_, err = tx.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method,
+				via, idempotency_key)
+			VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, $6, $7, 'api', $8)`,
+			int64(req.Repo.ID), req.Repo.Org, gen, updates, req.Principal.ID, cred, req.Principal.Method, key)
+		return err
+	})
+	return transport.Generation(gen), err
+}
+
+// KeyedWrite implements router.Store.
+func (s RouterStore) KeyedWrite(ctx context.Context, repo router.Repo, key string) (router.KeyedWrite, bool, error) {
+	var w router.KeyedWrite
+	var found bool
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		var gen int64
+		var raw []byte
+		err := tx.QueryRow(ctx, `SELECT generation, updates FROM ref_log WHERE repo_id = $1 AND idempotency_key = $2
+			ORDER BY generation DESC LIMIT 1`, int64(repo.ID), key).Scan(&gen, &raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ups, err := reflog.Decode(raw)
+		if err != nil {
+			return err
+		}
+		w.Generation, found = transport.Generation(gen), true
+		for _, u := range ups {
+			w.Refs = append(w.Refs, u.Name)
+		}
+		return nil
+	})
+	return w, found, err
 }

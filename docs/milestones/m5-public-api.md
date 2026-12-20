@@ -1,6 +1,6 @@
 # M5 — Public git API for the forge
 
-Status: **In progress** — R1, R2, R4, E1 and S1 built 2026-12-20 (the public API's read path: router front end, node read listener, every R2 read RPC; the ref event stream; single-node mode; each tested end to end in testcluster). R3 waits on SDLC spike 3. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Status: **In progress** — Phase 1 (R1, R2, R4, E1, S1) and Phase 2 (W1, W2, W4, W5, and W3 except SpeculativeMerge) built 2026-12-20: the public API's reads, the ref event stream, single-node mode, and server-side writes through the push path, each tested end to end in testcluster. R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -178,12 +178,26 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - **Idempotency:** every write names the expected old oid of each ref it changes. A retry after an unknown outcome either finds the CAS already applied or fails on the old oid. A caller-supplied idempotency key is returned with the result, so the forge can tell its own retry from a concurrent change.
 - **Committer identity and signing:** the caller supplies the author and committer. Server-side signing (a forge key, as Forgejo does) is a *to decide*. If it's chosen, the signing key lives in OpenBao, not on the node.
 
+*As built (W1), 2026-12-20:* one change from the steps above: **the pack goes through the router's tee, not a quorum fetch.**
+- **Compute.** `gitdb.node.v1.ComputeService/Compute` is on the node's read listener, and only a router certificate may call it. The router picks a current replica (retrying up to three while no file content has been streamed). The node pins the repo, resolves revisions and reads the refs named, all under the repo lock. It checks expected old targets against those refs (ABORTED early) and revisions against F5. Outside the lock, it builds the objects in a **scratch quarantine** (`<data_dir>/scratch/w-*`, the repo's objects as an alternate, a scratch index). It writes commits with `hash-object -t commit` from the caller's signatures, so bytes and timestamps are exact and no env vars are needed. It answers with the ref changes, then a pack (`pack-objects`) of exactly the loose objects in the scratch, then deletes the scratch. A node empties `scratch/` at start.
+- **Push path.** The router sends the changes and that pack into `push()` itself as an **atomic push via "api"**: admission against PG's refs, BeginTxn, Prepare on the write quorum through the tee (the compute node included, as one more replica), RunHooks, the secret verdict, Promote, the CAS and Apply, all unchanged. So every Prepare check (`index-pack --strict`, the connectivity check) runs on computed objects too. This replaces the "other replicas fetch from the compute node" step. InternalFetch serves refs, not quarantines, and the tee already handles quorum, stalls and partial failure, so a second replication path would add risk and buy nothing.
+- **PolicyHook** gets `via` ("git" or "api") and `auth_method` in `Push` (fields 7 and 8; RunHooksRequest 10 and 11). `ref_log` records `via` and the idempotency key (migration 0027), and the event stream carries both.
+- **Idempotency.** A write that fails ABORTED (at compute or at the CAS) and carries a key looks up the newest `ref_log` row with that key on the repo. If that row changed the same refs, the answer is `already_applied` with its generation. A reused key on a different write stays ABORTED.
+- **Errors.** Push results map to codes: stale or fetch-first is ABORTED; retryable is UNAVAILABLE; read-only and deleting the default branch are FAILED_PRECONDITION; ref rules, force-push, hooks and the secret scan are PERMISSION_DENIED, with the message. `push()` now keeps the first real reason of an atomic failure (`pushResult.reason`) for this mapping; git clients still see the same per-ref lines.
+- **Signing:** none. Signing stays open.
+- Tests: `internal/gitapi/compute_test.go` covers every operation against a real repo, landing each pack with `index-pack --strict` and checking connectivity. `TestPublicAPIWrites` runs them end to end on three nodes. Every pre-receive check (ref rule min role and block_delete, the force-push check, the secret scan on a restricted repo, PolicyHook) refuses an API write. The test also covers read-your-writes on each replica, the git view, idempotent retry, losing to a push, and the invariant checker (LocalRefs, ObjectsOnQuorum).
+
 #### M5.W2 Ref updates and HEAD
 
 **Deps:** M5.W1
 
 - `RefService.UpdateRefs`: a multi-ref CAS with no new objects, for creating and deleting branches and tags and moving a ref to an existing commit. It runs the same RunHooks as a push.
 - `RepositoryService.SetHead`: this fills the missing endpoint for changing the default branch. HEAD becomes part of the repo's state in PG, bumps the generation, and is applied to the replicas like a ref.
+
+*As built (W2), 2026-12-20:*
+- **UpdateRefs** is a compute that builds nothing. The node checks names (full `refs/...`, each once, at most 1000), expected targets, and that each new target is a commit some ref reaches or an annotated tag some ref points at (F5). An object id the repo doesn't serve is NOT_FOUND. The changes then go through the push path with an empty pack, so ref rules and hooks see them as a push. `CreateBranchFromCommit` is the same with one created ref.
+- **SetHead** is answered by the router from PostgreSQL: one transaction under the `repos` row lock. It checks read-only, `expected_head` (ABORTED), the admin role (re-checked in the transaction, like the CAS) and that the branch exists. It sets `repos.head`, bumps the generation, and writes a `ref_log` row whose updates are one `{"name":"HEAD","head":"refs/heads/x"}` entry. The router then calls Apply on the replicas that were current, and a node applies a HEAD entry with `git symbolic-ref`. Heal sets HEAD from PG's snapshot (`RepoSnapshot` now returns `head`), so a replica healed past it converges too. Every reader of `ref_log` that undoes or replays refs skips HEAD entries (`reflog.Refs`): RefLogAfter, the invariant checker, restore and recovery's rewind. The event stream shows the change as `RefEvent.head`. Deleting the default branch is FAILED_PRECONDITION, as in git.
+- Tested in `TestPublicAPIWrites`: only admins may set HEAD; a missing branch and a moved `expected_head` are refused; `FindDefaultBranch` at the new generation; three clones (one per replica in turn) check out the new default branch; a retry with its key is already applied.
 
 #### M5.W3 Operations
 
@@ -197,6 +211,11 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | `CreateBranchFromCommit` | an `UpdateRefs` shorthand |
 | `SpeculativeMerge` | for the merge queue. It computes a stack of merges (base, PR 1, PR 1 and 2, …) into the quarantine and returns their tree and commit ids, **publishing nothing**. CI runs against a temporary ref the forge creates under a namespace only it can write, such as `refs/merge-queue/*`. Landing the stack is a single `UpdateRefs` with the expected old oid of the base. |
 
+*As built (W3), 2026-12-20:* every RPC above except **SpeculativeMerge, which waits on SDLC spike 4**. Each is a compute on the node (`internal/gitapi/compute.go`, `files.go`) through the W1 path.
+- **MergeBranch:** merge (the default) and squash use `merge-tree --write-tree`. Fast-forward needs the target to be an ancestor of the source. A source already in the target is a success that writes nothing. Rebase replays the source's commits since the merge base one by one: `merge-tree --merge-base=<parent>`, keeping each commit's author and message, with the caller as committer. It refuses merge commits and stops at 1000. Conflicts are FAILED_PRECONDITION, with a `ListConflictsResponse` in the status details. A caller message replaces the default "Merge X into Y"; there is no template syntax yet.
+- **CherryPick and Revert:** onto `expected_target`, or into a new branch at `start_point`. The picked commit must have exactly one parent. A change already on the branch is FAILED_PRECONDITION. Cherry-pick keeps the original author and message; revert's default message is git's.
+- **CommitFiles:** a client stream of the header, then one content per create or update action, in pieces. The router forwards the content to the compute node as it arrives, so a write with content isn't retried on another replica. Each action is checked against the tree as earlier actions left it: create needs an absent path with no file among its parents; update, delete, move and chmod need a file; directories can't be deleted or moved. Paths are bytes; `.git`, `.`, `..` and empty components are refused. With no `expected_target` and no `start_point`, it writes a root commit on a new branch. One file is capped at `MaxFileBytes` (100 MiB); the whole write at the push's `max_pack_input_size`.
+
 #### M5.W4 Conflicts
 
 **Deps:** M5.W3
@@ -204,6 +223,11 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - `CheckMergeable`: a quick yes or no, cached by `(base tree, head tree)`.
 - `ListConflicts`: structured data, not text. For each path it gives the conflict type (content, rename/delete, mode and so on), the three oids, and the conflict hunks, so an agent can act on them. It uses `merge-tree --write-tree --name-only -z` and the conflicted-file info that command reports.
 - `ResolveConflicts`: takes the resolved contents per path and writes the merge commit through M5.W1.
+
+*As built (W4), 2026-12-20:* `ConflictService` is a read service, forwarded to a replica like the R2 reads. `merge-tree --write-tree -z` runs in a scratch quarantine, so a check writes nothing. Without `--name-only`, merge-tree gives each path's stages, so the three oids and modes come from the same call.
+- **CheckMergeable** is cached by (target commit, source commit), which is what determines the answer, in a 4096-entry LRU.
+- **ListConflicts** gives the merge base, and for each conflicted path its three sides and its type. The type comes from merge-tree's message (content, add/add, binary, modify/delete, file/directory, rename; anything else is OTHER), together with git's message text. Content and add/add conflicts also get hunks, parsed from the markers in the merged file (start line counted in ours, at most 100 hunks, files up to 8 MiB).
+- **ResolveConflicts** (OperationService) reruns the merge and takes the caller's content, or a delete, for **every** conflicted path and only those. It writes the merge commit with both parents. A merge with no conflicts is FAILED_PRECONDITION: use MergeBranch.
 
 #### M5.W5 Fault rows and linearizability
 
@@ -217,6 +241,15 @@ This is a second way into the push path's existing steps (design §5.1), not a n
   - the compute node is partitioned from PG mid-write.
 - Each row gets a failpoint (`node/compute/after-write-tree`, `router/api/after-quorum` and so on) and an invariant-checker run (I1–I6).
 - API writes join the linearizability workload (§4.5) alongside pushes on the same refs.
+
+*As built (W5), 2026-12-20:* four rows, F36–F39 in design §12, each with a test in `internal/testcluster/api_faults_integration_test.go`.
+- **F36** (`node/compute/after-write`, crash): the compute node dies after building the objects. The router computes again on another replica and the write lands; the crashed node's scratch is empty after restart.
+- **F37** (`router/api/after-compute`): the router fails before the push path. The write is UNAVAILABLE, no txn opens, nothing is left in scratch, and the retry with the same key is a fresh write.
+- **F38** (`router/after-promote`, crash, on an API write): as F5. The sweeper aborts the promoted txn, the refs don't move, and the keyed retry commits. A router crash in the API path drops the call as UNAVAILABLE (the `http.ErrAbortHandler` panic is recovered, as SSH does).
+- **F39:** a push lands while an API write is held between compute and CAS. The write is ABORTED and the push's ref stands.
+- **Not rows of their own:** "the quorum fetch fails partway" no longer exists, since the pack goes through the tee, whose partial failures are F2 and F3. "The compute node is partitioned from PG" fails its Pin (applied generation), and the router moves to another replica.
+- **Linearizability:** one write in four in the workload is an `UpdateRefs` through either router's API, on the same refs as the pushes, moving a ref to a commit another ref holds, or deleting it. UNAVAILABLE counts as unknown. `TestLinearizable` (1000 ops) and `TestLinearizableNemesis` pass with API writes in the history.
+- The invariant checker runs at the end of `TestPublicAPIWrites`.
 
 ### Phase 3: identity and the repo model
 
@@ -294,7 +327,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
 | Token issuer (SDLC §8 open 2) | Open; the forge is recommended |
 | Event transport beyond Postgres plus gRPC streams, such as NATS (SDLC §8 open 7) | Open; Postgres is recommended to start |
-| Server-side commit signing (M5.W1) | Open |
+| Server-side commit signing (M5.W1) | Open; writes are unsigned, with the caller's author and committer (M5.W1 as-built) |
 | Licence for the public API and its clients (SDLC §8 open 8) | Open |
 
 ## Risks for this milestone

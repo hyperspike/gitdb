@@ -58,7 +58,8 @@ var forwarded = func() map[string]bool {
 	add(gitv1.DiffService_ServiceDesc)
 	add(gitv1.BlameService_ServiceDesc)
 	add(gitv1.ArchiveService_ServiceDesc)
-	add(gitv1.RepositoryService_ServiceDesc, "Exists", "ObjectFormat")
+	add(gitv1.ConflictService_ServiceDesc)
+	add(gitv1.RepositoryService_ServiceDesc, "Exists", "ObjectFormat", "SetHead")
 	return m
 }()
 
@@ -68,7 +69,7 @@ var localRepositoryDesc = func() grpc.ServiceDesc {
 	d := gitv1.RepositoryService_ServiceDesc
 	d.Methods = nil
 	for _, m := range gitv1.RepositoryService_ServiceDesc.Methods {
-		if m.MethodName == "Exists" || m.MethodName == "ObjectFormat" {
+		if m.MethodName == "Exists" || m.MethodName == "ObjectFormat" || m.MethodName == "SetHead" {
 			d.Methods = append(d.Methods, m)
 		}
 	}
@@ -145,6 +146,7 @@ func (r *Router) NewAPIServer(opts ...grpc.ServerOption) *grpc.Server {
 	gitv1.RegisterRefServiceServer(s, refServer{r: r})
 	gitv1.RegisterEventServiceServer(s, eventServer{r: r})
 	s.RegisterService(&localRepositoryDesc, repositoryServer{r: r})
+	gitv1.RegisterOperationServiceServer(s, operationServer{r: r})
 	return s
 }
 
@@ -269,6 +271,12 @@ func apiHidden(p *auth.Principal, what string) error {
 
 // apiRepo resolves the repo by id or path and checks p has at least need on it.
 func (r *Router) apiRepo(ctx context.Context, p *auth.Principal, which *gitv1.Repository, need auth.Role) (context.Context, Repo, error) {
+	ctx, repo, _, err := r.apiRepoRole(ctx, p, which, need)
+	return ctx, repo, err
+}
+
+// apiRepoRole is apiRepo, also returning p's role on the repo.
+func (r *Router) apiRepoRole(ctx context.Context, p *auth.Principal, which *gitv1.Repository, need auth.Role) (context.Context, Repo, auth.Role, error) {
 	var repo Repo
 	var err error
 	switch x := which.GetRepo().(type) {
@@ -277,26 +285,26 @@ func (r *Router) apiRepo(ctx context.Context, p *auth.Principal, which *gitv1.Re
 	case *gitv1.Repository_Path:
 		repo, err = r.cfg.Store.ResolveRepo(ctx, x.Path)
 	default:
-		return ctx, Repo{}, status.Error(codes.InvalidArgument, "repository is empty")
+		return ctx, Repo{}, 0, status.Error(codes.InvalidArgument, "repository is empty")
 	}
 	if errors.Is(err, ErrNotFound) {
-		return ctx, Repo{}, apiHidden(p, "repository")
+		return ctx, Repo{}, 0, apiHidden(p, "repository")
 	}
 	if err != nil {
-		return ctx, Repo{}, r.apiInternal(ctx, "resolve repo", err)
+		return ctx, Repo{}, 0, r.apiInternal(ctx, "resolve repo", err)
 	}
 	ctx = telemetry.WithRepoID(ctx, int64(repo.ID))
 	role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
 	if err != nil {
-		return ctx, Repo{}, r.apiInternal(ctx, "authorize", err)
+		return ctx, Repo{}, 0, r.apiInternal(ctx, "authorize", err)
 	}
 	switch {
 	case role >= need:
-		return ctx, repo, nil
+		return ctx, repo, role, nil
 	case role < auth.Read:
-		return ctx, Repo{}, apiHidden(p, "repository")
+		return ctx, Repo{}, 0, apiHidden(p, "repository")
 	default:
-		return ctx, Repo{}, status.Error(codes.PermissionDenied, "permission denied")
+		return ctx, Repo{}, 0, status.Error(codes.PermissionDenied, "permission denied")
 	}
 }
 

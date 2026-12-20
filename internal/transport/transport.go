@@ -66,6 +66,8 @@ type HookRequest struct {
 	PushOptions     []string // the client's push options, for custom hooks (GIT_PUSH_OPTION_*)
 	Pusher          int64    // the pusher's principal id
 	RepoPath        string   // "org/name", for custom hooks
+	Via             string   // "git" or "api" (M5.W1)
+	AuthMethod      string   // the pusher's: token, ssh_key, ssh_cert, oidc_session, federated
 }
 
 // HookResult is the hook runner's verdict. No rejections means every command passed.

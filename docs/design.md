@@ -141,13 +141,15 @@ CREATE TABLE ref_log (
   org_id        bigint NOT NULL,                    -- org fence (§11.7); FK (repo_id, org_id) → repos
   generation    bigint NOT NULL,
   txid          uuid   NOT NULL,
-  updates       jsonb  NOT NULL,                    -- [{"name":..,"old":"hex","new":"hex"}]
+  updates       jsonb  NOT NULL,                    -- [{"name":..,"old":"hex","new":"hex"}], or [{"name":"HEAD","head":"refs/heads/x"}] (SetHead)
   principal_id  bigint NOT NULL REFERENCES principals(id),  -- who pushed (§11)
   credential_id bigint REFERENCES credentials(id),           -- NULL for SSH certificates and federated JWTs
   auth_method   text   NOT NULL,                            -- 'token','ssh_key','ssh_cert','oidc_session','federated'
   committed_at  timestamptz NOT NULL DEFAULT now(),
   seq           bigint NOT NULL DEFAULT nextval('ref_log_seq'),  -- event stream order (M5.E1)
   xid           xid8   NOT NULL DEFAULT pg_current_xact_id(),    -- writer's transaction, for the stream's hold-back
+  via           text   NOT NULL DEFAULT 'git',                   -- 'git' (a push) or 'api' (a public API write, M5.W1)
+  idempotency_key text,                                          -- an API write's key, to answer its retry (M5.W1)
   PRIMARY KEY (repo_id, generation)
 );
 
@@ -1069,6 +1071,10 @@ Replication factor is 3 and Q = 2.
 | F33 | Router transaction without (or with the wrong) org context | — | `gitdb.current_org()` raises, or the CAS lock query returns 0 rows: the request fails as an internal error and alerts. It never reads or writes another org's rows, and never reports a false "stale info". | Org fence (§11.7) |
 | F34 | Secret scan exceeds its caps or `secret_scan_budget` | — | `standard`: push accepted, skip audited, reconciler rescans. `restricted`: retryable rejection. | §11.9 |
 | F35 | Compromised node tries to advance another node's `applied_generation` | — | The per-node `replicas` policy matches 0 rows. The node tells this apart from a lost race (its row is still at `from`, and generations only rise), counts it in `gitdb_node_identity_violations_total` and fails the call. Alert on any. A node also refuses to start if `gitdb.session_node()` isn't its `node_id`. | I2, I4 |
+| F36 | Compute node dies after building an API write's objects, before answering (M5.W5) | A scratch quarantine, emptied when the node restarts | The router computes again on another current replica. A write whose file contents were already streamed to it fails retryably instead. | Nothing published: a compute writes only to scratch |
+| F37 | Router fails between an API write's compute and the push path | A scratch quarantine, removed when the call ends | The write fails retryably; no txn was opened. | Nothing committed |
+| F38 | Router dies between an API write's quorum and its CAS | As F4 or F5 | As F4 or F5: the sweeper aborts the txn. The caller's retry with its idempotency key commits as a fresh write. | Nothing committed |
+| F39 | An API write's CAS loses to a concurrent push | Promoted objects no ref names | The write fails with ABORTED on its old target. The objects are unreachable and pruned later. | I3, F5 |
 
 ---
 

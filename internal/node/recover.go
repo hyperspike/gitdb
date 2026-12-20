@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/reflog"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -105,7 +106,7 @@ func (n *Node) rewind(ctx context.Context, repo transport.RepoID, snap Snapshot,
 		if err != nil {
 			return nil, err
 		}
-		for _, u := range ups {
+		for _, u := range reflog.Refs(ups) {
 			if u.Old == "" {
 				delete(refs, u.Name)
 			} else {

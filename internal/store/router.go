@@ -158,7 +158,7 @@ func (s RouterStore) RefLogAfter(ctx context.Context, repo router.Repo, gen tran
 			if err != nil {
 				return err
 			}
-			out = append(out, router.GenerationUpdates{Generation: transport.Generation(g), Updates: u})
+			out = append(out, router.GenerationUpdates{Generation: transport.Generation(g), Updates: reflog.Refs(u)})
 		}
 		return rows.Err()
 	})
@@ -335,9 +335,19 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			int64(req.Repo.ID), req.Repo.Org, gen, uuidString(req.Tx), updates, req.Principal.ID, cred, req.Principal.Method); err != nil {
+		via := req.Via
+		if via == "" {
+			via = "git"
+		}
+		var key *string
+		if req.IdempotencyKey != "" {
+			key = &req.IdempotencyKey
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method,
+				via, idempotency_key)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			int64(req.Repo.ID), req.Repo.Org, gen, uuidString(req.Tx), updates, req.Principal.ID, cred, req.Principal.Method,
+			via, key); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE txns SET state = 'committed', commit_generation = $2, finished_at = now()

@@ -23,10 +23,50 @@ import (
 	"time"
 
 	"github.com/anishathalye/porcupine"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
+	gitv1 "github.com/hyperspike/gitdb/internal/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/testcluster"
 )
+
+// apiOutcome classifies a public API write's result (M5.W5). UNAVAILABLE may come after the
+// commit point (a router lost mid-write), so it is Unknown; refusals before any CAS are
+// Failed.
+func apiOutcome(err error) Outcome {
+	switch status.Code(err) {
+	case codes.OK:
+		return Applied
+	case codes.Aborted:
+		return Rejected
+	case codes.NotFound, codes.PermissionDenied, codes.FailedPrecondition, codes.InvalidArgument:
+		return Failed
+	}
+	return Unknown
+}
+
+// apiMove picks an UpdateRefs for ref: to the value another ref has in view (so the target
+// is a commit the repo has), or a delete. ok is false when view offers no such target.
+func apiMove(rng *rand.Rand, view Refs, ref string) (Command, bool) {
+	old := view[ref]
+	if old != "" && rng.IntN(5) == 0 {
+		return Command{Ref: ref, Old: old}, true
+	}
+	var targets []string
+	for _, v := range view {
+		if v != old {
+			targets = append(targets, v)
+		}
+	}
+	if len(targets) == 0 {
+		return Command{}, false
+	}
+	slices.Sort(targets)
+	return Command{Ref: ref, Old: old, New: targets[rng.IntN(len(targets))]}, true
+}
 
 // EnvInt reads a positive integer from the environment, or def.
 func EnvInt(name string, def int) int {
@@ -159,6 +199,10 @@ func Run(t testing.TB, c *testcluster.Cluster, o Options) map[string]int {
 		urls = append(urls, path)
 	}
 	tok := c.Token(o.Org+"-writer", o.Org, "write")
+	var apis []grpc.ClientConnInterface
+	for r := range 2 {
+		apis = append(apis, c.APIConn(r))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	var deadline time.Time
@@ -221,6 +265,32 @@ func Run(t testing.TB, c *testcluster.Cluster, o Options) map[string]int {
 					cl.view[repo] = refs
 					record(porcupine.Operation{ClientId: cl.id, Call: call, Return: ret, Input: Input{Repo: repo}, Output: Output{Refs: refs}}, "read")
 					continue
+				}
+				// One in four writes goes through the public API instead of git: an
+				// UpdateRefs CAS on the same refs, in the same history.
+				if cl.rng.IntN(4) == 0 {
+					ref := fmt.Sprintf("refs/heads/b%d", cl.rng.IntN(refsPerRepo))
+					if cmd, ok := apiMove(cl.rng, cl.view[repo], ref); ok {
+						actx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tok)
+						call := time.Since(start).Nanoseconds()
+						_, err := gitv1.NewRefServiceClient(apis[cl.rng.IntN(len(apis))]).UpdateRefs(actx, &gitv1.UpdateRefsRequest{
+							Header:  &gitv1.WriteHeader{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: repo}}},
+							Changes: []*gitv1.RefChange{{Name: cmd.Ref, OldTarget: cmd.Old, NewTarget: cmd.New}}})
+						ret := time.Since(start).Nanoseconds()
+						outcome := apiOutcome(err)
+						if outcome == Failed && nemesis == nil && status.Code(err) != codes.NotFound {
+							t.Errorf("client %d UpdateRefs: %v", cl.id, err)
+							return
+						}
+						record(porcupine.Operation{ClientId: cl.id, Call: call, Return: ret, Input: Input{Repo: repo, Commands: []Command{cmd}},
+							Output: Output{Outcome: outcome}}, "api-"+outcome.String())
+						if outcome == Applied {
+							cl.view[repo] = apply(cl.view[repo], []Command{cmd})
+						} else {
+							delete(cl.view, repo)
+						}
+						continue
+					}
 				}
 				// A push of one ref, or an atomic push of two, leased on this client's view.
 				n := 1

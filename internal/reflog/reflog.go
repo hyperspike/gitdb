@@ -11,10 +11,31 @@ import (
 
 // Update is one ref change. Old and New are lowercase hex object ids; an empty string means
 // the ref is absent (a create has no Old, a delete no New).
+//
+// A HEAD change (SetHead, M5.W2) is the update named HEAD: Head is the full ref HEAD points
+// to from this generation on, and Old and New are empty. It is alone in its generation.
 type Update struct {
 	Name string `json:"name"`
 	Old  string `json:"old,omitempty"`
 	New  string `json:"new,omitempty"`
+	Head string `json:"head,omitempty"`
+}
+
+// HeadName is the name of a HEAD change's Update.
+const HeadName = "HEAD"
+
+// IsHead reports whether u changes HEAD rather than a ref.
+func (u Update) IsHead() bool { return u.Name == HeadName }
+
+// Refs returns the updates that change refs, leaving out a HEAD change.
+func Refs(us []Update) []Update {
+	out := us[:0:0]
+	for _, u := range us {
+		if !u.IsHead() {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // FromRaw builds an Update from raw object ids, where nil or all-zero means absent.
@@ -41,6 +62,15 @@ func Decode(b []byte) ([]Update, error) {
 		return nil, fmt.Errorf("reflog: %w", err)
 	}
 	for _, x := range u {
+		if x.IsHead() {
+			if x.Old != "" || x.New != "" || !strings.HasPrefix(x.Head, "refs/heads/") {
+				return nil, fmt.Errorf("reflog: bad HEAD change %+v", x)
+			}
+			continue
+		}
+		if x.Head != "" {
+			return nil, fmt.Errorf("reflog: %s has a head", x.Name)
+		}
 		for _, id := range []string{x.Old, x.New} {
 			if id == "" {
 				continue

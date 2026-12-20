@@ -85,7 +85,7 @@ func (s ReconcilerStore) RefsAt(ctx context.Context, repo transport.RepoID, gen 
 		if err != nil {
 			return nil, err
 		}
-		for _, u := range ups {
+		for _, u := range reflog.Refs(ups) {
 			if u.New == "" {
 				delete(refs, u.Name)
 			} else {

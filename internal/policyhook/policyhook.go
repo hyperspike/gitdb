@@ -30,6 +30,8 @@ type Push struct {
 	PushOptions  []string
 	PusherID     int64
 	ObjectFormat string
+	// Via is "git" or "api" (M5.W1); AuthMethod is how the pusher authenticated.
+	Via, AuthMethod string
 }
 
 // Update is one ref update, with hex object ids; Old is empty for a create, New for a delete.
@@ -103,7 +105,7 @@ func (c *Client) Check(ctx context.Context, push Push, src Source) ([]Rejection,
 		return nil, fmt.Errorf("policyhook: %w", err)
 	}
 	p := &hookv1.Push{RepoId: push.RepoID, RepoPath: push.RepoPath, PushOptions: push.PushOptions,
-		PusherId: push.PusherID, ObjectFormat: push.ObjectFormat}
+		PusherId: push.PusherID, ObjectFormat: push.ObjectFormat, Via: push.Via, AuthMethod: push.AuthMethod}
 	for _, u := range push.Updates {
 		p.Updates = append(p.Updates, &hookv1.RefUpdate{RefName: u.Ref, OldOid: u.Old, NewOid: u.New})
 	}

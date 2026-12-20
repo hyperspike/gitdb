@@ -73,6 +73,11 @@ func anyRejected(cmds []*command) bool {
 type pushResult struct {
 	unpack string // "" for ok
 	cmds   []*command
+	// gen is the generation committed, 0 if none.
+	gen transport.Generation
+	// reason is why an atomic push failed: the first command's own result, before every
+	// command was told msgAtomic. The API maps it to a status code.
+	reason string
 }
 
 // progress writes side-band progress lines unless the client asked for quiet.
@@ -107,6 +112,9 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	}
 	failAtomic := func() pushResult {
 		for _, c := range res.cmds {
+			if res.reason == "" && c.Result != "" && c.Result != msgAtomic {
+				res.reason = c.Result
+			}
 			c.Result = msgAtomic
 		}
 		return res
@@ -267,7 +275,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	// Step 5: policy hooks on the first prepared replica, one retry on another.
 	hctx, hooks := tracer.Start(ctx, "push.hooks")
 	hres, ok := r.runHooks(hctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
-		ProtectionLevel: repo.ProtectionLevel, PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path}, prepared)
+		ProtectionLevel: repo.ProtectionLevel, PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path,
+		Via: req.Via, AuthMethod: p.Method}, prepared)
 	hooks.SetAttributes(attribute.Int("gitdb.rejections", len(hres.Rejections)))
 	hooks.End()
 	if !ok {
@@ -294,6 +303,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 			for _, c := range res.cmds {
 				if c.Result == "" {
 					c.Result = msgAtomic
+				} else if res.reason == "" {
+					res.reason = c.Result
 				}
 			}
 			return res
@@ -363,7 +374,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforeCommit)); err != nil {
 		return failAll(msgRetry)
 	}
-	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic, Secrets: secrets}
+	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic, Secrets: secrets, Via: req.Via, IdempotencyKey: req.IdempotencyKey}
 	for _, c := range live {
 		creq.Commands = append(creq.Commands, CommitCommand{Name: c.Name, Old: nilIfZero(c.Old), New: nilIfZero(c.New)})
 	}
@@ -395,6 +406,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		return failAll(msgInternal)
 	}
 	committed = true // from here the txn row is final; promoted objects stay either way
+	res.gen = cres.Generation
 	for i, c := range live {
 		if cres.Stale[i] {
 			c.Result = msgStale

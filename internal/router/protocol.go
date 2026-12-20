@@ -71,6 +71,10 @@ type pushRequest struct {
 	Caps     pktline.Capabilities
 	Options  []string
 	Pack     io.Reader
+	// Via is "git" for receive-pack, "api" for a public API write (M5.W1), which also may
+	// carry an idempotency key.
+	Via            string
+	IdempotencyKey string
 }
 
 var errProtocol = errors.New("protocol error")

@@ -547,7 +547,10 @@ type RunHooksRequest struct {
 	// The pusher's principal id.
 	Pusher int64 `protobuf:"varint,8,opt,name=pusher,proto3" json:"pusher,omitempty"`
 	// "org/name", for custom hooks.
-	RepoPath      string `protobuf:"bytes,9,opt,name=repo_path,json=repoPath,proto3" json:"repo_path,omitempty"`
+	RepoPath string `protobuf:"bytes,9,opt,name=repo_path,json=repoPath,proto3" json:"repo_path,omitempty"`
+	// "git" or "api" (M5.W1), and how the pusher authenticated, for custom hooks.
+	Via           string `protobuf:"bytes,10,opt,name=via,proto3" json:"via,omitempty"`
+	AuthMethod    string `protobuf:"bytes,11,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -641,6 +644,20 @@ func (x *RunHooksRequest) GetPusher() int64 {
 func (x *RunHooksRequest) GetRepoPath() string {
 	if x != nil {
 		return x.RepoPath
+	}
+	return ""
+}
+
+func (x *RunHooksRequest) GetVia() string {
+	if x != nil {
+		return x.Via
+	}
+	return ""
+}
+
+func (x *RunHooksRequest) GetAuthMethod() string {
+	if x != nil {
+		return x.AuthMethod
 	}
 	return ""
 }
@@ -2054,7 +2071,7 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\x11target_generation\x18\x02 \x01(\x03R\x10targetGeneration\x12!\n" +
 	"\fsibling_hint\x18\x03 \x01(\tR\vsiblingHint\"=\n" +
 	"\fHealResponse\x12-\n" +
-	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\xd8\x02\n" +
+	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\x8b\x03\n" +
 	"\x0fRunHooksRequest\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x12\n" +
 	"\x04txid\x18\x02 \x01(\fR\x04txid\x125\n" +
@@ -2066,7 +2083,11 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"known_tips\x18\x06 \x03(\fR\tknownTips\x12!\n" +
 	"\fpush_options\x18\a \x03(\tR\vpushOptions\x12\x16\n" +
 	"\x06pusher\x18\b \x01(\x03R\x06pusher\x12\x1b\n" +
-	"\trepo_path\x18\t \x01(\tR\brepoPath\"\xce\x01\n" +
+	"\trepo_path\x18\t \x01(\tR\brepoPath\x12\x10\n" +
+	"\x03via\x18\n" +
+	" \x01(\tR\x03via\x12\x1f\n" +
+	"\vauth_method\x18\v \x01(\tR\n" +
+	"authMethod\"\xce\x01\n" +
 	"\x10RunHooksResponse\x12<\n" +
 	"\n" +
 	"rejections\x18\x01 \x03(\v2\x1c.gitdb.node.v1.HookRejectionR\n" +

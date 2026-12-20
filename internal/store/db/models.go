@@ -167,17 +167,19 @@ type Ref struct {
 }
 
 type RefLog struct {
-	RepoID       int64
-	OrgID        int64
-	Generation   int64
-	Txid         pgtype.UUID
-	Updates      []byte
-	PrincipalID  int64
-	CredentialID *int64
-	AuthMethod   string
-	CommittedAt  pgtype.Timestamptz
-	Seq          int64
-	Xid          pgtype.Uint64
+	RepoID         int64
+	OrgID          int64
+	Generation     int64
+	Txid           pgtype.UUID
+	Updates        []byte
+	PrincipalID    int64
+	CredentialID   *int64
+	AuthMethod     string
+	CommittedAt    pgtype.Timestamptz
+	Seq            int64
+	Xid            pgtype.Uint64
+	Via            string
+	IdempotencyKey *string
 }
 
 type RefRule struct {

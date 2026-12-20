@@ -23,6 +23,7 @@ const (
 	RepositoryService_ObjectFormat_FullMethodName = "/gitdb.git.v1.RepositoryService/ObjectFormat"
 	RepositoryService_Size_FullMethodName         = "/gitdb.git.v1.RepositoryService/Size"
 	RepositoryService_Languages_FullMethodName    = "/gitdb.git.v1.RepositoryService/Languages"
+	RepositoryService_SetHead_FullMethodName      = "/gitdb.git.v1.RepositoryService/SetHead"
 )
 
 // RepositoryServiceClient is the client API for RepositoryService service.
@@ -30,12 +31,17 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // RepositoryService describes a repo. Exists and ObjectFormat come from PostgreSQL; Size and
-// Languages from a replica.
+// Languages from a replica. SetHead is a write (write.proto).
 type RepositoryServiceClient interface {
 	Exists(ctx context.Context, in *ExistsRequest, opts ...grpc.CallOption) (*ExistsResponse, error)
 	ObjectFormat(ctx context.Context, in *ObjectFormatRequest, opts ...grpc.CallOption) (*ObjectFormatResponse, error)
 	Size(ctx context.Context, in *SizeRequest, opts ...grpc.CallOption) (*SizeResponse, error)
 	Languages(ctx context.Context, in *LanguagesRequest, opts ...grpc.CallOption) (*LanguagesResponse, error)
+	// SetHead changes the default branch (M5.W2). HEAD is part of the repo's state in
+	// PostgreSQL: the change commits a generation of its own, which replicas apply like a ref
+	// update, so clones and FindDefaultBranch see it at that generation. It needs the admin
+	// role. The branch must exist.
+	SetHead(ctx context.Context, in *SetHeadRequest, opts ...grpc.CallOption) (*SetHeadResponse, error)
 }
 
 type repositoryServiceClient struct {
@@ -86,17 +92,32 @@ func (c *repositoryServiceClient) Languages(ctx context.Context, in *LanguagesRe
 	return out, nil
 }
 
+func (c *repositoryServiceClient) SetHead(ctx context.Context, in *SetHeadRequest, opts ...grpc.CallOption) (*SetHeadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetHeadResponse)
+	err := c.cc.Invoke(ctx, RepositoryService_SetHead_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RepositoryServiceServer is the server API for RepositoryService service.
 // All implementations must embed UnimplementedRepositoryServiceServer
 // for forward compatibility.
 //
 // RepositoryService describes a repo. Exists and ObjectFormat come from PostgreSQL; Size and
-// Languages from a replica.
+// Languages from a replica. SetHead is a write (write.proto).
 type RepositoryServiceServer interface {
 	Exists(context.Context, *ExistsRequest) (*ExistsResponse, error)
 	ObjectFormat(context.Context, *ObjectFormatRequest) (*ObjectFormatResponse, error)
 	Size(context.Context, *SizeRequest) (*SizeResponse, error)
 	Languages(context.Context, *LanguagesRequest) (*LanguagesResponse, error)
+	// SetHead changes the default branch (M5.W2). HEAD is part of the repo's state in
+	// PostgreSQL: the change commits a generation of its own, which replicas apply like a ref
+	// update, so clones and FindDefaultBranch see it at that generation. It needs the admin
+	// role. The branch must exist.
+	SetHead(context.Context, *SetHeadRequest) (*SetHeadResponse, error)
 	mustEmbedUnimplementedRepositoryServiceServer()
 }
 
@@ -118,6 +139,9 @@ func (UnimplementedRepositoryServiceServer) Size(context.Context, *SizeRequest) 
 }
 func (UnimplementedRepositoryServiceServer) Languages(context.Context, *LanguagesRequest) (*LanguagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Languages not implemented")
+}
+func (UnimplementedRepositoryServiceServer) SetHead(context.Context, *SetHeadRequest) (*SetHeadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetHead not implemented")
 }
 func (UnimplementedRepositoryServiceServer) mustEmbedUnimplementedRepositoryServiceServer() {}
 func (UnimplementedRepositoryServiceServer) testEmbeddedByValue()                           {}
@@ -212,6 +236,24 @@ func _RepositoryService_Languages_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RepositoryService_SetHead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetHeadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RepositoryServiceServer).SetHead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RepositoryService_SetHead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RepositoryServiceServer).SetHead(ctx, req.(*SetHeadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RepositoryService_ServiceDesc is the grpc.ServiceDesc for RepositoryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -234,6 +276,10 @@ var RepositoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Languages",
 			Handler:    _RepositoryService_Languages_Handler,
+		},
+		{
+			MethodName: "SetHead",
+			Handler:    _RepositoryService_SetHead_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

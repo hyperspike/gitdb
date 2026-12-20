@@ -24,20 +24,27 @@ const (
 	RefService_FindTag_FullMethodName           = "/gitdb.git.v1.RefService/FindTag"
 	RefService_FindDefaultBranch_FullMethodName = "/gitdb.git.v1.RefService/FindDefaultBranch"
 	RefService_RefExists_FullMethodName         = "/gitdb.git.v1.RefService/RefExists"
+	RefService_UpdateRefs_FullMethodName        = "/gitdb.git.v1.RefService/UpdateRefs"
 )
 
 // RefServiceClient is the client API for RefService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// RefService reads refs. The router serves it from PostgreSQL, the source of truth for refs
-// (design §4), so it needs no replica; the generation is the one the refs were read at.
+// RefService reads and writes refs. The router serves the reads from PostgreSQL, the source of
+// truth for refs (design §4), so they need no replica; the generation is the one the refs were
+// read at. UpdateRefs is a write (write.proto).
 type RefServiceClient interface {
 	ListRefs(ctx context.Context, in *ListRefsRequest, opts ...grpc.CallOption) (*ListRefsResponse, error)
 	FindBranch(ctx context.Context, in *FindBranchRequest, opts ...grpc.CallOption) (*FindBranchResponse, error)
 	FindTag(ctx context.Context, in *FindTagRequest, opts ...grpc.CallOption) (*FindTagResponse, error)
 	FindDefaultBranch(ctx context.Context, in *FindDefaultBranchRequest, opts ...grpc.CallOption) (*FindDefaultBranchResponse, error)
 	RefExists(ctx context.Context, in *RefExistsRequest, opts ...grpc.CallOption) (*RefExistsResponse, error)
+	// UpdateRefs compares and swaps refs, all or none: creating, moving and deleting branches
+	// and tags, to objects the repo already has (M5.W2). A new target must be a commit or tag
+	// some ref reaches. It runs the same checks as a push: ref rules, the force-push check,
+	// PolicyHook.
+	UpdateRefs(ctx context.Context, in *UpdateRefsRequest, opts ...grpc.CallOption) (*UpdateRefsResponse, error)
 }
 
 type refServiceClient struct {
@@ -98,18 +105,34 @@ func (c *refServiceClient) RefExists(ctx context.Context, in *RefExistsRequest, 
 	return out, nil
 }
 
+func (c *refServiceClient) UpdateRefs(ctx context.Context, in *UpdateRefsRequest, opts ...grpc.CallOption) (*UpdateRefsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateRefsResponse)
+	err := c.cc.Invoke(ctx, RefService_UpdateRefs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RefServiceServer is the server API for RefService service.
 // All implementations must embed UnimplementedRefServiceServer
 // for forward compatibility.
 //
-// RefService reads refs. The router serves it from PostgreSQL, the source of truth for refs
-// (design §4), so it needs no replica; the generation is the one the refs were read at.
+// RefService reads and writes refs. The router serves the reads from PostgreSQL, the source of
+// truth for refs (design §4), so they need no replica; the generation is the one the refs were
+// read at. UpdateRefs is a write (write.proto).
 type RefServiceServer interface {
 	ListRefs(context.Context, *ListRefsRequest) (*ListRefsResponse, error)
 	FindBranch(context.Context, *FindBranchRequest) (*FindBranchResponse, error)
 	FindTag(context.Context, *FindTagRequest) (*FindTagResponse, error)
 	FindDefaultBranch(context.Context, *FindDefaultBranchRequest) (*FindDefaultBranchResponse, error)
 	RefExists(context.Context, *RefExistsRequest) (*RefExistsResponse, error)
+	// UpdateRefs compares and swaps refs, all or none: creating, moving and deleting branches
+	// and tags, to objects the repo already has (M5.W2). A new target must be a commit or tag
+	// some ref reaches. It runs the same checks as a push: ref rules, the force-push check,
+	// PolicyHook.
+	UpdateRefs(context.Context, *UpdateRefsRequest) (*UpdateRefsResponse, error)
 	mustEmbedUnimplementedRefServiceServer()
 }
 
@@ -134,6 +157,9 @@ func (UnimplementedRefServiceServer) FindDefaultBranch(context.Context, *FindDef
 }
 func (UnimplementedRefServiceServer) RefExists(context.Context, *RefExistsRequest) (*RefExistsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RefExists not implemented")
+}
+func (UnimplementedRefServiceServer) UpdateRefs(context.Context, *UpdateRefsRequest) (*UpdateRefsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateRefs not implemented")
 }
 func (UnimplementedRefServiceServer) mustEmbedUnimplementedRefServiceServer() {}
 func (UnimplementedRefServiceServer) testEmbeddedByValue()                    {}
@@ -246,6 +272,24 @@ func _RefService_RefExists_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RefService_UpdateRefs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateRefsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RefServiceServer).UpdateRefs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RefService_UpdateRefs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RefServiceServer).UpdateRefs(ctx, req.(*UpdateRefsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RefService_ServiceDesc is the grpc.ServiceDesc for RefService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -272,6 +316,10 @@ var RefService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RefExists",
 			Handler:    _RefService_RefExists_Handler,
+		},
+		{
+			MethodName: "UpdateRefs",
+			Handler:    _RefService_UpdateRefs_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+
+// ConflictService tells whether two revisions merge and, when not, how they conflict
+// (M5.W4). It is a read: merge-tree computes in memory and writes nothing.
+service ConflictService {
+  rpc CheckMergeable(CheckMergeableRequest) returns (CheckMergeableResponse);
+  rpc ListConflicts(ListConflictsRequest) returns (ListConflictsResponse);
+}
+
+message CheckMergeableRequest {
+  ReadHeader header = 1;
+  // target and source are revisions.
+  string target = 2;
+  string source = 3;
+}
+
+message CheckMergeableResponse {
+  ResponseHeader header = 1;
+  bool mergeable = 2;
+  // tree_id is the merged tree when mergeable.
+  string tree_id = 3;
+  int32 conflicted_paths = 4;
+}
+
+message ListConflictsRequest {
+  ReadHeader header = 1;
+  string target = 2;
+  string source = 3;
+}
+
+message ListConflictsResponse {
+  ResponseHeader header = 1;
+  string merge_base = 2;
+  repeated Conflict conflicts = 3;
+}
+
+// Conflict is one conflicted path.
+message Conflict {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    // TYPE_CONTENT: both sides changed the same lines.
+    TYPE_CONTENT = 1;
+    // TYPE_MODIFY_DELETE: one side changed it, the other deleted it.
+    TYPE_MODIFY_DELETE = 2;
+    // TYPE_ADD_ADD: both sides added it, differently.
+    TYPE_ADD_ADD = 3;
+    // TYPE_RENAME: a rename conflict (rename/delete, rename/rename...).
+    TYPE_RENAME = 4;
+    // TYPE_FILE_DIRECTORY: a file on one side, a directory on the other.
+    TYPE_FILE_DIRECTORY = 5;
+    // TYPE_BINARY: both sides changed a binary file.
+    TYPE_BINARY = 6;
+    // TYPE_OTHER: anything else git reports (mode, submodule...); see message.
+    TYPE_OTHER = 7;
+  }
+  bytes path = 1;
+  Type type = 2;
+  // The three sides: an empty id is a side without the path.
+  ConflictSide base = 3;
+  ConflictSide ours = 4;
+  ConflictSide theirs = 5;
+  // message is git's own explanation.
+  bytes message = 6;
+  // hunks are the conflicting regions of a content conflict, at most 100.
+  repeated ConflictHunk hunks = 7;
+}
+
+message ConflictSide {
+  string id = 1;
+  int32 mode = 2;
+}
+
+// ConflictHunk is one region both sides changed.
+message ConflictHunk {
+  // start_line is where the region starts in ours (1-based).
+  int32 start_line = 1;
+  repeated bytes ours = 2;
+  repeated bytes theirs = 3;
+}
