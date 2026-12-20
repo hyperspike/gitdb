@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,7 +63,36 @@ func TestStart(t *testing.T) {
 
 			// Acting for a user: alice may write, bob may only read.
 			g.CreateUser(t, "alice", "acme", "write")
-			g.CreateUser(t, "bob", "acme", "read")
+			bobTok := g.CreateUser(t, "bob", "acme", "read")
+
+			// A user sync can recover an id: GET /api/v1/users/{name}, site admins only.
+			getUser := func(token, name string) (int, map[string]any) {
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, g.AdminURL+"/api/v1/users/"+name, nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				var v map[string]any
+				_ = json.NewDecoder(resp.Body).Decode(&v)
+				return resp.StatusCode, v
+			}
+			if code, v := getUser(g.ForgeToken, "alice"); code != http.StatusOK || int64(v["id"].(float64)) != g.PrincipalID(t, "alice") || v["name"] != "alice" {
+				t.Fatalf("GET alice: %d %v", code, v)
+			}
+			if code, _ := getUser(g.ForgeToken, "nobody"); code != http.StatusNotFound {
+				t.Fatalf("GET nobody: %d", code)
+			}
+			if code, _ := getUser(g.ForgeToken, "forge"); code != http.StatusNotFound { // an org, not a user
+				t.Fatalf("GET an org's name: %d", code)
+			}
+			if code, _ := getUser(bobTok, "alice"); code != http.StatusForbidden {
+				t.Fatalf("GET by a non-admin: %d", code)
+			}
+			if out := g.Admin(t, "user", "get", "bob"); !strings.Contains(out, `"bob"`) {
+				t.Fatalf("gitdb user get: %s", out)
+			}
 			write := func(user, ref string) error {
 				_, err := forge.Ref.UpdateRefs(client.ActingFor(ctx, user), &gitv1.UpdateRefsRequest{
 					Header:  &gitv1.WriteHeader{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}},

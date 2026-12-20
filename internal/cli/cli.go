@@ -48,6 +48,7 @@ const usage = `usage: gitdb <command> [args]
   repo protection set <org>/<name> <level>    raise, or ask to lower (a second admin confirms); alias: repo protect
   org protection-default set <org> <level>    the level new repos start at
   user create <login> [--site-admin]
+  user get <login>
   service-account create <org> <name>
   service-account act-as <org> <name> on|off   (site admin; M5.A3)
   token create [--for <principal>] [--expires 90d] [--repo <id>]... [--max-role read|write|admin]
@@ -388,6 +389,11 @@ func Run(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/users", map[string]any{"name": fs.Arg(0), "site_admin": *admin}))
+	case "user get":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/users/"+url.PathEscape(args[0]), nil))
 	case "service-account create":
 		if len(args) != 2 {
 			return ErrUsage

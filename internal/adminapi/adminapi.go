@@ -84,6 +84,8 @@ type Store interface {
 	CreateOrg(ctx context.Context, actor *auth.Principal, name, level string) (int64, error)
 	PrincipalID(ctx context.Context, actor *auth.Principal, name string) (int64, error)
 	CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (int64, error)
+	// GetUser returns the user with this login; ErrNotFound when there is none. Site admins.
+	GetUser(ctx context.Context, actor *auth.Principal, name string) (User, error)
 	CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error)
 	// SetActAs lets service account name (org/name) act for users on the public API, or stops
 	// it (M5.A3). Site admins only.
@@ -181,6 +183,7 @@ func New(cfg Config) *API {
 	h("GET /api/v1/orgs", a.listOrgs)
 	h("POST /api/v1/orgs", a.createOrg)
 	h("POST /api/v1/users", a.createUser)
+	h("GET /api/v1/users/{name}", a.getUser)
 	h("POST /api/v1/tokens", a.createToken)
 	h("DELETE /api/v1/tokens/{id}", a.revokeToken)
 	h("POST /api/v1/ssh-keys", a.addSSHKey)
@@ -403,6 +406,18 @@ func (a *API) createUser(r *request) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"id": id, "name": in.Name}, nil
+}
+
+// User is a user as GET /api/v1/users/{name} shows it.
+type User struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	SiteAdmin bool   `json:"site_admin,omitempty"`
+	Disabled  bool   `json:"disabled,omitempty"`
+}
+
+func (a *API) getUser(r *request) (any, error) {
+	return a.cfg.Store.GetUser(r.ctx, r.actor, r.PathValue("name"))
 }
 
 func (a *API) createServiceAccount(r *request) (any, error) {

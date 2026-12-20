@@ -354,6 +354,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - **Scope.** The `gitdb_scope` claim carries a credential-shaped scope (`repos`, `max_role`, `ref_patterns`), applied as a trust policy's is (`Principal.CapScope`, the ref-pattern check, and the commit-time re-check). An unknown key or role refuses the token.
 - **Workloads.** SPIFFE JWT-SVIDs for the forge's service identity, its bots and its agents go through trust policies on the same issuer, as in M3. A token that would be both a linked user and a service account is refused as ambiguous.
 - **Revocation.** `oidc_identities` joins the authz NOTIFY tables, so unlinking cuts a user's tokens off on every router at once. Disabling the issuer or the user did so already.
+- **User lookup** (2026-12-20, for the forge's user sync): `GET /api/v1/users/{name}` (`gitdb user get`) returns `{id, name, site_admin, disabled}` for site admins, through `gitdb.admin_get_user` (migration 0033). An erased user, or a name that isn't a user, is 404. A sync whose `POST /api/v1/users` succeeded but whose write of the id failed can recover the id this way.
 - **Not built:** mTLS client certificates as the forge's identity. A JWT-SVID covers the same need through existing code, so certificates wait until a deployment can't use JWTs.
 - **Test.** `TestUserTokens` (unit) covers mapping, scope parsing, ambiguity and an ordinary issuer ignoring links. `TestIssuerTokens` (testcluster) covers:
   - an org-owned user-token issuer refused;

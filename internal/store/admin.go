@@ -108,6 +108,14 @@ func (s AdminStore) CreateUser(ctx context.Context, actor *auth.Principal, name 
 	return s.scalar(ctx, `SELECT gitdb.admin_create_user($1, $2, $3, $4)`, actor.ID, cred(actor), name, siteAdmin)
 }
 
+// GetUser implements adminapi.Store.
+func (s AdminStore) GetUser(ctx context.Context, actor *auth.Principal, name string) (adminapi.User, error) {
+	var u adminapi.User
+	err := s.Pool.QueryRow(ctx, `SELECT id, name, site_admin, disabled FROM gitdb.admin_get_user($1, $2, $3)`,
+		actor.ID, cred(actor), name).Scan(&u.ID, &u.Name, &u.SiteAdmin, &u.Disabled)
+	return u, adminErr(err)
+}
+
 // CreateServiceAccount implements adminapi.Store.
 func (s AdminStore) CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error) {
 	return s.scalar(ctx, `SELECT gitdb.admin_create_service_account($1, $2, $3, $4)`, actor.ID, cred(actor), org, name)
