@@ -16,6 +16,7 @@ type AuditLog struct {
 	CredentialID *int64
 	Action       string
 	Target       []byte
+	ActingForID  *int64
 }
 
 type Backup struct {
@@ -34,6 +35,7 @@ type Backup struct {
 	CreatedAt      pgtype.Timestamptz
 	Tips           [][]byte
 	KekRef         string
+	AadOrgID       *int64
 }
 
 type BackupJob struct {
@@ -157,6 +159,7 @@ type Principal struct {
 	DisabledAt  pgtype.Timestamptz
 	ErasedAt    pgtype.Timestamptz
 	CreatedAt   pgtype.Timestamptz
+	ActAs       bool
 }
 
 type Ref struct {
@@ -167,19 +170,20 @@ type Ref struct {
 }
 
 type RefLog struct {
-	RepoID         int64
-	OrgID          int64
-	Generation     int64
-	Txid           pgtype.UUID
-	Updates        []byte
-	PrincipalID    int64
-	CredentialID   *int64
-	AuthMethod     string
-	CommittedAt    pgtype.Timestamptz
-	Seq            int64
-	Xid            pgtype.Uint64
-	Via            string
-	IdempotencyKey *string
+	RepoID               int64
+	OrgID                int64
+	Generation           int64
+	Txid                 pgtype.UUID
+	Updates              []byte
+	PrincipalID          int64
+	CredentialID         *int64
+	AuthMethod           string
+	CommittedAt          pgtype.Timestamptz
+	Seq                  int64
+	Xid                  pgtype.Uint64
+	Via                  string
+	IdempotencyKey       *string
+	ActingForPrincipalID *int64
 }
 
 type RefRule struct {
@@ -225,6 +229,30 @@ type Repo struct {
 	DeletedAt          pgtype.Timestamptz
 	ForkedFrom         *int64
 	WriteQuorum        *int16
+}
+
+type RepoRedirect struct {
+	Path      string
+	OrgID     int64
+	RepoID    int64
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+type RepoTransfer struct {
+	RepoID      int64
+	FromOrgID   int64
+	ToOrgID     int64
+	ToPath      string
+	WasReadOnly bool
+	OfferedBy   int64
+	OfferedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+	AcceptedBy  *int64
+	AcceptedAt  pgtype.Timestamptz
+	Attempts    int32
+	RetryAt     pgtype.Timestamptz
+	LastError   *string
 }
 
 type RestoreJob struct {
