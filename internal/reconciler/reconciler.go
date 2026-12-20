@@ -59,6 +59,7 @@ type Store interface {
 	BackupStore
 	RestoreStore
 	ErasureStore
+	TransferStore
 	StatusStore
 }
 
@@ -180,6 +181,7 @@ type metrics struct {
 	backupAge     prometheus.Gauge
 	backupOverdue prometheus.Gauge
 	kekRotations  prometheus.Counter
+	transfers     *prometheus.CounterVec
 	restores      *prometheus.CounterVec
 	restoreTests  *prometheus.CounterVec
 	erasures      *prometheus.CounterVec
@@ -267,12 +269,14 @@ func New(cfg Config) *Reconciler {
 			Help: "Backup bundles deleted past backup_retention (design §11.10)."}),
 		swept: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backup_orphans_deleted_total",
 			Help: "Objects of backups that died before their manifest or row, deleted by the sweep (F17)."}),
+		transfers: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_repo_transfers_total",
+			Help: "Accepted repo transfers between orgs the reconciler carried out, by result (M5.M1)."}, []string{"result"}),
 		erasures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_org_erasures_total",
 			Help: "Org erasure passes, by result; an erasure retries until every step is done (design §11.10)."}, []string{"result"}),
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed, m.moved,
 		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations,
-		m.restores, m.restoreTests, m.erasures, m.expired, m.swept} {
+		m.restores, m.restoreTests, m.erasures, m.expired, m.swept, m.transfers} {
 		_ = f.Register(c)
 	}
 	m.status = newStatusMetrics()
@@ -313,7 +317,8 @@ func (r *Reconciler) Loops() []Loop {
 		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain},
 		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools},
 		Loop{Name: "erasure", Interval: time.Minute, Run: r.Erasures},
-		Loop{Name: "purge-deleted", Interval: time.Minute, Run: r.PurgeDeleted})
+		Loop{Name: "purge-deleted", Interval: time.Minute, Run: r.PurgeDeleted},
+		Loop{Name: "transfer", Interval: 10 * time.Second, Run: r.Transfers})
 	if r.cfg.OrgKEKs != nil {
 		loops = append(loops, Loop{Name: "backup", Interval: time.Minute, Run: r.Backups},
 			Loop{Name: "rotate-keks", Interval: time.Hour, Run: r.RotateKEKs})

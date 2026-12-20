@@ -31,11 +31,23 @@ type BackupJob struct {
 // Backup is a backups row.
 type Backup struct {
 	Repo       transport.RepoID
-	Org        int64
+	Org        int64 // the owner, whose KEK wraps the DEK
 	Generation transport.Generation
 	Kind       string
 	WrappedDEK []byte
 	KEKVersion int
+	// AADOrg is the org the bundle was written under, when the repo has moved since (M5.M1);
+	// 0 means Org. The bundle's stream is bound to it.
+	AADOrg int64
+}
+
+// AAD is the bundle's associated data: its DEK's wrapping and its stream are bound to it.
+func (b Backup) AAD() []byte {
+	org := b.Org
+	if b.AADOrg != 0 {
+		org = b.AADOrg
+	}
+	return keys.BundleAAD(org, int64(b.Repo), int64(b.Generation), b.Kind)
 }
 
 // BackupStatus is what the RPO metrics read.
@@ -251,7 +263,7 @@ func (r *Reconciler) rotateKEK(ctx context.Context, org int64) error {
 		return err
 	}
 	for _, b := range rows {
-		wrapped, v, err := keys.Rewrap(ctx, kek, b.WrappedDEK, b.KEKVersion, keys.BundleAAD(b.Org, int64(b.Repo), int64(b.Generation), b.Kind))
+		wrapped, v, err := keys.Rewrap(ctx, kek, b.WrappedDEK, b.KEKVersion, b.AAD())
 		if err != nil {
 			return fmt.Errorf("rewrap repo %d generation %d: %w", b.Repo, b.Generation, err)
 		}

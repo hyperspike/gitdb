@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jonboulle/clockwork"
@@ -28,6 +29,7 @@ var (
 	ErrForbidden = errors.New("not allowed")      // 403
 	ErrNotFound  = errors.New("not found")        // 404
 	ErrConflict  = errors.New("already exists")   // 409
+	ErrState     = errors.New("conflict")         // 409: not in a state that allows it
 	ErrInvalid   = errors.New("invalid request")  // 400
 	ErrNoNodes   = errors.New("not enough nodes") // 503
 )
@@ -62,6 +64,19 @@ func (n Node) Placement() placement.Node {
 	return placement.Node{ID: string(n.ID), Zone: n.Zone, Host: n.Host, Free: n.FreeBytes}
 }
 
+// Transfer is a pending move of a repo between orgs (M5.M1).
+type Transfer struct {
+	RepoID     int64      `json:"repo_id"`
+	FromOrg    string     `json:"from_org"`
+	ToOrg      string     `json:"to_org"`
+	FromPath   string     `json:"from_path"`
+	ToPath     string     `json:"to_path"`
+	OfferedAt  time.Time  `json:"offered_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"` // then the reconciler moves it
+	LastError  string     `json:"last_error,omitempty"`
+}
+
 // Store is the API's PostgreSQL side. actor carries the principal and credential of the caller.
 type Store interface {
 	OrgByName(ctx context.Context, name string) (Org, error)
@@ -75,6 +90,13 @@ type Store interface {
 	SetActAs(ctx context.Context, actor *auth.Principal, name string, enabled bool) (int64, error)
 	// RenameRepo renames repo within org to path; the old path redirects for redirect (M5.M1).
 	RenameRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string, redirect time.Duration) error
+	// OfferTransfer offers repo, in org, to the org toPath names, as toPath, for ttl; the repo
+	// is frozen meanwhile. AcceptTransfer accepts it in the receiving org; CancelTransfer
+	// withdraws or declines it from either. ListTransfers lists org's, either way (M5.M1).
+	OfferTransfer(ctx context.Context, actor *auth.Principal, org, repo int64, toPath string, ttl time.Duration) error
+	AcceptTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error
+	CancelTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error
+	ListTransfers(ctx context.Context, actor *auth.Principal, org int64) ([]Transfer, error)
 	CreateToken(ctx context.Context, actor *auth.Principal, principal int64, lookup []byte, expires time.Time, scope json.RawMessage, desc string) (int64, error)
 	RevokeToken(ctx context.Context, actor *auth.Principal, credential int64) error
 	CreateGrant(ctx context.Context, actor *auth.Principal, org, principal int64, repo *int64, role string) (int64, error)
@@ -179,6 +201,10 @@ func New(cfg Config) *API {
 	h("POST /api/v1/orgs/{org}/repos/{repo}/forks", a.createFork)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/detach", a.detachFork)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/rename", a.renameRepo)
+	h("POST /api/v1/orgs/{org}/repos/{repo}/transfer", a.offerTransfer)
+	h("GET /api/v1/orgs/{org}/transfers", a.listTransfers)
+	h("POST /api/v1/orgs/{org}/transfers/{id}/accept", a.acceptTransfer)
+	h("DELETE /api/v1/orgs/{org}/transfers/{id}", a.cancelTransfer)
 	h("PUT /api/v1/orgs/{org}/repos/{repo}/write-quorum", a.setWriteQuorum)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/bypass-approvals", a.createBypassApproval)
 	h("GET /api/v1/orgs/{org}/secret-findings", a.listSecretFindings)
@@ -277,7 +303,7 @@ func statusOf(err error) (int, string) {
 		return http.StatusForbidden, err.Error()
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound, err.Error()
-	case errors.Is(err, ErrConflict):
+	case errors.Is(err, ErrConflict), errors.Is(err, ErrState):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, ErrInvalid):
 		return http.StatusBadRequest, err.Error()
@@ -670,6 +696,91 @@ func (a *API) renameRepo(r *request) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"id": rp.ID, "path": path, "redirect_seconds": in.RedirectSeconds}, nil
+}
+
+// offerTransfer offers a repo to another org (M5.M1): the first of two approvals, by an admin
+// of the repo's org. The repo is read-only until the transfer finishes or is cancelled; the
+// offer lapses after expires_seconds (default 7 days, at most 30).
+func (a *API) offerTransfer(r *request) (any, error) {
+	o, rp, err := a.repo(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		ToOrg          string `json:"to_org"`
+		Name           string `json:"name"` // in the receiving org; default the repo's own
+		ExpiresSeconds int64  `json:"expires_seconds"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Name == "" {
+		in.Name = strings.TrimPrefix(rp.Path, o.Name+"/")
+	}
+	if err := checkName("org", in.ToOrg); err != nil {
+		return nil, err
+	}
+	if err := checkName("repo", in.Name); err != nil {
+		return nil, err
+	}
+	if in.ExpiresSeconds == 0 {
+		in.ExpiresSeconds = 7 * 24 * 3600
+	}
+	if in.ExpiresSeconds < 60 || in.ExpiresSeconds > 30*24*3600 {
+		return nil, bad("expires_seconds must be between a minute and 30 days")
+	}
+	path := in.ToOrg + "/" + in.Name
+	if err := a.cfg.Store.OfferTransfer(r.ctx, r.actor, o.ID, rp.ID, path, time.Duration(in.ExpiresSeconds)*time.Second); err != nil {
+		return nil, err
+	}
+	return map[string]any{"repo_id": rp.ID, "from_path": rp.Path, "to_path": path, "expires_seconds": in.ExpiresSeconds}, nil
+}
+
+func (a *API) transferID(r *request) (Org, int64, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return o, 0, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return o, 0, bad("transfer id: the repo id")
+	}
+	return o, id, nil
+}
+
+func (a *API) listTransfers(r *request) (any, error) {
+	o, err := a.org(r)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := a.cfg.Store.ListTransfers(r.ctx, r.actor, o.ID)
+	if ts == nil {
+		ts = []Transfer{}
+	}
+	return ts, err
+}
+
+// acceptTransfer is the second approval, by an admin of the receiving org. The reconciler then
+// re-wraps the repo's backup keys under this org's KEK and moves it.
+func (a *API) acceptTransfer(r *request) (any, error) {
+	o, id, err := a.transferID(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.cfg.Store.AcceptTransfer(r.ctx, r.actor, o.ID, id); err != nil {
+		return nil, err
+	}
+	return map[string]any{"repo_id": id, "accepted": true}, nil
+}
+
+// cancelTransfer withdraws (the repo's org) or declines (the receiving org) a transfer not yet
+// accepted.
+func (a *API) cancelTransfer(r *request) (any, error) {
+	o, id, err := a.transferID(r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, a.cfg.Store.CancelTransfer(r.ctx, r.actor, o.ID, id)
 }
 
 func (a *API) deleteRepo(r *request) (any, error) {

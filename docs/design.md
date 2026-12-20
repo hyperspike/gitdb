@@ -122,7 +122,7 @@ CREATE TABLE repos (
   protection_level text NOT NULL DEFAULT 'standard'
                  CHECK (protection_level IN ('standard','restricted','regulated')),  -- §11.6
   deleted_at     timestamptz,
-  UNIQUE (id, org_id),                             -- target of the org-fence composite FKs
+  UNIQUE (id, org_id),                             -- target of the org-fence composite FKs (ON UPDATE CASCADE: a transfer, M5.M1)
   CHECK (protection_level = 'standard' OR NOT public_read)
 );
 
@@ -134,6 +134,24 @@ CREATE TABLE repo_redirects (
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
   FOREIGN KEY (repo_id, org_id) REFERENCES repos (id, org_id)
+);
+
+-- A repo offered to another org (M5.M1): frozen until the receiving org's admin accepts and the
+-- reconciler moves it, or the offer is cancelled or expires. Spans two orgs, so not fenced.
+CREATE TABLE repo_transfers (
+  repo_id       bigint PRIMARY KEY REFERENCES repos(id),
+  from_org_id   bigint NOT NULL REFERENCES orgs(id),
+  to_org_id     bigint NOT NULL REFERENCES orgs(id),
+  to_path       text   NOT NULL,
+  was_read_only boolean NOT NULL,
+  offered_by    bigint NOT NULL REFERENCES principals(id),
+  offered_at    timestamptz NOT NULL DEFAULT now(),
+  expires_at    timestamptz NOT NULL,
+  accepted_by   bigint REFERENCES principals(id),
+  accepted_at   timestamptz,
+  attempts      int    NOT NULL DEFAULT 0,
+  retry_at      timestamptz NOT NULL DEFAULT '-infinity',
+  last_error    text
 );
 
 CREATE TABLE refs (
@@ -176,6 +194,7 @@ CREATE TABLE backups (
   bytes            bigint NOT NULL,
   wrapped_dek      bytea  NOT NULL,                -- bundle DEK wrapped by the org KEK (§11.8)
   kek_version      int    NOT NULL,
+  aad_org_id       bigint REFERENCES orgs(id),     -- the org the stream is bound to, once the repo moved (M5.M1)
   cipher           text   NOT NULL DEFAULT 'aes-256-gcm-stream-v1',
   verified_at      timestamptz,                    -- last successful restore test
   created_at       timestamptz NOT NULL DEFAULT now(),
@@ -987,6 +1006,7 @@ LUKS2 covers stolen, returned and decommissioned drives and powered-off nodes. I
 - The KEK is per org, not global, because PG base backups contain the wrapped DEKs. With a global KEK, restoring an old PG backup would reopen every "shredded" bundle.
 - Rotation: `kek_rotation` (default 90d) is longer than backup retention, so at most two KEK versions are ever live. Rotation re-wraps the `backups` rows. Bundle headers keep the old version, which stays decryptable until those bundles expire.
 - Backups are off the hot path: one wrap per bundle and one unwrap per restore, with no DEK caching.
+- A repo moving to another org (M5.M1) keeps its bundles. Each row's DEK is re-wrapped under the receiving org's KEK, and the row records the org its stream's associated data names (`aad_org_id`). Destroying the old org's KEK then leaves the moved repo's backups restorable.
 
 **Crypto library.** Go standard library only: `crypto/aes` and `crypto/cipher` (GCM), `crypto/hmac`, `crypto/sha256`, `crypto/hkdf`. Go's built-in FIPS 140-3 module (`GOFIPS140`) can then produce a FIPS build with no second code path. No XChaCha20 or BLAKE2 anywhere that must run in FIPS mode. The envelope header is GitDB's own (`version ‖ kek_ref ‖ kek_version ‖ wrapped_dek ‖ nonce`). `internal/keys` defines a `KEK` interface (`Wrap`/`Unwrap` with associated data) with three backends: OpenBao/Vault Transit, AWS KMS, and a local file for compose.
 

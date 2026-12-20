@@ -39,6 +39,10 @@ const usage = `usage: gitdb <command> [args]
   repo delete <org>/<name>
   repo fork <org>/<name> [--to <org>] [--name <name>]   fork into a fork network sharing objects
   repo rename <org>/<name> <new-name> [--redirect 30d]   the old name redirects meanwhile (M5.M1)
+  repo transfer <org>/<name> <to-org>[/<new-name>] [--expires 7d]   offer the repo to another org (M5.M1)
+  transfer list <org>                         transfers from or to the org
+  transfer accept <org> <repo-id>             accept an offer as an admin of the receiving org
+  transfer cancel <org> <repo-id>             withdraw an offer, or decline it
   repo detach <org>/<name>                    give a fork its own copy and leave the network
   repo quorum <org>/<name> <n|default>        replicas a push waits for, above write_quorum (F14)
   repo protection set <org>/<name> <level>    raise, or ask to lower (a second admin confirms); alias: repo protect
@@ -295,6 +299,37 @@ func Run(ctx context.Context, args []string, env Env) error {
 		}
 		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+name+"/rename",
 			map[string]any{"name": strings.TrimSuffix(fs.Arg(1), ".git"), "redirect_seconds": int64(d.Seconds())}))
+	case "repo transfer":
+		fs := newFlags("repo transfer")
+		expires := fs.String("expires", "7d", "how long the receiving org has to accept")
+		if err := parse(fs, args, 2); err != nil {
+			return err
+		}
+		org, name, err := splitRepo(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		d, err := parseDays(*expires)
+		if err != nil {
+			return err
+		}
+		to, newName, _ := strings.Cut(fs.Arg(1), "/")
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+org+"/repos/"+name+"/transfer",
+			map[string]any{"to_org": to, "name": strings.TrimSuffix(newName, ".git"), "expires_seconds": int64(d.Seconds())}))
+	case "transfer list":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(args[0])+"/transfers", nil))
+	case "transfer accept", "transfer cancel":
+		if len(args) != 2 {
+			return ErrUsage
+		}
+		path := "/api/v1/orgs/" + url.PathEscape(args[0]) + "/transfers/" + url.PathEscape(args[1])
+		if cmd == "transfer accept" {
+			return c.print(c.call(ctx, http.MethodPost, path+"/accept", nil))
+		}
+		return c.print(c.call(ctx, http.MethodDelete, path, nil))
 	case "repo detach":
 		if len(args) != 1 {
 			return ErrUsage

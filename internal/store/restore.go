@@ -24,7 +24,8 @@ const RestorePrincipal = -1
 // Chain implements reconciler.RestoreStore. Each incremental's base is the backup before it;
 // at a generation with both kinds the full bundle ends the chain.
 func (s ReconcilerStore) Chain(ctx context.Context, repo transport.RepoID, gen transport.Generation) ([]reconciler.ChainLink, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT org_id, generation, kind, coalesce(base_generation, 0), object_key, wrapped_dek, kek_version
+	rows, err := s.Pool.Query(ctx, `SELECT org_id, generation, kind, coalesce(base_generation, 0), object_key, wrapped_dek, kek_version,
+		       coalesce(aad_org_id, 0)
 		FROM backups WHERE repo_id = $1 AND generation <= $2 ORDER BY generation DESC, kind = 'full' DESC`, int64(repo), int64(gen))
 	if err != nil {
 		return nil, err
@@ -35,7 +36,7 @@ func (s ReconcilerStore) Chain(ctx context.Context, repo transport.RepoID, gen t
 			g, base      int64
 			kekVersion32 int32
 		)
-		err := r.Scan(&l.Org, &g, &l.Kind, &base, &l.Key, &l.WrappedDEK, &kekVersion32)
+		err := r.Scan(&l.Org, &g, &l.Kind, &base, &l.Key, &l.WrappedDEK, &kekVersion32, &l.AADOrg)
 		l.Repo, l.Generation, l.Base, l.KEKVersion = repo, transport.Generation(g), transport.Generation(base), int(kekVersion32)
 		return l, err
 	})
@@ -304,11 +305,12 @@ func (s ReconcilerStore) CommitRestore(ctx context.Context, j *reconciler.Restor
 // skipping repos verified within every.
 func (s ReconcilerStore) DueRestoreTests(ctx context.Context, now time.Time, every time.Duration, pct float64, minN int) ([]reconciler.RestoreTest, error) {
 	rows, err := s.Pool.Query(ctx, `WITH latest AS (
-		  SELECT DISTINCT ON (b.repo_id) b.repo_id, b.org_id, b.generation, b.kind, b.wrapped_dek, b.kek_version, b.verified_at
+		  SELECT DISTINCT ON (b.repo_id) b.repo_id, b.org_id, b.generation, b.kind, b.wrapped_dek, b.kek_version, b.verified_at,
+		         coalesce(b.aad_org_id, 0) AS aad_org_id
 		    FROM backups b JOIN repos r ON r.id = b.repo_id AND r.deleted_at IS NULL
 		   ORDER BY b.repo_id, b.generation DESC, b.kind = 'full' DESC),
 		lastok AS (SELECT repo_id, max(verified_at) AS at FROM backups GROUP BY repo_id)
-		SELECT l.repo_id, l.org_id, l.generation, l.kind, l.wrapped_dek, l.kek_version, r.object_format
+		SELECT l.repo_id, l.org_id, l.generation, l.kind, l.wrapped_dek, l.kek_version, r.object_format, l.aad_org_id
 		  FROM latest l JOIN repos r ON r.id = l.repo_id JOIN lastok o ON o.repo_id = l.repo_id
 		 WHERE l.verified_at IS NULL AND (o.at IS NULL OR o.at <= $1::timestamptz - $2::bigint * interval '1 microsecond')
 		 ORDER BY o.at NULLS FIRST, l.repo_id
@@ -323,7 +325,7 @@ func (s ReconcilerStore) DueRestoreTests(ctx context.Context, now time.Time, eve
 			repo, gen int64
 			ver       int32
 		)
-		err := r.Scan(&repo, &t.Org, &gen, &t.Kind, &t.WrappedDEK, &ver, &t.ObjectFormat)
+		err := r.Scan(&repo, &t.Org, &gen, &t.Kind, &t.WrappedDEK, &ver, &t.ObjectFormat, &t.AADOrg)
 		t.Repo, t.Generation, t.KEKVersion = transport.RepoID(repo), transport.Generation(gen), int(ver)
 		return t, err
 	})

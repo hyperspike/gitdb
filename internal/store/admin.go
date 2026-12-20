@@ -40,6 +40,8 @@ func adminErr(err error) error {
 			return fmt.Errorf("%w: %s", adminapi.ErrNotFound, pe.Message)
 		case "23505":
 			return adminapi.ErrConflict
+		case "55000", "55006": // object_not_in_prerequisite_state, object_in_use
+			return fmt.Errorf("%w: %s", adminapi.ErrState, pe.Message)
 		case "23514", "23503", "22023", "22P02":
 			return fmt.Errorf("%w: %s", adminapi.ErrInvalid, pe.Message)
 		}
@@ -199,6 +201,50 @@ func (s AdminStore) RenameRepo(ctx context.Context, actor *auth.Principal, org, 
 			actor.ID, cred(actor), repo, path, redirect.Seconds())
 		return err
 	})
+}
+
+// OfferTransfer implements adminapi.Store.
+func (s AdminStore) OfferTransfer(ctx context.Context, actor *auth.Principal, org, repo int64, toPath string, ttl time.Duration) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_offer_repo_transfer($1, $2, $3, $4, make_interval(secs => $5))`,
+			actor.ID, cred(actor), repo, toPath, ttl.Seconds())
+		return err
+	})
+}
+
+// AcceptTransfer implements adminapi.Store.
+func (s AdminStore) AcceptTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_accept_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), repo)
+		return err
+	})
+}
+
+// CancelTransfer implements adminapi.Store.
+func (s AdminStore) CancelTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_cancel_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), repo)
+		return err
+	})
+}
+
+// ListTransfers implements adminapi.Store.
+func (s AdminStore) ListTransfers(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.Transfer, error) {
+	var out []adminapi.Transfer
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT repo_id, from_org, to_org, coalesce(from_path, ''), to_path, offered_at, expires_at,
+			accepted_at, coalesce(last_error, '') FROM gitdb.org_repo_transfers($1, $2)`, actor.ID, cred(actor))
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Transfer, error) {
+			var t adminapi.Transfer
+			err := r.Scan(&t.RepoID, &t.FromOrg, &t.ToOrg, &t.FromPath, &t.ToPath, &t.OfferedAt, &t.ExpiresAt, &t.AcceptedAt, &t.LastError)
+			return t, err
+		})
+		return err
+	})
+	return out, err
 }
 
 // ListRepos implements adminapi.Store: the org's repos the actor can at least read.

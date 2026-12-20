@@ -181,7 +181,7 @@ func (r *Reconciler) chainBundles(ctx context.Context, org int64, chain []ChainL
 	}
 	out := make([]transport.RestoreBundle, 0, len(chain))
 	for _, l := range chain {
-		aad := keys.BundleAAD(l.Org, int64(l.Repo), int64(l.Generation), l.Kind)
+		aad := l.AAD()
 		dek, err := keys.UnwrapDEK(ctx, kek, l.WrappedDEK, l.KEKVersion, aad)
 		if err != nil {
 			return nil, fmt.Errorf("unwrap the DEK of generation %d: %w", l.Generation, err)

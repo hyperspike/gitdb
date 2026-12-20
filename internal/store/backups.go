@@ -159,7 +159,7 @@ func (s ReconcilerStore) DueKEKRotations(ctx context.Context, now time.Time, eve
 
 // OrgBackups implements reconciler.BackupStore.
 func (s ReconcilerStore) OrgBackups(ctx context.Context, org int64, version int) ([]reconciler.Backup, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT repo_id, org_id, generation, kind, wrapped_dek, kek_version
+	rows, err := s.Pool.Query(ctx, `SELECT repo_id, org_id, generation, kind, wrapped_dek, kek_version, coalesce(aad_org_id, 0)
 		FROM backups WHERE org_id = $1 AND kek_version < $2 ORDER BY repo_id, generation`, org, version)
 	if err != nil {
 		return nil, err
@@ -170,16 +170,18 @@ func (s ReconcilerStore) OrgBackups(ctx context.Context, org int64, version int)
 			repo, gen int64
 			ver       int32
 		)
-		err := r.Scan(&repo, &b.Org, &gen, &b.Kind, &b.WrappedDEK, &ver)
+		err := r.Scan(&repo, &b.Org, &gen, &b.Kind, &b.WrappedDEK, &ver, &b.AADOrg)
 		b.Repo, b.Generation, b.KEKVersion = transport.RepoID(repo), transport.Generation(gen), int(ver)
 		return b, err
 	})
 }
 
-// Rewrapped implements reconciler.BackupStore.
+// Rewrapped implements reconciler.BackupStore. Only a row still as read is changed: one whose
+// repo moved to another org meanwhile has a wrapping under that org's KEK (M5.M1).
 func (s ReconcilerStore) Rewrapped(ctx context.Context, b reconciler.Backup, wrapped []byte, version int) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE backups SET wrapped_dek = $4, kek_version = $5
-		WHERE repo_id = $1 AND generation = $2 AND kind = $3`, int64(b.Repo), int64(b.Generation), b.Kind, wrapped, version)
+		WHERE repo_id = $1 AND generation = $2 AND kind = $3 AND org_id = $6 AND kek_version = $7`,
+		int64(b.Repo), int64(b.Generation), b.Kind, wrapped, version, b.Org, b.KEKVersion)
 	return err
 }
 

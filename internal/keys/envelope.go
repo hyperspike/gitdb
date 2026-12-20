@@ -207,6 +207,16 @@ func Rewrap(ctx context.Context, kek KEK, wrapped []byte, version int, aad []byt
 	return kek.Wrap(ctx, dek, dekAAD(aad))
 }
 
+// RewrapTo unwraps a bundle's DEK with from (wrapped under version for aad) and wraps it under
+// to's current version, for a repo moving between orgs (M5.M1). aad stays the bundle's own.
+func RewrapTo(ctx context.Context, from, to KEK, wrapped []byte, version int, aad []byte) ([]byte, int, error) {
+	dek, err := from.Unwrap(ctx, wrapped, dekAAD(aad), version)
+	if err != nil {
+		return nil, 0, fmt.Errorf("keys: rewrap: %w", err)
+	}
+	return to.Wrap(ctx, dek, dekAAD(aad))
+}
+
 // UnwrapDEK unwraps a bundle's DEK as stored in its backups row, for restore when the row's
 // wrapping is newer than the bundle header's.
 func UnwrapDEK(ctx context.Context, kek KEK, wrapped []byte, version int, aad []byte) ([]byte, error) {

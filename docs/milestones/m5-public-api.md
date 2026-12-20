@@ -3,10 +3,10 @@
 Status: **In progress**. Built 2026-12-20 and tested end to end:
 - Phase 1 (R1, R2, R4, E1, S1): the public API's reads, the ref event stream and single-node mode;
 - Phase 2 (W1–W5, with W3 except SpeculativeMerge): server-side writes through the push path;
-- Phase 3: A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, except transfers between orgs);
+- Phase 3: A1 (the forge's AuthzProvider), A3 (acting for a user) and M1 (the repo model, with transfers between orgs);
 - T1, the differential tests.
 
-Still open, each waiting on something outside the code: R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4; A2 waits on the token-issuer decision; transfers between orgs wait on a decision (see Open decisions); T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Still open, each waiting on something outside the code: R3 waits on SDLC spike 3 and SpeculativeMerge on spike 4; A2 waits on the token-issuer decision; T2 needs benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. The Hyperspike forge is new code, built API-first. Its architecture draft (`architecture/sdlc`, README §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -363,8 +363,36 @@ This is a second way into the push path's existing steps (design §5.1), not a n
   - Routers resolve an unknown path through the redirects, so clones, fetches, pushes and API calls by the old name keep working, transparently and not as an HTTP redirect, since git over SSH has none.
   - A repo created or renamed onto a redirected path takes it over: a trigger drops the redirect.
   - The admin API itself answers only to current names.
-- **Cross-org transfers are not built.** A repo's org fences its rows (refs, `ref_log`, replicas, backups) and its backups are encrypted under the org's KEK. A transfer would have to re-fence all of them and re-key or re-take the backups. This needs a decision on how much history moves with the repo.
-- **Test.** `TestRepoModel` (testcluster) covers:
+- **Transfers between orgs** (migration 0030), as decided: two approvals, the first releasing the repo and the second accepting it and re-encrypting its backups.
+  - **Offer.** An admin of the repo's org: `POST /api/v1/orgs/{org}/repos/{repo}/transfer {to_org, name, expires_seconds}` (CLI: `gitdb repo transfer <org>/<name> <to-org>[/<new-name>] [--expires 7d]`), audited as `repo.transfer.offer`.
+    - It freezes the repo: `read_only` (pushes and API writes are refused as read-only), and a trigger refuses any other change to it (ref changes, rename, delete, tier), and any new restore.
+    - It is refused for a repo that isn't hot, is being restored, or is restricted or regulated and shares its object pool with forks (those fork only within their org), and when either org is being erased.
+    - The offer lapses after `expires_seconds`: default 7 days, a minute to 30 days.
+  - **Accept.** An admin of the receiving org: `POST /api/v1/orgs/{org}/transfers/{repo-id}/accept` (CLI: `gitdb transfer accept <org> <repo-id>`), audited as `repo.transfer.accept`. The target path must be free.
+  - **Cancel.** Either org's admin, until the acceptance: `DELETE /api/v1/orgs/{org}/transfers/{repo-id}` (CLI: `gitdb transfer cancel`), which withdraws or declines and unfreezes the repo. `GET /api/v1/orgs/{org}/transfers` lists the transfers from or to an org. The reconciler cancels expired offers (`repo.transfer.expire`).
+  - **Move.** The reconciler's `transfer` loop:
+    - It unwraps every backup's DEK with the old org's KEK and wraps it with the receiving org's (`keys.RewrapTo`).
+    - Then, in one transaction, it moves the repo row to the new org and path. The org fence's composite foreign keys now cascade on update, so every row fenced by `(repo_id, org_id)` follows: refs, `ref_log` (the history, and with it the event stream's past), txns, backups, backup and restore jobs, secret-scan findings, queue and bypass approvals, and the repo's own ref rules.
+    - The transaction stores the new wrappings, restores `read_only`, raises the protection level to the receiving org's default if that is higher (as a fork does), and is audited in both orgs (`repo.transfer.finish`).
+    - It is refused, and retried, if a backup was added or dropped since the re-wrap. The reconciler's KEK rotation now only updates a row it read, so it can't overwrite a moved row's wrapping.
+  - **What doesn't move:**
+    - grants on the repo, since they named the old org's people;
+    - the old org's redirects to it, since a path in one org never resolves to another org's repo;
+    - the old org's audit log.
+    - The repo id, replicas and object pool stay as they are. Routers drop cached roles for the repo (an authz notification on the org change).
+  - **Backups are not re-uploaded.** A bundle's stream stays bound to the org it was written under: its associated data, recorded in `backups.aad_org_id`. Its DEK is wrapped under the owning org's KEK.
+    - Once moved, destroying the old org's KEK leaves the repo's backups restorable.
+    - Until retention expires those bundles, their in-object headers still carry the old org's wrapping. Only the operator's key store can use it, and restore reads the row's wrapping.
+  - **Erasure wins.** Erasing either org (break-glass) drops its transfers, accepted or not, and unfreezes their repos before the erasure closes anything.
+- **Tests.** `TestRepoTransfer` covers:
+  - the freeze (push, rename and restore refused);
+  - a decline, an expiry, and an acceptance attempted by the wrong org's admin;
+  - the move: every fenced row in the new org, the history kept, two audit rows;
+  - access afterwards: beta's people push to the new path, and acme's lose it under either name;
+  - a backup taken under beta's key;
+  - a restore of a backup taken in acme, after acme's KEK was destroyed;
+  - an erasure of the receiving org dropping a pending transfer.
+- `TestRepoModel` (testcluster) covers:
   - reserved refs refused to a user and written by the forge, over git and the API;
   - a wiki repo;
   - a rename serving `FindBranch`, `ls-remote` and a push by the old name with the same id;
@@ -431,7 +459,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | Where the API is served: router plus a node listener (proposed), or a separate tier (M5.R1) | Router plus a node read listener, built 2026-12-20 (M5.R1 as-built) |
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
 | Token issuer (SDLC §8 open 2) | Open; the forge is recommended |
-| Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Open; renames within an org are built |
+| Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Decided 2026-12-20: two approvals, one to release the repo and one to accept it and re-encrypt its backups; the whole repo moves, history and backups included, and backup DEKs are re-wrapped under the receiving org's KEK (M5.M1 as-built) |
 | Event transport beyond Postgres plus gRPC streams, such as NATS (SDLC §8 open 7) | Open; Postgres is recommended to start |
 | Server-side commit signing (M5.W1) | Open; writes are unsigned, with the caller's author and committer (M5.W1 as-built) |
 | Licence for the public API and its clients (SDLC §8 open 8) | Open |
