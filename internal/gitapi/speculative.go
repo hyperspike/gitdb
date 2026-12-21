@@ -171,7 +171,7 @@ func (o *op) stackOne(ctx context.Context, cur, src string, e *gitv1.Speculative
 			return skip(precondition("%s is not a fast-forward of the stack", src))
 		}
 		return src, "", 0, nil
-	case gitv1.MergeMethod_MERGE_METHOD_REBASE:
+	case gitv1.MergeMethod_MERGE_METHOD_REBASE, gitv1.MergeMethod_MERGE_METHOD_REBASE_MERGE:
 		next, conflicts, n, err := o.replay(ctx, cur, src, committer, budget)
 		if err != nil {
 			return skip(err)
@@ -179,6 +179,18 @@ func (o *op) stackOne(ctx context.Context, cur, src string, e *gitv1.Speculative
 		if len(conflicts) > 0 {
 			res.Skipped, res.Conflicts = true, conflicts
 			return "", "", 0, nil
+		}
+		if m == gitv1.MergeMethod_MERGE_METHOD_REBASE_MERGE {
+			tree, err := o.w.treeOf(ctx, next)
+			if err != nil {
+				return skip(err)
+			}
+			msg := e.GetMessage()
+			if len(msg) == 0 {
+				msg = fmt.Appendf(nil, "Merge %s into %s\n", src, branch)
+			}
+			id, err := o.w.commit(ctx, tree, []string{cur, next}, author, committer, msg)
+			return id, tree, n, err
 		}
 		return next, "", n, nil
 	case gitv1.MergeMethod_MERGE_METHOD_UNSPECIFIED, gitv1.MergeMethod_MERGE_METHOD_MERGE, gitv1.MergeMethod_MERGE_METHOD_SQUASH:

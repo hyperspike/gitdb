@@ -56,10 +56,19 @@ enum MergeMethod {
   // MERGE_METHOD_SQUASH: one commit with the merged tree and the target as its only parent.
   MERGE_METHOD_SQUASH = 2;
   // MERGE_METHOD_REBASE: the source's commits since the merge base, replayed one by one onto
-  // the target; their authors and messages are kept, the committer is the caller's.
+  // the target; their authors and messages are kept, the committer is the caller's. message,
+  // when set, replaces the last replayed commit's (a forge's merge-message template).
   MERGE_METHOD_REBASE = 3;
   // MERGE_METHOD_FAST_FORWARD: the target moves to the source, which must contain it.
   MERGE_METHOD_FAST_FORWARD = 4;
+  // MERGE_METHOD_REBASE_MERGE: as REBASE, then a merge commit of the target and the replayed
+  // tip (M6.P1), so the target's first-parent history has one commit per merge.
+  MERGE_METHOD_REBASE_MERGE = 5;
+  // MERGE_METHOD_REBASE_ONTO_SOURCE: the other way round (M6.P1): the target's own commits
+  // since the merge base, replayed onto the source, and the target moves there. A forge's
+  // "update branch by rebase": target_branch is the pull request's head, source its base
+  // (source_repository_id when the head is in a fork). Not in SpeculativeMerge.
+  MERGE_METHOD_REBASE_ONTO_SOURCE = 6;
 }
 
 message MergeBranchRequest {
@@ -73,7 +82,8 @@ message MergeBranchRequest {
   MergeMethod method = 5;
   Signature author = 6;
   Signature committer = 7;
-  // message is the merge or squash commit's message (unused by fast-forward and rebase).
+  // message is the merge or squash commit's message, or the last replayed commit's under
+  // REBASE; unused by fast-forward and REBASE_ONTO_SOURCE.
   bytes message = 8;
   // source_repository_id resolves source in another repo of this repo's fork network
   // (M6.W1), whose objects come with the write: a fork's branch merged into its upstream, or

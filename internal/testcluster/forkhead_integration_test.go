@@ -141,6 +141,23 @@ func TestForkPullHead(t *testing.T) {
 	if got := g.run(forkClone, "show", "HEAD:upstream.txt"); got != "only upstream" {
 		t.Fatalf("upstream.txt in the fork = %q", got)
 	}
+	// A fork's PR head updated by rebase onto the upstream's main (M6.P1): the head's own
+	// commit replayed onto up, the fork's branch moved.
+	writeFile(t, src+"/topic.txt", "topic\n")
+	g.run(src, "checkout", "-q", "-b", "topic", base)
+	g.run(src, "add", "-A")
+	g.run(src, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "topic")
+	topic := g.run(src, "rev-parse", "HEAD")
+	g.run(src, "checkout", "-q", "main")
+	g.run(src, "push", "-q", c.RepoURL(0, "acme/api-fork", dev), "topic")
+	rebased, err := merge("acme/api-fork", "topic", topic, "main", upID, gitv1.MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.run(forkClone, "fetch", "-q", "origin")
+	if got := g.run(forkClone, "rev-parse", "origin/topic", "origin/topic^"); got != rebased+"\n"+up {
+		t.Fatalf("the fork's rebased topic: %q, want %s on %s", got, rebased, up)
+	}
 	// A source outside the network, or one the revision isn't in, is refused.
 	_, err = merge("acme/api-fork", "main", synced, "main", otherID, gitv1.MergeMethod_MERGE_METHOD_MERGE)
 	code(t, err, codes.FailedPrecondition)

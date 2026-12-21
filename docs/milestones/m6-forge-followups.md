@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane, R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -71,6 +71,11 @@ From Hagane's `pull-requests.md` deep dive:
 - **`BlameReverse`**: where a line from an old commit ended up, so review comments can be moved forward or marked outdated.
 - **Fork heads in the base repo.** `refs/pull/N/head` in the base can point at a commit pushed only to a fork. A fork and its source share a pool (M3.M2), so the objects are there. The work is a write path for the forge (`act_as`) that sets the ref without receiving a pack, after checking that the object is in the pool.
 - **`Replay`** (rebase) is already `MergeBranch`'s rebase mode. *Check with Hagane* that this covers it before adding an RPC.
+  - *As built (2026-12-21):* Hagane's PR inventory (`docs/research/inventory/pull-requests.md`) needs three rebases, so no new RPC:
+    - `MERGE_METHOD_REBASE` with `message` replaces the last replayed commit's message, for a merge-message template.
+    - `MERGE_METHOD_REBASE_MERGE` replays, then makes a merge commit of the target and the replayed tip. It also works in `SpeculativeMerge`.
+    - `MERGE_METHOD_REBASE_ONTO_SOURCE` is "update branch by rebase": the target's (the head's) own commits are replayed onto the source (the base), which may be in the upstream (`source_repository_id`).
+    - Tests: `TestRebaseModes`, and the fork case in `TestForkPullHead`.
 
 *As built (2026-12-21), reads:* no new services; the reads are new RPCs and fields on the existing ones, which the router forwards like the rest (its forwarded set is built from the service descriptors).
 - **Patch-id** is `DiffService.PatchID`: `git patch-id --stable` of base..head's diff (`merge_base` as a pull request diffs), and with `per_commit` of each non-merge commit in the range, oldest first, up to 1000. A change with no diff (an empty commit, an empty range) has an empty patch id.
@@ -211,7 +216,7 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
 | Item | Status |
 |---|---|
 | Wikis: a `with_wiki` flag on `CreateRepo`, or the forge creates `<name>.wiki` (M6.A1) | Open; the flag is suggested |
-| Whether `MergeBranch`'s rebase mode covers Hagane's `Replay` (M6.P1) | Open; check with Hagane |
+| Whether `MergeBranch`'s rebase mode covers Hagane's `Replay` (M6.P1) | Done 2026-12-21: Hagane's inventory needs three rebases; `REBASE` with `message` amending the tip, `REBASE_MERGE`, `REBASE_ONTO_SOURCE` |
 | Commits users sign through the API, with a two-step RPC (M6.G1) | Deferred until Hagane asks |
 | Signing in AWS KMS for tenants that bring their own keys (no ed25519) | Deferred |
 

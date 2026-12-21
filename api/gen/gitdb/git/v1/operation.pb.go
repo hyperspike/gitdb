@@ -32,10 +32,19 @@ const (
 	// MERGE_METHOD_SQUASH: one commit with the merged tree and the target as its only parent.
 	MergeMethod_MERGE_METHOD_SQUASH MergeMethod = 2
 	// MERGE_METHOD_REBASE: the source's commits since the merge base, replayed one by one onto
-	// the target; their authors and messages are kept, the committer is the caller's.
+	// the target; their authors and messages are kept, the committer is the caller's. message,
+	// when set, replaces the last replayed commit's (a forge's merge-message template).
 	MergeMethod_MERGE_METHOD_REBASE MergeMethod = 3
 	// MERGE_METHOD_FAST_FORWARD: the target moves to the source, which must contain it.
 	MergeMethod_MERGE_METHOD_FAST_FORWARD MergeMethod = 4
+	// MERGE_METHOD_REBASE_MERGE: as REBASE, then a merge commit of the target and the replayed
+	// tip (M6.P1), so the target's first-parent history has one commit per merge.
+	MergeMethod_MERGE_METHOD_REBASE_MERGE MergeMethod = 5
+	// MERGE_METHOD_REBASE_ONTO_SOURCE: the other way round (M6.P1): the target's own commits
+	// since the merge base, replayed onto the source, and the target moves there. A forge's
+	// "update branch by rebase": target_branch is the pull request's head, source its base
+	// (source_repository_id when the head is in a fork). Not in SpeculativeMerge.
+	MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE MergeMethod = 6
 )
 
 // Enum value maps for MergeMethod.
@@ -46,13 +55,17 @@ var (
 		2: "MERGE_METHOD_SQUASH",
 		3: "MERGE_METHOD_REBASE",
 		4: "MERGE_METHOD_FAST_FORWARD",
+		5: "MERGE_METHOD_REBASE_MERGE",
+		6: "MERGE_METHOD_REBASE_ONTO_SOURCE",
 	}
 	MergeMethod_value = map[string]int32{
-		"MERGE_METHOD_UNSPECIFIED":  0,
-		"MERGE_METHOD_MERGE":        1,
-		"MERGE_METHOD_SQUASH":       2,
-		"MERGE_METHOD_REBASE":       3,
-		"MERGE_METHOD_FAST_FORWARD": 4,
+		"MERGE_METHOD_UNSPECIFIED":        0,
+		"MERGE_METHOD_MERGE":              1,
+		"MERGE_METHOD_SQUASH":             2,
+		"MERGE_METHOD_REBASE":             3,
+		"MERGE_METHOD_FAST_FORWARD":       4,
+		"MERGE_METHOD_REBASE_MERGE":       5,
+		"MERGE_METHOD_REBASE_ONTO_SOURCE": 6,
 	}
 )
 
@@ -158,7 +171,8 @@ type MergeBranchRequest struct {
 	Method    MergeMethod `protobuf:"varint,5,opt,name=method,proto3,enum=gitdb.git.v1.MergeMethod" json:"method,omitempty"`
 	Author    *Signature  `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
 	Committer *Signature  `protobuf:"bytes,7,opt,name=committer,proto3" json:"committer,omitempty"`
-	// message is the merge or squash commit's message (unused by fast-forward and rebase).
+	// message is the merge or squash commit's message, or the last replayed commit's under
+	// REBASE; unused by fast-forward and REBASE_ONTO_SOURCE.
 	Message []byte `protobuf:"bytes,8,opt,name=message,proto3" json:"message,omitempty"`
 	// source_repository_id resolves source in another repo of this repo's fork network
 	// (M6.W1), whose objects come with the write: a fork's branch merged into its upstream, or
@@ -2254,13 +2268,15 @@ const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\x12\x1b\n" +
 	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x12\x1d\n" +
 	"\n" +
-	"commit_ids\x18\x03 \x03(\tR\tcommitIds*\x94\x01\n" +
+	"commit_ids\x18\x03 \x03(\tR\tcommitIds*\xd8\x01\n" +
 	"\vMergeMethod\x12\x1c\n" +
 	"\x18MERGE_METHOD_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12MERGE_METHOD_MERGE\x10\x01\x12\x17\n" +
 	"\x13MERGE_METHOD_SQUASH\x10\x02\x12\x17\n" +
 	"\x13MERGE_METHOD_REBASE\x10\x03\x12\x1d\n" +
-	"\x19MERGE_METHOD_FAST_FORWARD\x10\x042\xb0\x06\n" +
+	"\x19MERGE_METHOD_FAST_FORWARD\x10\x04\x12\x1d\n" +
+	"\x19MERGE_METHOD_REBASE_MERGE\x10\x05\x12#\n" +
+	"\x1fMERGE_METHOD_REBASE_ONTO_SOURCE\x10\x062\xb0\x06\n" +
 	"\x10OperationService\x12R\n" +
 	"\vMergeBranch\x12 .gitdb.git.v1.MergeBranchRequest\x1a!.gitdb.git.v1.MergeBranchResponse\x12O\n" +
 	"\n" +

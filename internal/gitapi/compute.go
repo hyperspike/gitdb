@@ -664,8 +664,29 @@ func (o *op) mergeBranch(ctx context.Context, gen transport.Generation, req *git
 	if err != nil {
 		return nil, err
 	}
-	if method == gitv1.MergeMethod_MERGE_METHOD_REBASE {
-		return o.rebase(ctx, ref, tip, src, committer)
+	switch method {
+	case gitv1.MergeMethod_MERGE_METHOD_REBASE:
+		return o.rebase(ctx, ref, tip, tip, src, committer, req.GetMessage())
+	case gitv1.MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE:
+		return o.rebase(ctx, ref, tip, src, tip, committer, nil)
+	case gitv1.MergeMethod_MERGE_METHOD_REBASE_MERGE:
+		cur, conflicts, _, err := o.replay(ctx, tip, src, committer, maxRebase)
+		if err != nil || len(conflicts) > 0 {
+			return &nodev1.ComputeResult{Conflicts: conflicts}, err
+		}
+		tree, err := o.w.treeOf(ctx, cur)
+		if err != nil {
+			return nil, err
+		}
+		msg := req.GetMessage()
+		if len(msg) == 0 {
+			msg = fmt.Appendf(nil, "Merge %s into %s\n", req.GetSource(), strings.TrimPrefix(ref, "refs/heads/"))
+		}
+		id, err := o.w.commit(ctx, tree, []string{tip, cur}, author, committer, msg)
+		if err != nil {
+			return nil, err
+		}
+		return &nodev1.ComputeResult{CommitId: id, Changes: change(ref, tip, id)}, nil
 	}
 	m, err := o.w.mergeTree(ctx, "", tip, src)
 	if err != nil {
@@ -711,15 +732,28 @@ func (o *op) ancestor(ctx context.Context, a, b string) (bool, error) {
 // maxRebase caps the commits a rebase replays.
 const maxRebase = 1000
 
-// rebase replays src's commits since the merge base onto tip, one merge-tree each, keeping
-// each commit's author and message.
-func (o *op) rebase(ctx context.Context, ref, tip, src, committer string) (*nodev1.ComputeResult, error) {
-	cur, conflicts, _, err := o.replay(ctx, tip, src, committer, maxRebase)
+// rebase replays from's commits that onto lacks onto onto, one merge-tree each, keeping each
+// commit's author and message (msg, when set, replaces the last one's), and moves ref from
+// tip to the result.
+func (o *op) rebase(ctx context.Context, ref, tip, onto, from, committer string, msg []byte) (*nodev1.ComputeResult, error) {
+	cur, conflicts, n, err := o.replay(ctx, onto, from, committer, maxRebase)
 	if err != nil {
 		return nil, err
 	}
 	if len(conflicts) > 0 {
 		return &nodev1.ComputeResult{Conflicts: conflicts}, nil
+	}
+	if len(msg) > 0 && n > 0 {
+		c, err := o.w.readCommit(ctx, cur)
+		if err != nil {
+			return nil, err
+		}
+		if cur, err = o.w.commit(ctx, c.tree, c.parents, c.author, committer, msg); err != nil {
+			return nil, err
+		}
+	}
+	if cur == tip {
+		return &nodev1.ComputeResult{CommitId: tip}, nil
 	}
 	return &nodev1.ComputeResult{CommitId: cur, Changes: change(ref, tip, cur)}, nil
 }
