@@ -110,6 +110,17 @@ func (s *Server) resolveWalk(ctx context.Context, h *gitv1.ReadHeader, f *gitv1.
 	if bytes.IndexByte(f.GetAuthor(), 0) >= 0 {
 		return nil, walk{}, status.Error(codes.InvalidArgument, "author has a NUL byte")
 	}
+	if len(f.GetKeepRefs()) > 0 && !f.GetExcludeAllRefs() {
+		return nil, walk{}, status.Error(codes.InvalidArgument, "keep_refs needs exclude_all_refs")
+	}
+	if len(f.GetKeepRefs()) > 100 {
+		return nil, walk{}, status.Error(codes.InvalidArgument, "at most 100 keep_refs")
+	}
+	for _, k := range f.GetKeepRefs() {
+		if !strings.HasPrefix(k, "refs/") || strings.ContainsAny(k, "\x00\n") {
+			return nil, walk{}, status.Errorf(codes.InvalidArgument, "keep_refs: %q is not a full ref name or glob", k)
+		}
+	}
 	if tok != nil {
 		if len(tok.IDs) != 1 {
 			return nil, walk{}, status.Error(codes.InvalidArgument, "bad page token")
@@ -158,6 +169,16 @@ func (w walk) logArgs(order string, extra ...string) []string {
 	}
 	if w.f.GetFollow() {
 		args = append(args, "--follow")
+	}
+	if w.f.GetExcludeAllRefs() {
+		// Pseudo-options, so before --end-of-options; the second --not makes start positive.
+		// --glob=refs/*, not --all: --all adds HEAD too, which --exclude can't drop, so a
+		// kept branch that is HEAD would still exclude itself.
+		args = append(args, "--not")
+		for _, k := range w.f.GetKeepRefs() {
+			args = append(args, "--exclude="+k)
+		}
+		args = append(args, "--glob=refs/*", "--not")
 	}
 	args = append(args, "--end-of-options", w.start)
 	for _, x := range w.exclude {
@@ -619,4 +640,45 @@ func checkPaths(paths [][]byte) error {
 		}
 	}
 	return nil
+}
+
+// ListAncestryMerges implements gitv1.CommitServiceServer.
+func (c commitServer) ListAncestryMerges(ctx context.Context, req *gitv1.ListAncestryMergesRequest) (*gitv1.ListAncestryMergesResponse, error) {
+	limit := int(req.GetMax())
+	switch {
+	case limit < 0 || limit > 1000:
+		return nil, status.Error(codes.InvalidArgument, "max is 0 to 1000")
+	case limit == 0:
+		limit = 100
+	}
+	ctx, done, err := c.s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	r, ids, err := c.s.commits(ctx, req.GetHeader(), []string{req.GetCommit(), req.GetBranch()}, false)
+	if err != nil {
+		return nil, err
+	}
+	resp := &gitv1.ListAncestryMergesResponse{Header: r.header()}
+	err = c.s.cfg.Git.Run(ctx, gitexec.Cmd{Dir: r.dir, Class: gitexec.Read, Args: []string{"merge-base", "--is-ancestor", ids[0], ids[1]}})
+	switch {
+	case gitexec.IsExit(err, 1):
+		return resp, nil
+	case err != nil:
+		return nil, toStatus(err)
+	}
+	resp.Merged = true
+	out, err := c.s.run(ctx, r, "", "rev-list", "--ancestry-path", "--merges", "--reverse", "--end-of-options", ids[0]+".."+ids[1])
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	merges := strings.Fields(string(out))
+	if len(merges) > limit {
+		merges, resp.Truncated = merges[:limit], true
+	}
+	if resp.Merges, err = c.s.readCommits(ctx, r, merges); err != nil {
+		return nil, toStatus(err)
+	}
+	return resp, nil
 }

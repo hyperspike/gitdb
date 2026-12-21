@@ -13,6 +13,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"golang.org/x/sync/errgroup"
+
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 )
@@ -112,22 +114,31 @@ func fileStatus(s byte) gitv1.FileStatus {
 
 // diffFiles runs diff-tree --raw --numstat and returns the changed files with their stats.
 func (s *Server) diffFiles(ctx context.Context, d diffRange, o *gitv1.DiffOptions) ([]*gitv1.FileDiff, error) {
+	return s.diffFilesStat(ctx, d, o, true)
+}
+
+// diffFilesStat is diffFiles, without the line counts (numstat reads every changed blob)
+// unless numstat.
+func (s *Server) diffFilesStat(ctx context.Context, d diffRange, o *gitv1.DiffOptions, numstat bool) ([]*gitv1.FileDiff, error) {
 	extra, err := diffOpts(o)
 	if err != nil {
 		return nil, err
 	}
-	args := append([]string{"--literal-pathspecs", "diff-tree", "-r", "-z", "-M", "--raw", "--numstat", "--no-ext-diff"}, extra...)
-	args = append(append(args, "--end-of-options", d.base, d.head), pathArgs(o)...)
+	args := []string{"--literal-pathspecs", "diff-tree", "-r", "-z", "-M", "--raw", "--no-ext-diff"}
+	if numstat {
+		args = append(args, "--numstat")
+	}
+	args = append(append(append(args, extra...), "--end-of-options", d.base, d.head), pathArgs(o)...)
 	out, err := s.run(ctx, d.r, "", args...)
 	if err != nil {
 		return nil, err
 	}
-	return parseRawNumstat(out)
+	return parseRawNumstat(out, numstat)
 }
 
 // parseRawNumstat parses diff-tree -z --raw --numstat: every raw record, then every numstat
-// record, in the same order.
-func parseRawNumstat(out []byte) ([]*gitv1.FileDiff, error) {
+// record, in the same order. Without numstat there are only raw records.
+func parseRawNumstat(out []byte, numstat bool) ([]*gitv1.FileDiff, error) {
 	fields := bytes.Split(out, []byte{0})
 	bad := errors.New("gitapi: diff-tree: unexpected output")
 	var files []*gitv1.FileDiff
@@ -157,6 +168,9 @@ func parseRawNumstat(out []byte) ([]*gitv1.FileDiff, error) {
 			fd.NewPath, fd.NewId, fd.NewMode = nil, "", gitv1.EntryMode_ENTRY_MODE_UNSPECIFIED
 		}
 		files = append(files, fd)
+	}
+	if !numstat {
+		return files, nil
 	}
 	for _, fd := range files {
 		if i >= len(fields) {
@@ -409,7 +423,7 @@ func (ds diffServer) FileList(ctx context.Context, req *gitv1.FileListRequest) (
 	if err != nil {
 		return nil, err
 	}
-	files, err := ds.s.diffFiles(ctx, d, req.GetOptions())
+	files, err := ds.s.diffFilesStat(ctx, d, req.GetOptions(), !req.GetPathsOnly())
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -486,4 +500,110 @@ func (c *chunker) flush() error {
 	err := c.w(c.buf)
 	c.buf = nil
 	return err
+}
+
+// maxPatchIDCommits caps PatchIDRequest.per_commit.
+const maxPatchIDCommits = 1000
+
+// PatchID implements gitv1.DiffServiceServer.
+func (ds diffServer) PatchID(ctx context.Context, req *gitv1.PatchIDRequest) (*gitv1.PatchIDResponse, error) {
+	ctx, done, err := ds.s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	d, err := ds.s.compareRange(ctx, req.GetHeader(), req.GetBase(), req.GetHead(), req.GetMergeBase())
+	if err != nil {
+		return nil, err
+	}
+	resp := &gitv1.PatchIDResponse{Header: d.r.header(), BaseId: d.base, HeadId: d.head}
+	ids, err := ds.s.patchIDs(ctx, d.r, "diff-tree", "-p", "--no-color", "--full-index", "--binary", "--end-of-options", d.base, d.head)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	if len(ids) > 0 {
+		resp.PatchId = ids[0][0]
+	}
+	if !req.GetPerCommit() {
+		return resp, nil
+	}
+	// Each commit's own patch, in base..head order, oldest first; patch-id names the commit
+	// from the "commit <id>" line before each patch.
+	out, err := ds.s.run(ctx, d.r, "", "rev-list", "--no-merges", "--reverse", "--max-count="+strconv.Itoa(maxPatchIDCommits+1),
+		"--end-of-options", d.base+".."+d.head)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	commits := strings.Fields(string(out))
+	if len(commits) > maxPatchIDCommits {
+		commits, resp.Truncated = commits[:maxPatchIDCommits], true
+	}
+	if len(commits) == 0 {
+		return resp, nil
+	}
+	pairs, err := ds.s.patchIDsOf(ctx, d.r, commits)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	for _, c := range commits {
+		resp.Commits = append(resp.Commits, &gitv1.CommitPatchID{CommitId: c, PatchId: pairs[c]})
+	}
+	return resp, nil
+}
+
+// patchIDs pipes git's output for args into git patch-id --stable and returns its pairs.
+func (s *Server) patchIDs(ctx context.Context, r *repo, args ...string) ([][2]string, error) {
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		err := s.cfg.Git.Run(gctx, gitexec.Cmd{Dir: r.dir, Class: gitexec.Read, Args: args, Stdout: pw})
+		_ = pw.CloseWithError(err) // always nil
+		return err
+	})
+	g.Go(func() error {
+		err := s.cfg.Git.Run(gctx, gitexec.Cmd{Dir: r.dir, Class: gitexec.Read, Args: []string{"patch-id", "--stable"}, Stdin: pr, Stdout: &out})
+		_ = pr.CloseWithError(err) // always nil
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	var pairs [][2]string
+	for line := range strings.SplitSeq(out.String(), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			pairs = append(pairs, [2]string{f[0], f[1]})
+		}
+	}
+	return pairs, nil
+}
+
+// patchIDsOf is each commit's patch id against its first parent, by commit id; a commit that
+// changes nothing has none.
+func (s *Server) patchIDsOf(ctx context.Context, r *repo, commits []string) (map[string]string, error) {
+	args := []string{"diff-tree", "--stdin", "-p", "--no-color", "--full-index", "--binary", "--root"}
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		err := s.cfg.Git.Run(gctx, gitexec.Cmd{Dir: r.dir, Class: gitexec.Read, Args: args,
+			Stdin: strings.NewReader(strings.Join(commits, "\n") + "\n"), Stdout: pw})
+		_ = pw.CloseWithError(err) // always nil
+		return err
+	})
+	g.Go(func() error {
+		err := s.cfg.Git.Run(gctx, gitexec.Cmd{Dir: r.dir, Class: gitexec.Read, Args: []string{"patch-id", "--stable"}, Stdin: pr, Stdout: &out})
+		_ = pr.CloseWithError(err) // always nil
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for line := range strings.SplitSeq(out.String(), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			m[f[1]] = f[0]
+		}
+	}
+	return m, nil
 }

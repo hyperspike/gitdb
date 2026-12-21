@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1's reads built 2026-12-21 (fork heads next) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -71,6 +71,14 @@ From Hagane's `pull-requests.md` deep dive:
 - **`BlameReverse`**: where a line from an old commit ended up, so review comments can be moved forward or marked outdated.
 - **Fork heads in the base repo.** `refs/pull/N/head` in the base can point at a commit pushed only to a fork. A fork and its source share a pool (M3.M2), so the objects are there. The work is a write path for the forge (`act_as`) that sets the ref without receiving a pack, after checking that the object is in the pool.
 - **`Replay`** (rebase) is already `MergeBranch`'s rebase mode. *Check with Hagane* that this covers it before adding an RPC.
+
+*As built (2026-12-21), reads:* no new services; the reads are new RPCs and fields on the existing ones, which the router forwards like the rest (its forwarded set is built from the service descriptors).
+- **Patch-id** is `DiffService.PatchID`: `git patch-id --stable` of base..head's diff (`merge_base` as a pull request diffs), and with `per_commit` of each non-merge commit in the range, oldest first, up to 1000. A change with no diff (an empty commit, an empty range) has an empty patch id.
+- **`ChangedPaths`** is `FileListRequest.paths_only`: `diff-tree --raw` without `--numstat`, so git reads no blobs except for rename detection. Line counts are 0.
+- **`ListNewCommits`** is `CommitFilter.exclude_all_refs` and `keep_refs` on `ListCommits` and `CountCommits`: the walk stops at every commit a ref reaches, except refs matching a `keep_refs` glob. For a pull request that's its head ref kept, giving the commits no other branch has. It walks `--glob=refs/*`, not `--all`, since `--all` adds `HEAD`, which `--exclude` can't drop. The refs are read again on each page, so a page token isn't pinned to the refs of the first page (the commits are).
+- **`ListAncestryMerges`** is `CommitService.ListAncestryMerges`: whether the commit is in the branch, and the merges on `rev-list --ancestry-path commit..branch`, oldest first. The first merge is where the commit came in; merged with no merges is a fast-forward.
+- **`BlameReverse`** is `BlameRequest.reverse_until`: `git blame --reverse revision..reverse_until`, which names, for each line of the file at `revision`, the last commit up to `reverse_until` that still had it. A line whose commit is `reverse_until` survives; any other has been changed or removed after that commit. `reverse_until` must descend from `revision`.
+- **Fork heads** wait for the next step: a fork's new push sits in the fork's own objects until a pool sync, so the base repo can't see it through alternates, and the write has to copy the objects in.
 
 #### M6.R1 Other reads
 

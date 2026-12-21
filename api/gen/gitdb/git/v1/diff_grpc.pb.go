@@ -24,6 +24,7 @@ const (
 	DiffService_DiffStats_FullMethodName   = "/gitdb.git.v1.DiffService/DiffStats"
 	DiffService_FileList_FullMethodName    = "/gitdb.git.v1.DiffService/FileList"
 	DiffService_RawPatch_FullMethodName    = "/gitdb.git.v1.DiffService/RawPatch"
+	DiffService_PatchID_FullMethodName     = "/gitdb.git.v1.DiffService/PatchID"
 )
 
 // DiffServiceClient is the client API for DiffService service.
@@ -44,6 +45,11 @@ type DiffServiceClient interface {
 	// RawPatch streams git format-patch style output for base..head (or a commit's parent..
 	// commit when base is empty), as a mailbox.
 	RawPatch(ctx context.Context, in *RawPatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RawPatchResponse], error)
+	// PatchID is git patch-id --stable of a range's diff, and optionally of each of its
+	// commits (M6.P1). The same change rebased onto another base keeps its patch id, so a
+	// forge can tell a force-push that only rebased from one that changed the code, and keep
+	// or dismiss reviews to match.
+	PatchID(ctx context.Context, in *PatchIDRequest, opts ...grpc.CallOption) (*PatchIDResponse, error)
 }
 
 type diffServiceClient struct {
@@ -131,6 +137,16 @@ func (c *diffServiceClient) RawPatch(ctx context.Context, in *RawPatchRequest, o
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DiffService_RawPatchClient = grpc.ServerStreamingClient[RawPatchResponse]
 
+func (c *diffServiceClient) PatchID(ctx context.Context, in *PatchIDRequest, opts ...grpc.CallOption) (*PatchIDResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PatchIDResponse)
+	err := c.cc.Invoke(ctx, DiffService_PatchID_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DiffServiceServer is the server API for DiffService service.
 // All implementations must embed UnimplementedDiffServiceServer
 // for forward compatibility.
@@ -149,6 +165,11 @@ type DiffServiceServer interface {
 	// RawPatch streams git format-patch style output for base..head (or a commit's parent..
 	// commit when base is empty), as a mailbox.
 	RawPatch(*RawPatchRequest, grpc.ServerStreamingServer[RawPatchResponse]) error
+	// PatchID is git patch-id --stable of a range's diff, and optionally of each of its
+	// commits (M6.P1). The same change rebased onto another base keeps its patch id, so a
+	// forge can tell a force-push that only rebased from one that changed the code, and keep
+	// or dismiss reviews to match.
+	PatchID(context.Context, *PatchIDRequest) (*PatchIDResponse, error)
 	mustEmbedUnimplementedDiffServiceServer()
 }
 
@@ -173,6 +194,9 @@ func (UnimplementedDiffServiceServer) FileList(context.Context, *FileListRequest
 }
 func (UnimplementedDiffServiceServer) RawPatch(*RawPatchRequest, grpc.ServerStreamingServer[RawPatchResponse]) error {
 	return status.Error(codes.Unimplemented, "method RawPatch not implemented")
+}
+func (UnimplementedDiffServiceServer) PatchID(context.Context, *PatchIDRequest) (*PatchIDResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PatchID not implemented")
 }
 func (UnimplementedDiffServiceServer) mustEmbedUnimplementedDiffServiceServer() {}
 func (UnimplementedDiffServiceServer) testEmbeddedByValue()                     {}
@@ -264,6 +288,24 @@ func _DiffService_RawPatch_Handler(srv interface{}, stream grpc.ServerStream) er
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DiffService_RawPatchServer = grpc.ServerStreamingServer[RawPatchResponse]
 
+func _DiffService_PatchID_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PatchIDRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiffServiceServer).PatchID(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiffService_PatchID_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiffServiceServer).PatchID(ctx, req.(*PatchIDRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DiffService_ServiceDesc is the grpc.ServiceDesc for DiffService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -278,6 +320,10 @@ var DiffService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FileList",
 			Handler:    _DiffService_FileList_Handler,
+		},
+		{
+			MethodName: "PatchID",
+			Handler:    _DiffService_PatchID_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

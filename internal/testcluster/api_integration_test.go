@@ -129,6 +129,29 @@ func TestPublicAPIReads(t *testing.T) {
 		t.Fatalf("GetCommit at %d = %v, %v", now, gc, err)
 	}
 
+	// The pull-request reads (M6.P1) go through the router like the rest.
+	only := func(keep ...string) int {
+		t.Helper()
+		r, err := commits.ListCommits(ctx, &gitv1.ListCommitsRequest{Header: byPath("acme/api", now),
+			Filter: &gitv1.CommitFilter{Revision: "main", ExcludeAllRefs: true, KeepRefs: keep}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(r.GetCommits())
+	}
+	if a, b := only("refs/heads/main"), only(); a != 2 || b != 0 {
+		t.Fatalf("main's own commits = %d, with every ref excluded = %d", a, b)
+	}
+	pid, err := gitv1.NewDiffServiceClient(conn).PatchID(ctx, &gitv1.PatchIDRequest{Header: byPath("acme/api", now), Base: first, Head: "main", PerCommit: true})
+	// second is an empty commit: it and the range have no patch id.
+	if err != nil || pid.GetPatchId() != "" || len(pid.GetCommits()) != 1 || pid.GetCommits()[0].GetCommitId() != second || pid.GetCommits()[0].GetPatchId() != "" {
+		t.Fatalf("PatchID = %v, %v", pid, err)
+	}
+	am, err := commits.ListAncestryMerges(ctx, &gitv1.ListAncestryMergesRequest{Header: byPath("acme/api", now), Commit: first})
+	if err != nil || !am.GetMerged() || len(am.GetMerges()) != 0 {
+		t.Fatalf("ListAncestryMerges = %v, %v", am, err)
+	}
+
 	// Reads move past dead replicas before answering.
 	nodes := c.Nodes()
 	c.Kill(nodes[0])

@@ -28,8 +28,13 @@ type BlameRequest struct {
 	Path     []byte                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	// first_line and last_line limit the lines, counting from 1; 0 means the start or end.
 	// At most 5000 lines are blamed in one call.
-	FirstLine     int32 `protobuf:"varint,4,opt,name=first_line,json=firstLine,proto3" json:"first_line,omitempty"`
-	LastLine      int32 `protobuf:"varint,5,opt,name=last_line,json=lastLine,proto3" json:"last_line,omitempty"`
+	FirstLine int32 `protobuf:"varint,4,opt,name=first_line,json=firstLine,proto3" json:"first_line,omitempty"`
+	LastLine  int32 `protobuf:"varint,5,opt,name=last_line,json=lastLine,proto3" json:"last_line,omitempty"`
+	// reverse_until blames in reverse (git blame --reverse revision..reverse_until, M6.P1):
+	// each line of the file at revision gets the last commit up to reverse_until in which it
+	// still existed, so a review comment on an old line can be moved forward or marked
+	// outdated. reverse_until must descend from revision.
+	ReverseUntil  string `protobuf:"bytes,6,opt,name=reverse_until,json=reverseUntil,proto3" json:"reverse_until,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -97,6 +102,13 @@ func (x *BlameRequest) GetLastLine() int32 {
 		return x.LastLine
 	}
 	return 0
+}
+
+func (x *BlameRequest) GetReverseUntil() string {
+	if x != nil {
+		return x.ReverseUntil
+	}
+	return ""
 }
 
 type BlameResponse struct {
@@ -261,14 +273,15 @@ var File_gitdb_git_v1_blame_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_blame_proto_rawDesc = "" +
 	"\n" +
-	"\x18gitdb/git/v1/blame.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\"\xac\x01\n" +
+	"\x18gitdb/git/v1/blame.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\"\xd1\x01\n" +
 	"\fBlameRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\tR\brevision\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\fR\x04path\x12\x1d\n" +
 	"\n" +
 	"first_line\x18\x04 \x01(\x05R\tfirstLine\x12\x1b\n" +
-	"\tlast_line\x18\x05 \x01(\x05R\blastLine\"\xc5\x01\n" +
+	"\tlast_line\x18\x05 \x01(\x05R\blastLine\x12#\n" +
+	"\rreverse_until\x18\x06 \x01(\tR\freverseUntil\"\xc5\x01\n" +
 	"\rBlameResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x120\n" +
 	"\x06ranges\x18\x02 \x03(\v2\x18.gitdb.git.v1.BlameRangeR\x06ranges\x12.\n" +

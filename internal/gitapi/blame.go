@@ -140,8 +140,22 @@ func (b blameServer) Blame(req *gitv1.BlameRequest, stream grpc.ServerStreamingS
 	if total == 0 || first > total {
 		return stream.Send(&gitv1.BlameResponse{Header: r.header(), Truncated: truncated})
 	}
-	out, err := b.s.run(ctx, r, "", "blame", "--porcelain", "-L", strconv.Itoa(first)+","+strconv.Itoa(last), commit, // an id: no --end-of-options, which blame takes for "--"
-		"--", string(req.GetPath()))
+	args := []string{"blame", "--porcelain", "-L", strconv.Itoa(first) + "," + strconv.Itoa(last)}
+	if until := req.GetReverseUntil(); until != "" {
+		_, ids, err := b.s.commits(ctx, req.GetHeader(), []string{until}, false)
+		if err != nil {
+			return err
+		}
+		if err := b.s.cfg.Git.Run(ctx, gitexec.Cmd{Dir: r.dir, Class: gitexec.Read, Args: []string{"merge-base", "--is-ancestor", commit, ids[0]}}); gitexec.IsExit(err, 1) {
+			return status.Error(codes.InvalidArgument, "reverse_until must descend from revision")
+		} else if err != nil {
+			return toStatus(err)
+		}
+		args = append(args, "--reverse", commit+".."+ids[0]) // ids: no --end-of-options, which blame takes for "--"
+	} else {
+		args = append(args, commit)
+	}
+	out, err := b.s.run(ctx, r, "", append(args, "--", string(req.GetPath()))...)
 	if err != nil {
 		return toStatus(err)
 	}

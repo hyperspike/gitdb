@@ -764,12 +764,15 @@ func (x *DiffStatsRequest) GetOptions() *DiffOptions {
 }
 
 type FileListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Header        *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
-	Base          string                 `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
-	Head          string                 `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
-	MergeBase     bool                   `protobuf:"varint,4,opt,name=merge_base,json=mergeBase,proto3" json:"merge_base,omitempty"`
-	Options       *DiffOptions           `protobuf:"bytes,5,opt,name=options,proto3" json:"options,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Header    *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Base      string                 `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
+	Head      string                 `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
+	MergeBase bool                   `protobuf:"varint,4,opt,name=merge_base,json=mergeBase,proto3" json:"merge_base,omitempty"`
+	Options   *DiffOptions           `protobuf:"bytes,5,opt,name=options,proto3" json:"options,omitempty"`
+	// paths_only leaves out the line counts and binary flags (M6.P1): git then reads no blobs
+	// except to detect renames, which is what CODEOWNERS and path rules need.
+	PathsOnly     bool `protobuf:"varint,6,opt,name=paths_only,json=pathsOnly,proto3" json:"paths_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -837,6 +840,13 @@ func (x *FileListRequest) GetOptions() *DiffOptions {
 		return x.Options
 	}
 	return nil
+}
+
+func (x *FileListRequest) GetPathsOnly() bool {
+	if x != nil {
+		return x.PathsOnly
+	}
+	return false
 }
 
 type DiffStatsResponse struct {
@@ -1103,6 +1113,224 @@ func (x *RawPatchResponse) GetData() []byte {
 	return nil
 }
 
+type PatchIDRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Base   string                 `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
+	Head   string                 `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
+	// merge_base diffs from the merge base of base and head, as a pull request does.
+	MergeBase bool `protobuf:"varint,4,opt,name=merge_base,json=mergeBase,proto3" json:"merge_base,omitempty"`
+	// per_commit also gives each commit's patch id, for the non-merge commits in base..head,
+	// at most 1000.
+	PerCommit     bool `protobuf:"varint,5,opt,name=per_commit,json=perCommit,proto3" json:"per_commit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PatchIDRequest) Reset() {
+	*x = PatchIDRequest{}
+	mi := &file_gitdb_git_v1_diff_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PatchIDRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PatchIDRequest) ProtoMessage() {}
+
+func (x *PatchIDRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_diff_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PatchIDRequest.ProtoReflect.Descriptor instead.
+func (*PatchIDRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_diff_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PatchIDRequest) GetHeader() *ReadHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *PatchIDRequest) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *PatchIDRequest) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *PatchIDRequest) GetMergeBase() bool {
+	if x != nil {
+		return x.MergeBase
+	}
+	return false
+}
+
+func (x *PatchIDRequest) GetPerCommit() bool {
+	if x != nil {
+		return x.PerCommit
+	}
+	return false
+}
+
+type PatchIDResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *ResponseHeader        `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	BaseId string                 `protobuf:"bytes,2,opt,name=base_id,json=baseId,proto3" json:"base_id,omitempty"`
+	HeadId string                 `protobuf:"bytes,3,opt,name=head_id,json=headId,proto3" json:"head_id,omitempty"`
+	// patch_id is empty when the range changes nothing.
+	PatchId string           `protobuf:"bytes,4,opt,name=patch_id,json=patchId,proto3" json:"patch_id,omitempty"`
+	Commits []*CommitPatchID `protobuf:"bytes,5,rep,name=commits,proto3" json:"commits,omitempty"`
+	// truncated says there were more than 1000 commits.
+	Truncated     bool `protobuf:"varint,6,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PatchIDResponse) Reset() {
+	*x = PatchIDResponse{}
+	mi := &file_gitdb_git_v1_diff_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PatchIDResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PatchIDResponse) ProtoMessage() {}
+
+func (x *PatchIDResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_diff_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PatchIDResponse.ProtoReflect.Descriptor instead.
+func (*PatchIDResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_diff_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *PatchIDResponse) GetHeader() *ResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *PatchIDResponse) GetBaseId() string {
+	if x != nil {
+		return x.BaseId
+	}
+	return ""
+}
+
+func (x *PatchIDResponse) GetHeadId() string {
+	if x != nil {
+		return x.HeadId
+	}
+	return ""
+}
+
+func (x *PatchIDResponse) GetPatchId() string {
+	if x != nil {
+		return x.PatchId
+	}
+	return ""
+}
+
+func (x *PatchIDResponse) GetCommits() []*CommitPatchID {
+	if x != nil {
+		return x.Commits
+	}
+	return nil
+}
+
+func (x *PatchIDResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type CommitPatchID struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	CommitId string                 `protobuf:"bytes,1,opt,name=commit_id,json=commitId,proto3" json:"commit_id,omitempty"`
+	// patch_id is empty for a commit that changes nothing.
+	PatchId       string `protobuf:"bytes,2,opt,name=patch_id,json=patchId,proto3" json:"patch_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommitPatchID) Reset() {
+	*x = CommitPatchID{}
+	mi := &file_gitdb_git_v1_diff_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommitPatchID) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommitPatchID) ProtoMessage() {}
+
+func (x *CommitPatchID) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_diff_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommitPatchID.ProtoReflect.Descriptor instead.
+func (*CommitPatchID) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_diff_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CommitPatchID) GetCommitId() string {
+	if x != nil {
+		return x.CommitId
+	}
+	return ""
+}
+
+func (x *CommitPatchID) GetPatchId() string {
+	if x != nil {
+		return x.PatchId
+	}
+	return ""
+}
+
 var File_gitdb_git_v1_diff_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_diff_proto_rawDesc = "" +
@@ -1167,14 +1395,16 @@ const file_gitdb_git_v1_diff_proto_rawDesc = "" +
 	"\x04head\x18\x03 \x01(\tR\x04head\x12\x1d\n" +
 	"\n" +
 	"merge_base\x18\x04 \x01(\bR\tmergeBase\x123\n" +
-	"\aoptions\x18\x05 \x01(\v2\x19.gitdb.git.v1.DiffOptionsR\aoptions\"\xbf\x01\n" +
+	"\aoptions\x18\x05 \x01(\v2\x19.gitdb.git.v1.DiffOptionsR\aoptions\"\xde\x01\n" +
 	"\x0fFileListRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x12\n" +
 	"\x04base\x18\x02 \x01(\tR\x04base\x12\x12\n" +
 	"\x04head\x18\x03 \x01(\tR\x04head\x12\x1d\n" +
 	"\n" +
 	"merge_base\x18\x04 \x01(\bR\tmergeBase\x123\n" +
-	"\aoptions\x18\x05 \x01(\v2\x19.gitdb.git.v1.DiffOptionsR\aoptions\"\xe5\x01\n" +
+	"\aoptions\x18\x05 \x01(\v2\x19.gitdb.git.v1.DiffOptionsR\aoptions\x12\x1d\n" +
+	"\n" +
+	"paths_only\x18\x06 \x01(\bR\tpathsOnly\"\xe5\x01\n" +
 	"\x11DiffStatsResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x17\n" +
 	"\abase_id\x18\x02 \x01(\tR\x06baseId\x12\x17\n" +
@@ -1193,7 +1423,25 @@ const file_gitdb_git_v1_diff_proto_rawDesc = "" +
 	"\x04head\x18\x03 \x01(\tR\x04head\"\\\n" +
 	"\x10RawPatchResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data*\xc2\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xa8\x01\n" +
+	"\x0ePatchIDRequest\x120\n" +
+	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x12\n" +
+	"\x04base\x18\x02 \x01(\tR\x04base\x12\x12\n" +
+	"\x04head\x18\x03 \x01(\tR\x04head\x12\x1d\n" +
+	"\n" +
+	"merge_base\x18\x04 \x01(\bR\tmergeBase\x12\x1d\n" +
+	"\n" +
+	"per_commit\x18\x05 \x01(\bR\tperCommit\"\xe9\x01\n" +
+	"\x0fPatchIDResponse\x124\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x17\n" +
+	"\abase_id\x18\x02 \x01(\tR\x06baseId\x12\x17\n" +
+	"\ahead_id\x18\x03 \x01(\tR\x06headId\x12\x19\n" +
+	"\bpatch_id\x18\x04 \x01(\tR\apatchId\x125\n" +
+	"\acommits\x18\x05 \x03(\v2\x1b.gitdb.git.v1.CommitPatchIDR\acommits\x12\x1c\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"G\n" +
+	"\rCommitPatchID\x12\x1b\n" +
+	"\tcommit_id\x18\x01 \x01(\tR\bcommitId\x12\x19\n" +
+	"\bpatch_id\x18\x02 \x01(\tR\apatchId*\xc2\x01\n" +
 	"\n" +
 	"FileStatus\x12\x1b\n" +
 	"\x17FILE_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
@@ -1202,14 +1450,15 @@ const file_gitdb_git_v1_diff_proto_rawDesc = "" +
 	"\x14FILE_STATUS_MODIFIED\x10\x03\x12\x17\n" +
 	"\x13FILE_STATUS_RENAMED\x10\x04\x12\x16\n" +
 	"\x12FILE_STATUS_COPIED\x10\x05\x12\x1c\n" +
-	"\x18FILE_STATUS_TYPE_CHANGED\x10\x062\x9c\x03\n" +
+	"\x18FILE_STATUS_TYPE_CHANGED\x10\x062\xe4\x03\n" +
 	"\vDiffService\x12Q\n" +
 	"\n" +
 	"CommitDiff\x12\x1f.gitdb.git.v1.CommitDiffRequest\x1a .gitdb.git.v1.CommitDiffResponse0\x01\x12T\n" +
 	"\vCompareDiff\x12 .gitdb.git.v1.CompareDiffRequest\x1a!.gitdb.git.v1.CompareDiffResponse0\x01\x12L\n" +
 	"\tDiffStats\x12\x1e.gitdb.git.v1.DiffStatsRequest\x1a\x1f.gitdb.git.v1.DiffStatsResponse\x12I\n" +
 	"\bFileList\x12\x1d.gitdb.git.v1.FileListRequest\x1a\x1e.gitdb.git.v1.FileListResponse\x12K\n" +
-	"\bRawPatch\x12\x1d.gitdb.git.v1.RawPatchRequest\x1a\x1e.gitdb.git.v1.RawPatchResponse0\x01B\xa7\x01\n" +
+	"\bRawPatch\x12\x1d.gitdb.git.v1.RawPatchRequest\x1a\x1e.gitdb.git.v1.RawPatchResponse0\x01\x12F\n" +
+	"\aPatchID\x12\x1c.gitdb.git.v1.PatchIDRequest\x1a\x1d.gitdb.git.v1.PatchIDResponseB\xa7\x01\n" +
 	"\x10com.gitdb.git.v1B\tDiffProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
@@ -1225,7 +1474,7 @@ func file_gitdb_git_v1_diff_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_git_v1_diff_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gitdb_git_v1_diff_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_gitdb_git_v1_diff_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_gitdb_git_v1_diff_proto_goTypes = []any{
 	(FileStatus)(0),             // 0: gitdb.git.v1.FileStatus
 	(*DiffOptions)(nil),         // 1: gitdb.git.v1.DiffOptions
@@ -1241,48 +1490,56 @@ var file_gitdb_git_v1_diff_proto_goTypes = []any{
 	(*FileListResponse)(nil),    // 11: gitdb.git.v1.FileListResponse
 	(*RawPatchRequest)(nil),     // 12: gitdb.git.v1.RawPatchRequest
 	(*RawPatchResponse)(nil),    // 13: gitdb.git.v1.RawPatchResponse
-	(*ReadHeader)(nil),          // 14: gitdb.git.v1.ReadHeader
-	(EntryMode)(0),              // 15: gitdb.git.v1.EntryMode
-	(*ResponseHeader)(nil),      // 16: gitdb.git.v1.ResponseHeader
+	(*PatchIDRequest)(nil),      // 14: gitdb.git.v1.PatchIDRequest
+	(*PatchIDResponse)(nil),     // 15: gitdb.git.v1.PatchIDResponse
+	(*CommitPatchID)(nil),       // 16: gitdb.git.v1.CommitPatchID
+	(*ReadHeader)(nil),          // 17: gitdb.git.v1.ReadHeader
+	(EntryMode)(0),              // 18: gitdb.git.v1.EntryMode
+	(*ResponseHeader)(nil),      // 19: gitdb.git.v1.ResponseHeader
 }
 var file_gitdb_git_v1_diff_proto_depIdxs = []int32{
-	14, // 0: gitdb.git.v1.CommitDiffRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 0: gitdb.git.v1.CommitDiffRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	1,  // 1: gitdb.git.v1.CommitDiffRequest.options:type_name -> gitdb.git.v1.DiffOptions
-	14, // 2: gitdb.git.v1.CompareDiffRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 2: gitdb.git.v1.CompareDiffRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	1,  // 3: gitdb.git.v1.CompareDiffRequest.options:type_name -> gitdb.git.v1.DiffOptions
 	0,  // 4: gitdb.git.v1.FileDiff.status:type_name -> gitdb.git.v1.FileStatus
-	15, // 5: gitdb.git.v1.FileDiff.old_mode:type_name -> gitdb.git.v1.EntryMode
-	15, // 6: gitdb.git.v1.FileDiff.new_mode:type_name -> gitdb.git.v1.EntryMode
-	16, // 7: gitdb.git.v1.CommitDiffResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	18, // 5: gitdb.git.v1.FileDiff.old_mode:type_name -> gitdb.git.v1.EntryMode
+	18, // 6: gitdb.git.v1.FileDiff.new_mode:type_name -> gitdb.git.v1.EntryMode
+	19, // 7: gitdb.git.v1.CommitDiffResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	4,  // 8: gitdb.git.v1.CommitDiffResponse.files:type_name -> gitdb.git.v1.FileDiff
-	16, // 9: gitdb.git.v1.CompareDiffResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	19, // 9: gitdb.git.v1.CompareDiffResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	4,  // 10: gitdb.git.v1.CompareDiffResponse.files:type_name -> gitdb.git.v1.FileDiff
 	0,  // 11: gitdb.git.v1.FileStat.status:type_name -> gitdb.git.v1.FileStatus
-	14, // 12: gitdb.git.v1.DiffStatsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 12: gitdb.git.v1.DiffStatsRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	1,  // 13: gitdb.git.v1.DiffStatsRequest.options:type_name -> gitdb.git.v1.DiffOptions
-	14, // 14: gitdb.git.v1.FileListRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 14: gitdb.git.v1.FileListRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	1,  // 15: gitdb.git.v1.FileListRequest.options:type_name -> gitdb.git.v1.DiffOptions
-	16, // 16: gitdb.git.v1.DiffStatsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	19, // 16: gitdb.git.v1.DiffStatsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	7,  // 17: gitdb.git.v1.DiffStatsResponse.files:type_name -> gitdb.git.v1.FileStat
-	16, // 18: gitdb.git.v1.FileListResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	19, // 18: gitdb.git.v1.FileListResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	7,  // 19: gitdb.git.v1.FileListResponse.files:type_name -> gitdb.git.v1.FileStat
-	14, // 20: gitdb.git.v1.RawPatchRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	16, // 21: gitdb.git.v1.RawPatchResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	2,  // 22: gitdb.git.v1.DiffService.CommitDiff:input_type -> gitdb.git.v1.CommitDiffRequest
-	3,  // 23: gitdb.git.v1.DiffService.CompareDiff:input_type -> gitdb.git.v1.CompareDiffRequest
-	8,  // 24: gitdb.git.v1.DiffService.DiffStats:input_type -> gitdb.git.v1.DiffStatsRequest
-	9,  // 25: gitdb.git.v1.DiffService.FileList:input_type -> gitdb.git.v1.FileListRequest
-	12, // 26: gitdb.git.v1.DiffService.RawPatch:input_type -> gitdb.git.v1.RawPatchRequest
-	5,  // 27: gitdb.git.v1.DiffService.CommitDiff:output_type -> gitdb.git.v1.CommitDiffResponse
-	6,  // 28: gitdb.git.v1.DiffService.CompareDiff:output_type -> gitdb.git.v1.CompareDiffResponse
-	10, // 29: gitdb.git.v1.DiffService.DiffStats:output_type -> gitdb.git.v1.DiffStatsResponse
-	11, // 30: gitdb.git.v1.DiffService.FileList:output_type -> gitdb.git.v1.FileListResponse
-	13, // 31: gitdb.git.v1.DiffService.RawPatch:output_type -> gitdb.git.v1.RawPatchResponse
-	27, // [27:32] is the sub-list for method output_type
-	22, // [22:27] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	17, // 20: gitdb.git.v1.RawPatchRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	19, // 21: gitdb.git.v1.RawPatchResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	17, // 22: gitdb.git.v1.PatchIDRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	19, // 23: gitdb.git.v1.PatchIDResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	16, // 24: gitdb.git.v1.PatchIDResponse.commits:type_name -> gitdb.git.v1.CommitPatchID
+	2,  // 25: gitdb.git.v1.DiffService.CommitDiff:input_type -> gitdb.git.v1.CommitDiffRequest
+	3,  // 26: gitdb.git.v1.DiffService.CompareDiff:input_type -> gitdb.git.v1.CompareDiffRequest
+	8,  // 27: gitdb.git.v1.DiffService.DiffStats:input_type -> gitdb.git.v1.DiffStatsRequest
+	9,  // 28: gitdb.git.v1.DiffService.FileList:input_type -> gitdb.git.v1.FileListRequest
+	12, // 29: gitdb.git.v1.DiffService.RawPatch:input_type -> gitdb.git.v1.RawPatchRequest
+	14, // 30: gitdb.git.v1.DiffService.PatchID:input_type -> gitdb.git.v1.PatchIDRequest
+	5,  // 31: gitdb.git.v1.DiffService.CommitDiff:output_type -> gitdb.git.v1.CommitDiffResponse
+	6,  // 32: gitdb.git.v1.DiffService.CompareDiff:output_type -> gitdb.git.v1.CompareDiffResponse
+	10, // 33: gitdb.git.v1.DiffService.DiffStats:output_type -> gitdb.git.v1.DiffStatsResponse
+	11, // 34: gitdb.git.v1.DiffService.FileList:output_type -> gitdb.git.v1.FileListResponse
+	13, // 35: gitdb.git.v1.DiffService.RawPatch:output_type -> gitdb.git.v1.RawPatchResponse
+	15, // 36: gitdb.git.v1.DiffService.PatchID:output_type -> gitdb.git.v1.PatchIDResponse
+	31, // [31:37] is the sub-list for method output_type
+	25, // [25:31] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_diff_proto_init() }
@@ -1298,7 +1555,7 @@ func file_gitdb_git_v1_diff_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_diff_proto_rawDesc), len(file_gitdb_git_v1_diff_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   13,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

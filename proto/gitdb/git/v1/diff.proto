@@ -19,6 +19,11 @@ service DiffService {
   // RawPatch streams git format-patch style output for base..head (or a commit's parent..
   // commit when base is empty), as a mailbox.
   rpc RawPatch(RawPatchRequest) returns (stream RawPatchResponse);
+  // PatchID is git patch-id --stable of a range's diff, and optionally of each of its
+  // commits (M6.P1). The same change rebased onto another base keeps its patch id, so a
+  // forge can tell a force-push that only rebased from one that changed the code, and keep
+  // or dismiss reviews to match.
+  rpc PatchID(PatchIDRequest) returns (PatchIDResponse);
 }
 
 message DiffOptions {
@@ -125,6 +130,9 @@ message FileListRequest {
   string head = 3;
   bool merge_base = 4;
   DiffOptions options = 5;
+  // paths_only leaves out the line counts and binary flags (M6.P1): git then reads no blobs
+  // except to detect renames, which is what CODEOWNERS and path rules need.
+  bool paths_only = 6;
 }
 
 message DiffStatsResponse {
@@ -152,4 +160,32 @@ message RawPatchRequest {
 message RawPatchResponse {
   ResponseHeader header = 1;
   bytes data = 2;
+}
+
+message PatchIDRequest {
+  ReadHeader header = 1;
+  string base = 2;
+  string head = 3;
+  // merge_base diffs from the merge base of base and head, as a pull request does.
+  bool merge_base = 4;
+  // per_commit also gives each commit's patch id, for the non-merge commits in base..head,
+  // at most 1000.
+  bool per_commit = 5;
+}
+
+message PatchIDResponse {
+  ResponseHeader header = 1;
+  string base_id = 2;
+  string head_id = 3;
+  // patch_id is empty when the range changes nothing.
+  string patch_id = 4;
+  repeated CommitPatchID commits = 5;
+  // truncated says there were more than 1000 commits.
+  bool truncated = 6;
+}
+
+message CommitPatchID {
+  string commit_id = 1;
+  // patch_id is empty for a commit that changes nothing.
+  string patch_id = 2;
 }

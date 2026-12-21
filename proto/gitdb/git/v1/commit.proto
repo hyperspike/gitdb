@@ -21,6 +21,11 @@ service CommitService {
   rpc MergeBase(MergeBaseRequest) returns (MergeBaseResponse);
   rpc LastCommitForPaths(LastCommitForPathsRequest) returns (LastCommitForPathsResponse);
   rpc GetTag(GetTagRequest) returns (GetTagResponse);
+  // ListAncestryMerges says whether commit is in branch's history, and lists the merge
+  // commits on the ancestry path from commit to branch, oldest first (M6.P1): the first is
+  // where commit was merged. A pull request merged outside the forge shows here. merged with
+  // no merges is a fast-forward (or commit is branch's tip).
+  rpc ListAncestryMerges(ListAncestryMergesRequest) returns (ListAncestryMergesResponse);
 }
 
 message GetCommitRequest {
@@ -63,6 +68,13 @@ message CommitFilter {
   bool no_merges = 8;
   // follow follows renames; it needs exactly one path.
   bool follow = 9;
+  // exclude_all_refs also stops the walk at every commit a ref reaches, except refs matching
+  // keep_refs (globs on full names, such as "refs/heads/feature" or "refs/pull/*"): the
+  // commits only revision and the kept refs have (M6.P1), such as a branch's commits no other
+  // branch has yet. The refs are the replica's, at least at the read's generation, and are
+  // read again on each page.
+  bool exclude_all_refs = 10;
+  repeated string keep_refs = 11;
 }
 
 message ListCommitsRequest {
@@ -157,4 +169,23 @@ message GetTagResponse {
   ObjectType target_type = 9;
   // commit is the target when it is a commit.
   Commit commit = 10;
+}
+
+message ListAncestryMergesRequest {
+  ReadHeader header = 1;
+  // commit is the commit to look for, such as a pull request's head.
+  string commit = 2;
+  // branch is where to look; empty means the default branch.
+  string branch = 3;
+  // max caps merges; 0 means 100, at most 1000.
+  int32 max = 4;
+}
+
+message ListAncestryMergesResponse {
+  ResponseHeader header = 1;
+  // merged: commit is an ancestor of branch (or is it).
+  bool merged = 2;
+  // merges are the merge commits on the ancestry path from commit to branch, oldest first.
+  repeated Commit merges = 3;
+  bool truncated = 4;
 }

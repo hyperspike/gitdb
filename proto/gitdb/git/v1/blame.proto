@@ -19,6 +19,11 @@ message BlameRequest {
   // At most 5000 lines are blamed in one call.
   int32 first_line = 4;
   int32 last_line = 5;
+  // reverse_until blames in reverse (git blame --reverse revision..reverse_until, M6.P1):
+  // each line of the file at revision gets the last commit up to reverse_until in which it
+  // still existed, so a review comment on an old line can be moved forward or marked
+  // outdated. reverse_until must descend from revision.
+  string reverse_until = 6;
 }
 
 message BlameResponse {
