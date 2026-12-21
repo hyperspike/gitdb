@@ -33,6 +33,10 @@ message ComputeHeader {
   string object_format = 3;
   // head is the repo's HEAD in PostgreSQL, for the revision "HEAD".
   string head = 4;
+  // source_repo_id is UpdateRefs' source repo (RefChange.source_repository_id), which the
+  // router checked; the replica's copy of it must be at least at source_generation.
+  int64 source_repo_id = 5;
+  int64 source_generation = 6;
   oneof op {
     gitdb.git.v1.UpdateRefsRequest update_refs = 10;
     gitdb.git.v1.MergeBranchRequest merge_branch = 11;

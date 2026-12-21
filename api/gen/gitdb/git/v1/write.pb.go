@@ -241,9 +241,15 @@ type RefChange struct {
 	// old_target is the id the ref must be at; empty means it must not exist.
 	OldTarget string `protobuf:"bytes,2,opt,name=old_target,json=oldTarget,proto3" json:"old_target,omitempty"`
 	// new_target is the id to set (a commit or tag some ref reaches); empty deletes the ref.
-	NewTarget     string `protobuf:"bytes,3,opt,name=new_target,json=newTarget,proto3" json:"new_target,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NewTarget string `protobuf:"bytes,3,opt,name=new_target,json=newTarget,proto3" json:"new_target,omitempty"`
+	// source_repository_id, on UpdateRefs, takes new_target from another repo in this repo's
+	// fork network (M6.P1), such as a fork's branch for the base's refs/pull/N/head: new_target
+	// must then be a commit the source's refs reach, and the objects this repo lacks are
+	// copied in with the write. The caller needs read on the source. Every change in a request
+	// that names a source names the same one.
+	SourceRepositoryId int64 `protobuf:"varint,4,opt,name=source_repository_id,json=sourceRepositoryId,proto3" json:"source_repository_id,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RefChange) Reset() {
@@ -297,6 +303,13 @@ func (x *RefChange) GetNewTarget() string {
 	return ""
 }
 
+func (x *RefChange) GetSourceRepositoryId() int64 {
+	if x != nil {
+		return x.SourceRepositoryId
+	}
+	return 0
+}
+
 var File_gitdb_git_v1_write_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_write_proto_rawDesc = "" +
@@ -319,13 +332,14 @@ const file_gitdb_git_v1_write_proto_rawDesc = "" +
 	"generation\x18\x02 \x01(\x03R\n" +
 	"generation\x12'\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12'\n" +
-	"\x0falready_applied\x18\x04 \x01(\bR\x0ealreadyApplied\"]\n" +
+	"\x0falready_applied\x18\x04 \x01(\bR\x0ealreadyApplied\"\x8f\x01\n" +
 	"\tRefChange\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"old_target\x18\x02 \x01(\tR\toldTarget\x12\x1d\n" +
 	"\n" +
-	"new_target\x18\x03 \x01(\tR\tnewTargetB\xa8\x01\n" +
+	"new_target\x18\x03 \x01(\tR\tnewTarget\x120\n" +
+	"\x14source_repository_id\x18\x04 \x01(\x03R\x12sourceRepositoryIdB\xa8\x01\n" +
 	"\x10com.gitdb.git.v1B\n" +
 	"WriteProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 

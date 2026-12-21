@@ -68,6 +68,7 @@ func (s RouterStore) ResolveRepo(ctx context.Context, path string) (router.Repo,
 		ID: transport.RepoID(r.ID), Org: r.OrgID, Path: r.Path, ObjectFormat: r.ObjectFormat,
 		Generation: transport.Generation(r.Generation), Head: r.Head, ReadOnly: r.ReadOnly,
 		PublicRead: r.PublicRead, Tier: r.Tier, ProtectionLevel: r.ProtectionLevel, WriteQuorum: int(deref(r.WriteQuorum)),
+		Pool: deref(r.PoolID),
 	}, nil
 }
 
@@ -97,6 +98,7 @@ func (s RouterStore) ResolveRepoByID(ctx context.Context, id transport.RepoID) (
 		ID: transport.RepoID(r.ID), Org: r.OrgID, Path: r.Path, ObjectFormat: r.ObjectFormat,
 		Generation: transport.Generation(r.Generation), Head: r.Head, ReadOnly: r.ReadOnly,
 		PublicRead: r.PublicRead, Tier: r.Tier, ProtectionLevel: r.ProtectionLevel, WriteQuorum: int(deref(r.WriteQuorum)),
+		Pool: deref(r.PoolID),
 	}, nil
 }
 

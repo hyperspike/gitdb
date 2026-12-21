@@ -25,6 +25,8 @@ type Repo struct {
 	ProtectionLevel string
 	// WriteQuorum raises the cluster's write_quorum for this repo (F14); 0 doesn't.
 	WriteQuorum int
+	// Pool is the repo's fork network's pool (M3.M2); 0 is none.
+	Pool int64
 }
 
 // Ref is one ref in PostgreSQL.

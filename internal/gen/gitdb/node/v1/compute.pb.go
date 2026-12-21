@@ -112,6 +112,10 @@ type ComputeHeader struct {
 	ObjectFormat string `protobuf:"bytes,3,opt,name=object_format,json=objectFormat,proto3" json:"object_format,omitempty"`
 	// head is the repo's HEAD in PostgreSQL, for the revision "HEAD".
 	Head string `protobuf:"bytes,4,opt,name=head,proto3" json:"head,omitempty"`
+	// source_repo_id is UpdateRefs' source repo (RefChange.source_repository_id), which the
+	// router checked; the replica's copy of it must be at least at source_generation.
+	SourceRepoId     int64 `protobuf:"varint,5,opt,name=source_repo_id,json=sourceRepoId,proto3" json:"source_repo_id,omitempty"`
+	SourceGeneration int64 `protobuf:"varint,6,opt,name=source_generation,json=sourceGeneration,proto3" json:"source_generation,omitempty"`
 	// Types that are valid to be assigned to Op:
 	//
 	//	*ComputeHeader_UpdateRefs
@@ -183,6 +187,20 @@ func (x *ComputeHeader) GetHead() string {
 		return x.Head
 	}
 	return ""
+}
+
+func (x *ComputeHeader) GetSourceRepoId() int64 {
+	if x != nil {
+		return x.SourceRepoId
+	}
+	return 0
+}
+
+func (x *ComputeHeader) GetSourceGeneration() int64 {
+	if x != nil {
+		return x.SourceGeneration
+	}
+	return 0
 }
 
 func (x *ComputeHeader) GetOp() isComputeHeader_Op {
@@ -496,14 +514,16 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\x0eComputeRequest\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeHeaderH\x00R\x06header\x125\n" +
 	"\acontent\x18\x02 \x01(\v2\x19.gitdb.git.v1.FileContentH\x00R\acontentB\x05\n" +
-	"\x03msg\"\xd2\x05\n" +
+	"\x03msg\"\xa5\x06\n" +
 	"\rComputeHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x03R\n" +
 	"generation\x12#\n" +
 	"\robject_format\x18\x03 \x01(\tR\fobjectFormat\x12\x12\n" +
-	"\x04head\x18\x04 \x01(\tR\x04head\x12B\n" +
+	"\x04head\x18\x04 \x01(\tR\x04head\x12$\n" +
+	"\x0esource_repo_id\x18\x05 \x01(\x03R\fsourceRepoId\x12+\n" +
+	"\x11source_generation\x18\x06 \x01(\x03R\x10sourceGeneration\x12B\n" +
 	"\vupdate_refs\x18\n" +
 	" \x01(\v2\x1f.gitdb.git.v1.UpdateRefsRequestH\x00R\n" +
 	"updateRefs\x12E\n" +

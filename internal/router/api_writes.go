@@ -102,6 +102,9 @@ type write struct {
 func (w *write) run(ctx context.Context, hdr *nodev1.ComputeHeader) (*nodev1.ComputeResult, *gitv1.WriteResponseHeader, error) {
 	r := w.r
 	hdr.RepoId, hdr.ObjectFormat, hdr.Head = int64(w.repo.ID), w.repo.ObjectFormat, w.repo.Head
+	if err := w.source(ctx, hdr); err != nil {
+		return nil, nil, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends the compute stream, whatever push read of it
 	res, stream, err := w.compute(ctx, hdr)
@@ -557,4 +560,37 @@ func oidOrEmpty(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
+}
+
+// source checks UpdateRefs' source repo (RefChange.source_repository_id, M6.P1): one repo,
+// readable by the caller, in the target's fork network. The compute node gets it with its
+// generation, so its copy has every ref the caller could have seen.
+func (w *write) source(ctx context.Context, hdr *nodev1.ComputeHeader) error {
+	ur := hdr.GetUpdateRefs()
+	var id int64
+	for _, c := range ur.GetChanges() {
+		switch s := c.GetSourceRepositoryId(); {
+		case s == 0:
+		case s < 0:
+			return status.Error(codes.InvalidArgument, "source_repository_id must be positive")
+		case id != 0 && s != id:
+			return status.Error(codes.InvalidArgument, "every change naming a source must name the same one")
+		case c.GetNewTarget() == "":
+			return status.Errorf(codes.InvalidArgument, "%s: a deletion takes no source", c.GetName())
+		default:
+			id = s
+		}
+	}
+	if id == 0 {
+		return nil
+	}
+	_, src, err := w.r.apiRepo(ctx, w.p, &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}, auth.Read)
+	if err != nil {
+		return err
+	}
+	if src.ID != w.repo.ID && (src.Pool == 0 || src.Pool != w.repo.Pool) {
+		return status.Error(codes.FailedPrecondition, "the source repository is not in this repository's fork network")
+	}
+	hdr.SourceRepoId, hdr.SourceGeneration = int64(src.ID), int64(src.Generation)
+	return nil
 }

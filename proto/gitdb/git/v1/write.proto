@@ -65,4 +65,10 @@ message RefChange {
   string old_target = 2;
   // new_target is the id to set (a commit or tag some ref reaches); empty deletes the ref.
   string new_target = 3;
+  // source_repository_id, on UpdateRefs, takes new_target from another repo in this repo's
+  // fork network (M6.P1), such as a fork's branch for the base's refs/pull/N/head: new_target
+  // must then be a commit the source's refs reach, and the objects this repo lacks are
+  // copied in with the write. The caller needs read on the source. Every change in a request
+  // that names a source names the same one.
+  int64 source_repository_id = 4;
 }

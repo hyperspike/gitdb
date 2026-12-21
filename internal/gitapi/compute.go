@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -186,7 +187,7 @@ func (o *op) run(ctx context.Context, h *nodev1.ComputeHeader) (*nodev1.ComputeR
 	gen := transport.Generation(h.GetGeneration())
 	switch x := h.GetOp().(type) {
 	case *nodev1.ComputeHeader_UpdateRefs:
-		res, err = o.updateRefs(ctx, gen, x.UpdateRefs.GetChanges())
+		res, err = o.updateRefs(ctx, gen, x.UpdateRefs.GetChanges(), transport.RepoID(h.GetSourceRepoId()), transport.Generation(h.GetSourceGeneration()))
 	case *nodev1.ComputeHeader_CreateBranch:
 		res, err = o.createBranch(ctx, gen, x.CreateBranch)
 	case *nodev1.ComputeHeader_CommitFiles:
@@ -295,7 +296,7 @@ func expect(tips map[string]string, ref, want string) error {
 
 // updateRefs checks a ref CAS: names, expected targets, and that every new target is a
 // commit some ref reaches or an annotated tag a ref points at (F5).
-func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes []*gitv1.RefChange) (*nodev1.ComputeResult, error) {
+func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes []*gitv1.RefChange, src transport.RepoID, srcGen transport.Generation) (*nodev1.ComputeResult, error) {
 	if len(changes) == 0 || len(changes) > maxChanges {
 		return nil, invalid("give 1 to %d changes", maxChanges)
 	}
@@ -313,8 +314,20 @@ func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes [
 		if err := errors.Join(checkOID(o.r, c.GetOldTarget(), "old_target"), checkOID(o.r, c.GetNewTarget(), "new_target")); err != nil {
 			return nil, err
 		}
+		if s := transport.RepoID(c.GetSourceRepositoryId()); s != 0 && s != src {
+			return nil, invalid("%s names source %d, which the router didn't check", c.GetName(), s)
+		}
 		seen[c.GetName()] = true
 		names = append(names, c.GetName())
+	}
+	// Changes from a source repo are checked against it; the rest against this one.
+	var local, sourced []*gitv1.RefChange
+	for _, c := range changes {
+		if c.GetSourceRepositoryId() != 0 {
+			sourced = append(sourced, c)
+		} else {
+			local = append(local, c)
+		}
 	}
 	var tips map[string]string
 	var types map[string]string
@@ -324,16 +337,24 @@ func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes [
 		if tips, err = o.s.refTargets(ctx, o.r, names); err != nil {
 			return err
 		}
-		types, err = o.s.objectTypes(ctx, o.r, changes)
+		types, err = o.s.objectTypes(ctx, o.r, local)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	if len(sourced) > 0 {
+		if err := o.sourced(ctx, src, srcGen, sourced); err != nil {
+			return nil, err
+		}
+	}
 	var commits []string
 	for _, c := range changes {
 		if err := expect(tips, c.GetName(), c.GetOldTarget()); err != nil {
 			return nil, err
+		}
+		if c.GetSourceRepositoryId() != 0 {
+			continue
 		}
 		switch id := c.GetNewTarget(); {
 		case id == "":
@@ -351,6 +372,47 @@ func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes [
 		return nil, err
 	}
 	return &nodev1.ComputeResult{Changes: changes}, nil
+}
+
+// sourced checks changes whose targets come from src (M6.P1): each must be a commit src's
+// refs reach. The write's pack then carries the objects they reach and this repo's refs
+// don't, read through a quarantine with src's objects as a second alternate; Prepare checks
+// that pack on every replica as it would a push's.
+func (o *op) sourced(ctx context.Context, src transport.RepoID, srcGen transport.Generation, changes []*gitv1.RefChange) error {
+	sr := &repo{id: src, format: o.r.format, head: o.r.head}
+	var types map[string]string
+	err := o.s.cfg.Repos.Pin(ctx, src, srcGen, func(dir string, g transport.Generation) error {
+		sr.dir, sr.gen = dir, g
+		var err error
+		types, err = o.s.objectTypes(ctx, sr, changes)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, c := range changes {
+		if types[c.GetNewTarget()] != "commit" {
+			return notFound("revision %s in the source repository", c.GetNewTarget())
+		}
+		ids = append(ids, c.GetNewTarget())
+	}
+	if err := o.s.checkReachable(ctx, sr, ids); err != nil {
+		return err
+	}
+	w, err := o.s.newWork(o.r)
+	if err != nil {
+		return err
+	}
+	o.w = w
+	w.q.Alternates = append(w.q.Alternates, filepath.Join(sr.dir, "objects"))
+	// Ids only: validated hex, so no --end-of-options, which rev-list would take for a rev.
+	out, err := w.git(ctx, nil, false, append(append([]string{"rev-list", "--objects", "--no-object-names"}, ids...), "--not", "--glob=refs/*")...)
+	if err != nil {
+		return err
+	}
+	w.copied = strings.Fields(string(out))
+	return nil
 }
 
 // objectTypes reads the type of each change's new target.

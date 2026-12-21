@@ -29,6 +29,9 @@ type work struct {
 	r   *repo
 	tmp string
 	q   *gitexec.Quarantine
+	// copied are objects the write carries that the work didn't write: another repo's,
+	// read through an alternate (UpdateRefs from a source repo, M6.P1).
+	copied []string
 }
 
 func (s *Server) newWork(r *repo) (*work, error) {
@@ -70,9 +73,10 @@ func (w *work) oid(ctx context.Context, stdin io.Reader, index bool, args ...str
 	return id, nil
 }
 
-// newObjects lists the objects the work wrote: every loose object in its quarantine.
+// newObjects lists the objects the write carries: every loose object in its quarantine, and
+// the ones it copies.
 func (w *work) newObjects() ([]string, error) {
-	var ids []string
+	ids := append([]string(nil), w.copied...)
 	err := filepath.WalkDir(w.q.Dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
