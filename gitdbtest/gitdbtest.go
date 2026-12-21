@@ -53,6 +53,11 @@ type Options struct {
 	// AuthzMaxTTL caps how long the router caches a provider answer (default 5m). Answers are
 	// also dropped by the provider's Watch invalidations, and on every Watch reconnect.
 	AuthzMaxTTL time.Duration
+	// PolicyHook is the gitdb.hook.v1 PolicyHookService every push and API write runs
+	// against before it commits (M3.H2), as "unix:///path" (dialled in plaintext). It sees
+	// each ref's old and new ids, so a forge can tell a create from an update. Empty runs
+	// none.
+	PolicyHook string
 	// Reconciler runs gitdb's reconciler too, on the wall clock: it moves accepted transfers
 	// between orgs (within about 10s) and runs maintenance and healing. Off by default, since
 	// a forge's tests rarely need it.
@@ -128,6 +133,9 @@ func Start(t testing.TB, o Options) *GitDB {
 	}
 	if o.AuthzMaxTTL > 0 {
 		env = append(env, "GITDB_AUTHZ_PROVIDER_MAX_TTL="+o.AuthzMaxTTL.String())
+	}
+	if o.PolicyHook != "" {
+		env = append(env, "GITDB_POLICY_HOOK_ADDR="+o.PolicyHook)
 	}
 	if o.SigningKeyDir != "" {
 		env = append(env, "GITDB_SIGNING_KEYS=file:"+o.SigningKeyDir)
