@@ -26,6 +26,18 @@ groups:
           description: Pushes and reads of them fail. Restore them from backups with gitdb-admin restore --rebuild.
           runbook: docs/ops/runbooks.md#gitdbreporeplicaslost
 
+      - alert: GitDBDeletedRepoPurgeStuck
+        # Deleted repos past delete_grace (or deleted --now) still have replicas on nodes that
+        # aren't dead after an hour of purge passes (M6.D1): their bytes outlive the published
+        # retention.
+        expr: max(gitdb_repos_deleted_pending{state="purging"}) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} deleted repos are past their grace and not yet purged"
+          description: The purge-deleted loop retries every minute; a node it can't reach, or a failing DeleteRepo, keeps the data on disk.
+          runbook: docs/ops/runbooks.md#gitdbdeletedrepopurgestuck
+
       - alert: GitDBReplicasBehind
         expr: max(gitdb_replicas_behind_max_age_seconds) > 600
         for: 5m

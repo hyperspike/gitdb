@@ -142,6 +142,9 @@ type Config struct {
 	// BackupRetention is backup_retention: bundles no restore point inside it needs are
 	// deleted (0: 30d).
 	BackupRetention time.Duration
+	// DeleteGrace is delete_grace: a deleted repo's replicas are purged once it has been
+	// deleted this long, or at once if its delete asked for that (M6.D1).
+	DeleteGrace time.Duration
 	// Objects is the bucket (read credentials), for restores and restore tests; nodes get
 	// presigned URLs from it (M4.B2).
 	Objects objstore.Store

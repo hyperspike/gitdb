@@ -61,9 +61,12 @@ type ErasureStore interface {
 	MarkErasure(ctx context.Context, org int64, step string, now time.Time) error
 	FailErasure(ctx context.Context, org int64, err error) error
 	FinishErasure(ctx context.Context, org int64) error
-	// DeletedReplicas returns up to limit replicas, on nodes that aren't dead, of repos
-	// deleted outside an org erasure; DropReplica forgets one (dead nodes' rows go with it).
-	DeletedReplicas(ctx context.Context, limit int) ([]ErasureReplica, error)
+	// DeletedReplicas claims for purging the repos deleted outside an org erasure for grace,
+	// or marked to purge now, and returns up to limit replicas, on nodes that aren't dead, of
+	// the claimed repos. A claimed repo can no longer be restored. DropReplica forgets one
+	// (dead nodes' rows go with it).
+	// now is the reconciler's clock, as for backups.
+	DeletedReplicas(ctx context.Context, now time.Time, grace time.Duration, limit int) ([]ErasureReplica, error)
 	DropReplica(ctx context.Context, r ErasureReplica) error
 }
 
@@ -207,11 +210,11 @@ func (r *Reconciler) destroyKEK(ctx context.Context, org int64) error {
 	return r.cfg.Store.MarkKEKDestroyed(ctx, org, r.cfg.Clock.Now())
 }
 
-// PurgeDeleted removes the data of deleted repos from their nodes (`admin_delete_repo`
-// leaves the row for audit; the bytes go here), then their replicas rows.
+// PurgeDeleted removes the data of deleted repos from their nodes once delete_grace has passed
+// (`admin_delete_repo` leaves the row for audit; the bytes go here), then their replicas rows.
 func (r *Reconciler) PurgeDeleted(ctx context.Context) error {
 	for ctx.Err() == nil {
-		replicas, err := r.cfg.Store.DeletedReplicas(ctx, 100)
+		replicas, err := r.cfg.Store.DeletedReplicas(ctx, r.cfg.Clock.Now(), r.cfg.DeleteGrace, 100)
 		if err != nil || len(replicas) == 0 {
 			return err
 		}

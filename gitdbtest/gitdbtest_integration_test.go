@@ -413,6 +413,37 @@ func TestAdminService(t *testing.T) {
 	}
 	_, err = forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: byID})
 	want(err, codes.NotFound, "GetRepo after delete")
+
+	// Restore within delete_grace (M6.D1): the same id, back at its path, with its history.
+	d, err := forge.ListDeletedRepos(ctx, &adminv1.ListDeletedReposRequest{Org: "acme"})
+	if err != nil || len(d.GetRepos()) != 1 || d.GetRepos()[0].GetId() != id || d.GetRepos()[0].GetPath() != "acme/core" || !d.GetRepos()[0].GetRestorable() {
+		t.Fatalf("ListDeletedRepos: %v %v", d, err)
+	}
+	_, err = bob.ListDeletedRepos(ctx, &adminv1.ListDeletedReposRequest{Org: "acme"})
+	want(err, codes.PermissionDenied, "ListDeletedRepos by a non-admin")
+	_, err = bob.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: id})
+	want(err, codes.PermissionDenied, "RestoreRepo by a non-admin")
+	if _, err := forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "core"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: id})
+	want(err, codes.AlreadyExists, "RestoreRepo onto a path in use")
+	rr, err := forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: id, Name: "core-old"})
+	if err != nil || rr.GetRepo().GetId() != id || rr.GetRepo().GetPath() != "acme/core-old" || rr.GetRepo().GetGeneration() == 0 {
+		t.Fatalf("RestoreRepo: %v %v", rr, err)
+	}
+	if out, err := g.LsRemote(t, g.ForgeToken, "acme/core-old"); err != nil || !strings.Contains(out, "refs/heads/main") {
+		t.Fatalf("the restored repo's refs: %q %v", out, err)
+	}
+	_, err = forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: id})
+	want(err, codes.NotFound, "RestoreRepo of a live repo")
+
+	// Deleted now: no grace, no restore.
+	if _, err := forge.DeleteRepo(ctx, &adminv1.DeleteRepoRequest{Repository: byID, Now: true}); err != nil {
+		t.Fatalf("DeleteRepo now: %v", err)
+	}
+	_, err = forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: id})
+	want(err, codes.FailedPrecondition, "RestoreRepo after a delete with now")
 }
 
 // Forks and transfers over AdminService, as the REST admin API runs them (M3.M2, M5.M1): a

@@ -37,6 +37,9 @@ public.nodes operator_read PERMISSIVE SELECT {gitdb_operator}
 public.nodes operator_update PERMISSIVE UPDATE {gitdb_operator}
   using: true
   check: true
+public.nodes owner_read PERMISSIVE SELECT {gitdb_owner}
+  using: true
+  check: 
 public.nodes reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true

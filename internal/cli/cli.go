@@ -36,7 +36,9 @@ const usage = `usage: gitdb <command> [args]
   org leave <org>
   repo create <org>/<name> [--public]
   repo list <org>
-  repo delete <org>/<name>
+  repo delete <org>/<name> [--now]           restorable for delete_grace (30d); --now purges at once
+  repo deleted <org>                          deleted repos, with their ids
+  repo restore <org> <repo-id> [--name <name>]   bring a deleted repo back (M6.D1)
   repo fork <org>/<name> [--to <org>] [--name <name>]   fork into a fork network sharing objects
   repo rename <org>/<name> <new-name> [--redirect 30d]   the old name redirects meanwhile (M5.M1)
   repo transfer <org>/<name> <to-org>[/<new-name>] [--expires 7d]   offer the repo to another org (M5.M1)
@@ -241,14 +243,33 @@ func Run(ctx context.Context, args []string, env Env) error {
 		}
 		return tw.Flush()
 	case "repo delete":
-		if len(args) != 1 {
-			return ErrUsage
+		fs := newFlags("repo delete")
+		now := fs.Bool("now", false, "purge the replicas at once instead of after delete_grace")
+		if err := parse(fs, args, 1); err != nil {
+			return err
 		}
-		org, name, err := splitRepo(args[0])
+		org, name, err := splitRepo(fs.Arg(0))
 		if err != nil {
 			return err
 		}
-		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+org+"/repos/"+name, nil))
+		q := ""
+		if *now {
+			q = "?now=true"
+		}
+		return c.print(c.call(ctx, http.MethodDelete, "/api/v1/orgs/"+org+"/repos/"+name+q, nil))
+	case "repo deleted":
+		if len(args) != 1 {
+			return ErrUsage
+		}
+		return c.print(c.call(ctx, http.MethodGet, "/api/v1/orgs/"+url.PathEscape(args[0])+"/deleted-repos", nil))
+	case "repo restore":
+		fs := newFlags("repo restore")
+		name := fs.String("name", "", "restore under this name (default: the name it had)")
+		if err := parse(fs, args, 2); err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPost, "/api/v1/orgs/"+url.PathEscape(fs.Arg(0))+"/deleted-repos/"+url.PathEscape(fs.Arg(1))+"/restore",
+			map[string]any{"name": *name}))
 	case "repo protect", "repo protection set":
 		if len(args) != 2 {
 			return ErrUsage

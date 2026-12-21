@@ -30,6 +30,11 @@ type ClusterStatus struct {
 	// fewer zones than they could (design §7, "Placement"). The reconciler moves them when it
 	// can; what stays counted needs more hosts or zones.
 	SharedHost, ZoneShort int
+	// DeletedInGrace counts deleted repos inside delete_grace, whole and restorable (M6.D1).
+	// DeletedPurging counts deleted repos whose purge is due or started and that still have
+	// replicas on nodes that aren't dead: the purge loop retries them each pass, so one that
+	// stays counted is stuck on a node.
+	DeletedInGrace, DeletedPurging int
 	// Nodes is every node with its state and heartbeat age.
 	Nodes []NodeStatus
 	// Findings counts secret findings by state.
@@ -69,7 +74,7 @@ type StatusStore interface {
 
 type statusMetrics struct {
 	belowQuorum, lost, behindAge, maintDue *prometheus.GaugeVec
-	singleReplica                          *prometheus.GaugeVec
+	singleReplica, deletedPending          *prometheus.GaugeVec
 	misplaced                              *prometheus.GaugeVec
 	heartbeat, nodes, findings             *prometheus.GaugeVec
 	standbys, pgLag, pgLagBytes            *prometheus.GaugeVec
@@ -85,6 +90,8 @@ func newStatusMetrics() statusMetrics {
 		lost:        g("gitdb_repos_lost", "Repos with no healthy replica left that is on disk and on a node that isn't dead: only backups hold them."),
 		singleReplica: g("gitdb_single_replica_repos",
 			"Repos with exactly one healthy replica: one disk loss loses their pushes since the last backup (M5.S1)."),
+		deletedPending: g("gitdb_repos_deleted_pending",
+			"Deleted repos whose replicas are still kept: inside delete_grace (state=grace), or due for purging and not yet purged (state=purging).", "state"),
 		behindAge: g("gitdb_replicas_behind_max_age_seconds", "How long the longest-lagging replica has been behind (since the first commit it hasn't applied)."),
 		maintDue:  g("gitdb_maintenance_due_replicas", "Replicas whose weekly maintenance is overdue: the maintenance queue depth."),
 		misplaced: g("gitdb_repos_misplaced",
@@ -102,7 +109,7 @@ func newStatusMetrics() statusMetrics {
 }
 
 func (s statusMetrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{s.belowQuorum, s.lost, s.singleReplica, s.behindAge, s.maintDue, s.misplaced, s.heartbeat, s.nodes, s.findings,
+	return []prometheus.Collector{s.belowQuorum, s.lost, s.singleReplica, s.deletedPending, s.behindAge, s.maintDue, s.misplaced, s.heartbeat, s.nodes, s.findings,
 		s.standbys, s.pgLag, s.pgLagBytes, s.archiveAge, s.archiveFailed}
 }
 
@@ -120,6 +127,8 @@ func (r *Reconciler) Status(ctx context.Context) error {
 	m.belowQuorum.WithLabelValues().Set(float64(st.BelowQuorum))
 	m.lost.WithLabelValues().Set(float64(st.Lost))
 	m.singleReplica.WithLabelValues().Set(float64(st.SingleReplica))
+	m.deletedPending.WithLabelValues("grace").Set(float64(st.DeletedInGrace))
+	m.deletedPending.WithLabelValues("purging").Set(float64(st.DeletedPurging))
 	m.behindAge.WithLabelValues().Set(st.BehindMaxAge.Seconds())
 	m.maintDue.WithLabelValues().Set(float64(st.MaintenanceDue))
 	m.misplaced.WithLabelValues("host").Set(float64(st.SharedHost))

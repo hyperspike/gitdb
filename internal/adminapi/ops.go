@@ -126,7 +126,7 @@ func (a *API) CreateRepo(ctx context.Context, actor *auth.Principal, org, name s
 			continue
 		}
 		a.cfg.Log.WarnContext(ctx, "admin api: create repo on node failed; rolling back", "node", n, "repo", id, "err", err)
-		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, o.ID, id); derr != nil {
+		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, o.ID, id, true); derr != nil {
 			a.cfg.Log.ErrorContext(ctx, "admin api: rollback of repo failed", "repo", id, "err", derr)
 		}
 		return Repo{}, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
@@ -189,13 +189,44 @@ func (a *API) renameRepo1(ctx context.Context, actor *auth.Principal, o Org, rp 
 	return rp, nil
 }
 
-// DeleteRepo deletes the repo (id, or path). Org admins.
-func (a *API) DeleteRepo(ctx context.Context, actor *auth.Principal, id int64, path string) error {
+// DeleteRepo deletes the repo (id, or path): it can be restored for delete_grace, unless now
+// asks for its replicas to be purged at once. Repo admins.
+func (a *API) DeleteRepo(ctx context.Context, actor *auth.Principal, id int64, path string, now bool) error {
 	o, rp, err := a.GetRepo(ctx, actor, id, path)
 	if err != nil {
 		return err
 	}
-	return a.cfg.Store.DeleteRepo(ctx, actor, o.ID, rp.ID)
+	return a.cfg.Store.DeleteRepo(ctx, actor, o.ID, rp.ID, now)
+}
+
+// RestoreRepo brings back the deleted repo id of org, under its id, as name (default the name
+// it had). Org admins.
+func (a *API) RestoreRepo(ctx context.Context, actor *auth.Principal, org string, id int64, name string) (Repo, error) {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return Repo{}, err
+	}
+	path := ""
+	if name != "" {
+		if err := checkName("repo", name); err != nil {
+			return Repo{}, err
+		}
+		path = o.Name + "/" + name
+	}
+	if _, err := a.cfg.Store.RestoreRepo(ctx, actor, o.ID, id, path); err != nil {
+		return Repo{}, err
+	}
+	_, rp, err := a.GetRepo(ctx, actor, id, "")
+	return rp, err
+}
+
+// ListDeletedRepos lists org's deleted repos, newest first. Org admins.
+func (a *API) ListDeletedRepos(ctx context.Context, actor *auth.Principal, org string) ([]DeletedRepo, error) {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	return a.cfg.Store.ListDeletedRepos(ctx, actor, o.ID)
 }
 
 // GetIssuer returns the OIDC issuer registered under this URL, if actor can list it.

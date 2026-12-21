@@ -16,7 +16,7 @@
 - **What is kept.** The restore points inside retention, meaning every bundle made after the cutoff plus the last one made at or before it. So is every chain those points need.
 - **What goes.** The `backup-expire` loop (hourly) deletes the bundles older than the last full at or before the cutoff: each object, its manifest, then its row.
 - **Consolidating full.** A repo whose chain ends in incrementals on a full older than `backup_full_interval` gets a new full even without a push, so its old chain can expire. This is what makes a history rewrite leave the bucket ([erasure.md](erasure.md)).
-- **Deleted repos.** A repo deleted for longer than `backup_retention` loses all its bundles.
+- **Deleted repos.** A repo deleted for longer than `backup_retention` loses all its bundles. Until `delete_grace` (30d, at most `backup_retention`) has passed, a deleted repo's replicas are kept and it comes back whole with `gitdb repo deleted <org>` and `gitdb repo restore <org> <id> [--name <name>]`. `gitdb repo delete --now` skips the grace. After the grace, the backups are the only way back.
 
 Set the bucket's object lock to the same retention.
 

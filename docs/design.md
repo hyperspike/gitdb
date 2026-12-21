@@ -1161,6 +1161,7 @@ Replication factor is 3 and Q = 2.
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |
 | `backup_interval` / `backup_full_interval` | 1h (only if changed) / 7d |
 | `backup_retention` | 30d (object lock to match) |
+| `delete_grace` | 30d (a deleted repo is kept whole and can be restored; at most `backup_retention`, M6.D1) |
 | `read_concurrency` / `read_timeout` | 32 per node / 60s (public git API reads, M5) |
 | `archive_cache_size` | 1 GiB per node (archives by tree, M5) |
 | Restore-test sample | 1% of repos per day, at least 20 |

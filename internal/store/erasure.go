@@ -229,10 +229,18 @@ func OrgErasure(ctx context.Context, q AdminQuerier, org string) (ErasureReport,
 }
 
 // DeletedReplicas implements reconciler.ErasureStore. An org being erased is left to the
-// erasure, which records its own steps.
-func (s ReconcilerStore) DeletedReplicas(ctx context.Context, limit int) ([]reconciler.ErasureReplica, error) {
+// erasure, which records its own steps. The claim takes each repo's row lock, as
+// admin_restore_repo does, so a restore either wins outright or finds the repo claimed.
+func (s ReconcilerStore) DeletedReplicas(ctx context.Context, now time.Time, grace time.Duration, limit int) ([]reconciler.ErasureReplica, error) {
+	if _, err := s.Pool.Exec(ctx, `UPDATE repos p SET purge_started_at = now()
+		 WHERE p.deleted_at IS NOT NULL AND p.purge_started_at IS NULL
+		   AND (p.purge_now OR p.deleted_at <= $1::timestamptz - $2 * interval '1 microsecond')
+		   AND NOT EXISTS (SELECT 1 FROM org_erasures e WHERE e.org_id = p.org_id AND e.completed_at IS NULL)`,
+		now, grace.Microseconds()); err != nil {
+		return nil, err
+	}
 	rows, err := s.Pool.Query(ctx, `SELECT r.repo_id, r.node_id FROM replicas r
-		  JOIN repos p ON p.id = r.repo_id AND p.deleted_at IS NOT NULL
+		  JOIN repos p ON p.id = r.repo_id AND p.deleted_at IS NOT NULL AND p.purge_started_at IS NOT NULL
 		  JOIN nodes n ON n.id = r.node_id AND n.state <> 'dead'
 		 WHERE NOT EXISTS (SELECT 1 FROM org_erasures e WHERE e.org_id = p.org_id AND e.completed_at IS NULL)
 		 ORDER BY p.deleted_at, r.repo_id, r.node_id LIMIT $1`, limit)

@@ -33,7 +33,7 @@ var requiredMetrics = map[string][]string{
 		"gitdb_node_identity_violations_total",
 	},
 	"reconciler": {
-		"gitdb_replicas_behind", "gitdb_replicas_behind_max_age_seconds", "gitdb_repos_below_quorum",
+		"gitdb_replicas_behind", "gitdb_replicas_behind_max_age_seconds", "gitdb_repos_below_quorum", "gitdb_repos_deleted_pending",
 		"gitdb_maintenance_due_replicas", "gitdb_node_heartbeat_age_seconds", "gitdb_nodes",
 		"gitdb_backup_oldest_unbacked_seconds", "gitdb_backup_overdue_repos", "gitdb_restore_tests_total",
 		"gitdb_kek_errors_total", "gitdb_secret_findings", "gitdb_reconciler_loop_last_success_timestamp_seconds",

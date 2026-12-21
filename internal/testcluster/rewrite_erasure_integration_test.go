@@ -18,7 +18,7 @@ import (
 func TestHistoryRewriteErasure(t *testing.T) {
 	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Backups: true,
 		// The bounds scaled down, so the fake clock has hours rather than weeks to advance.
-		Env: append([]string{"GITDB_PRUNE_GRACE=1s", "GITDB_BACKUP_FULL_INTERVAL=3h", "GITDB_BACKUP_RETENTION=6h"}, reconcilerEnv...)})
+		Env: append([]string{"GITDB_PRUNE_GRACE=1s", "GITDB_BACKUP_FULL_INTERVAL=3h", "GITDB_BACKUP_RETENTION=6h", "GITDB_DELETE_GRACE=6h"}, reconcilerEnv...)})
 	g, u, src := pushSetup(t, c)
 	g.run(src, "push", "-q", u, "main")
 	pii := g.commit(src, "contact.txt", "jane doe, 1 main st")

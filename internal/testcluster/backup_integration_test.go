@@ -20,7 +20,7 @@ import (
 // bundles. F32: with the KEK store unavailable backups wait, and pushes don't notice.
 func TestBackups(t *testing.T) {
 	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Backups: true,
-		Env: append([]string{"GITDB_KEK_ROTATION=3h", "GITDB_BACKUP_RETENTION=2h"}, reconcilerEnv...)}) // backup_interval stays 1h
+		Env: append([]string{"GITDB_KEK_ROTATION=3h", "GITDB_BACKUP_RETENTION=2h", "GITDB_DELETE_GRACE=2h"}, reconcilerEnv...)}) // backup_interval stays 1h
 	g, u, src := pushSetup(t, c)
 	g.run(src, "push", "-q", u, "main")
 	repo := repoID(t, c)

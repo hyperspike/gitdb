@@ -60,6 +60,7 @@ Here are the key metrics of design §13 and the names they export under. All car
 | Repos with replicas sharing a host or short of a zone | `gitdb_repos_misplaced{domain}`, `gitdb_reconciler_replicas_moved_total{reason="spread"}` | reconciler |
 | Replicas moved off full nodes | `gitdb_reconciler_replicas_moved_total{reason="space"}` | reconciler |
 | Repos with one healthy replica, and replicas added to reach `replication_factor` (M5.S1) | `gitdb_single_replica_repos`, `gitdb_reconciler_replicas_moved_total{reason="replication"}` | reconciler |
+| Deleted repos kept inside `delete_grace`, and those past it not yet purged (M6.D1) | `gitdb_repos_deleted_pending{state="grace"\|"purging"}` | reconciler |
 | Replicas missing from a node's disk | `gitdb_node_replicas_missing` | node |
 | Quarantine bytes | `gitdb_node_quarantine_bytes` | node |
 | Maintenance queue depth | `gitdb_maintenance_due_replicas` | reconciler |

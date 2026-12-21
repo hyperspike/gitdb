@@ -166,32 +166,88 @@ func TestOrgErasure(t *testing.T) {
 	}
 }
 
-// A deleted repo's bytes leave every node: admin_delete_repo keeps the row for audit, and
-// the purge-deleted loop removes the replicas' data, then their rows.
-func TestPurgeDeletedRepo(t *testing.T) {
-	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Env: reconcilerEnv})
+// M6.D1: a deleted repo is kept whole for delete_grace. Restored within it, it comes back
+// under its id with its history, and takes pushes. Deleted again and left past the grace, its
+// bytes leave every node (the row stays for audit) and it can't be restored. A delete with
+// --now skips the grace.
+func TestDeleteGrace(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Env: append([]string{"GITDB_DELETE_GRACE=2h"}, reconcilerEnv...)})
 	g, u, src := pushSetup(t, c)
 	g.run(src, "push", "-q", u, "main")
 	repo := repoID(t, c)
+	id := fmt.Sprint(int64(repo))
 	nodes := c.Nodes()
-	for _, id := range nodes {
-		if _, err := os.Stat(node.RepoPath(c.DataDir(id), repo)); err != nil {
-			t.Fatalf("%s has no replica before the delete: %v", id, err)
+	held := func() bool {
+		for _, n := range nodes {
+			if _, err := os.Stat(node.RepoPath(c.DataDir(n), repo)); err != nil {
+				return false
+			}
 		}
+		return c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1`, int64(repo)) == len(nodes)
 	}
-	if _, err := c.DB.Super.Exec(tctx(t), `UPDATE repos SET deleted_at = now(), path = path || '.deleted-' || id WHERE id = $1`, int64(repo)); err != nil {
-		t.Fatal(err)
-	}
-	tick(t, c, time.Minute, "the deleted repo's replicas to be purged", func() bool {
+	purged := func() bool {
+		for _, n := range nodes {
+			if _, err := os.Stat(node.RepoPath(c.DataDir(n), repo)); !errors.Is(err, os.ErrNotExist) {
+				return false
+			}
+		}
 		return c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1`, int64(repo)) == 0
-	})
-	for _, id := range nodes {
-		if _, err := os.Stat(node.RepoPath(c.DataDir(id), repo)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s still holds the deleted repo: %v", id, err)
-		}
+	}
+	ann := newCLI(t, c.GitURL(0), c.Token("ann", "acme", "admin"))
+	pending := func(state string, want float64) func() bool {
+		return func() bool { return c.ReconcilerMetric(0, `gitdb_repos_deleted_pending{state="`+state+`"}`) == want }
+	}
+
+	// Deleted, then an hour on: still whole, listed as restorable, and gone from git.
+	ann.ok("repo", "delete", "acme/api")
+	for range 6 {
+		c.Clock().Advance(10 * time.Minute)
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !held() {
+		t.Fatal("the deleted repo was purged inside the grace")
+	}
+	tick(t, c, time.Second, "the grace gauge", pending("grace", 1))
+	if out := ann.ok("repo", "deleted", "acme"); !strings.Contains(out, `"path": "acme/api"`) || !strings.Contains(out, `"restorable": true`) {
+		t.Fatalf("deleted repos: %s", out)
+	}
+	if out, err := g.try(t.TempDir(), "ls-remote", u); err == nil {
+		t.Fatalf("a deleted repo answers: %q", out)
+	}
+
+	// Restored: same id, same history, and pushes work.
+	newCLI(t, c.GitURL(0), c.Token("bob", "acme", "write")).fails("org admin", "repo", "restore", "acme", id)
+	if out := ann.ok("repo", "restore", "acme", id); !strings.Contains(out, `"path": "acme/api"`) || !strings.Contains(out, `"id": `+id) {
+		t.Fatalf("restore: %s", out)
+	}
+	g.commit(src, "a", "2")
+	g.run(src, "push", "-q", u, "main")
+	ann.fails("no deleted repo", "repo", "restore", "acme", id)
+	tick(t, c, time.Second, "the grace gauge to clear", pending("grace", 0))
+
+	// Deleted again; past the grace it's purged, and a restore is refused.
+	ann.ok("repo", "delete", "acme/api")
+	tick(t, c, 10*time.Minute, "the deleted repo's replicas to be purged", purged)
+	ann.fails("being purged", "repo", "restore", "acme", id)
+	if out := ann.ok("repo", "deleted", "acme"); !strings.Contains(out, `"restorable": false`) {
+		t.Fatalf("deleted repos after the purge: %s", out)
 	}
 	if n := c.count(t, `SELECT count(*) FROM repos WHERE id = $1`, int64(repo)); n != 1 {
 		t.Error("the repo row went too")
 	}
+	tick(t, c, time.Second, "the purging gauge to clear", func() bool { return pending("purging", 0)() && pending("grace", 0)() })
+
+	// --now: purged on the next pass, with no clock to wait out.
+	c.Seed("acme/web", false)
+	g.run(src, "push", "-q", c.RepoURL(0, "acme/web", c.Token("alice", "acme", "write")), "main")
+	var web int64
+	if err := c.DB.Super.QueryRow(tctx(t), `SELECT id FROM repos WHERE path = 'acme/web'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	ann.ok("repo", "delete", "acme/web", "--now")
+	tick(t, c, time.Second, "the repo deleted --now to be purged", func() bool {
+		return c.count(t, `SELECT count(*) FROM replicas WHERE repo_id = $1`, web) == 0
+	})
+	ann.fails("being purged", "repo", "restore", "acme", fmt.Sprint(web))
 	c.Check(t)
 }

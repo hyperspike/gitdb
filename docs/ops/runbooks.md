@@ -53,6 +53,26 @@ SELECT p.path, rp.node_id, rp.lost_at, n.state
 
 A single lost replica, where other replicas of the repo are still on disk, doesn't fire this alert. It shows in `gitdb_node_replicas_missing`. `gitdb-admin check --full` reports it under I1. Heal does not yet repair it on its own.
 
+## GitDBDeletedRepoPurgeStuck
+
+**Means.** Repos deleted longer than `delete_grace` ago, or deleted with `--now`, still have replicas on nodes that aren't dead after an hour (M6.D1). The `purge-deleted` loop retries them every minute, so one node it can't reach, or a `DeleteRepo` failing on it, keeps them counted. Their bytes stay on that disk past the published retention.
+
+**Look.** The reconciler's log names the repo and node of each failed purge. Which repos and where:
+
+```sql
+SELECT p.id, p.path, p.deleted_at, p.purge_started_at, rp.node_id, n.state
+  FROM repos p JOIN replicas rp ON rp.repo_id = p.id JOIN nodes n ON n.id = rp.node_id
+ WHERE p.deleted_at IS NOT NULL AND (p.purge_now OR p.purge_started_at IS NOT NULL) AND n.state <> 'dead'
+ ORDER BY p.deleted_at, rp.node_id;
+```
+
+**Act.**
+- A node that is down but will come back: nothing to do; the purge finishes when it returns.
+- A node that won't come back: mark it dead ([Nodes, routers and the reconciler](nodes-and-routers.md)). Its rows go with the last live replica's purge, and its disk is retired as [Disk encryption](disk-encryption.md) describes.
+- A `DeleteRepo` that fails on a live node: check the node's log and the repo directory's permissions, then let the next pass retry.
+
+`gitdb_repos_deleted_pending{state="grace"}` is the count still restorable, for the record; it doesn't alert.
+
 ## GitDBReplicasBehind
 
 **Meaning.** A replica has been missing a committed generation for over 10 minutes. Heal normally catches a replica up within seconds of `heal_after`.

@@ -206,7 +206,7 @@ func (g *GRPC) DeleteRepo(ctx context.Context, req *adminv1.DeleteRepoRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if err := g.API.DeleteRepo(ctx, p, id, path); err != nil {
+	if err := g.API.DeleteRepo(ctx, p, id, path, req.GetNow()); err != nil {
 		return nil, g.grpcErr(ctx, "DeleteRepo", err)
 	}
 	return &adminv1.DeleteRepoResponse{}, nil
@@ -384,4 +384,37 @@ func (g *GRPC) CancelTransfer(ctx context.Context, req *adminv1.CancelTransferRe
 		return nil, g.grpcErr(ctx, "CancelTransfer", err)
 	}
 	return &adminv1.CancelTransferResponse{}, nil
+}
+
+// RestoreRepo implements adminv1.AdminServiceServer.
+func (g *GRPC) RestoreRepo(ctx context.Context, req *adminv1.RestoreRepoRequest) (*adminv1.RestoreRepoResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetRepoId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "repo_id: the deleted repo's id")
+	}
+	r, err := g.API.RestoreRepo(ctx, p, req.GetOrg(), req.GetRepoId(), req.GetName())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "RestoreRepo", err)
+	}
+	return &adminv1.RestoreRepoResponse{Repo: repoPB(r)}, nil
+}
+
+// ListDeletedRepos implements adminv1.AdminServiceServer.
+func (g *GRPC) ListDeletedRepos(ctx context.Context, req *adminv1.ListDeletedReposRequest) (*adminv1.ListDeletedReposResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ds, err := g.API.ListDeletedRepos(ctx, p, req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "ListDeletedRepos", err)
+	}
+	out := &adminv1.ListDeletedReposResponse{}
+	for _, d := range ds {
+		out.Repos = append(out.Repos, &adminv1.DeletedRepo{Id: d.ID, Path: d.Path, DeletedAt: timestamppb.New(d.DeletedAt), Restorable: d.Restorable})
+	}
+	return out, nil
 }

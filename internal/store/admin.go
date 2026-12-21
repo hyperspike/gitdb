@@ -200,11 +200,38 @@ func (s AdminStore) CreateRepo(ctx context.Context, actor *auth.Principal, org i
 }
 
 // DeleteRepo implements adminapi.Store.
-func (s AdminStore) DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64) error {
+func (s AdminStore) DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64, now bool) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_repo($1, $2, $3)`, actor.ID, cred(actor), repo)
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_repo($1, $2, $3, $4)`, actor.ID, cred(actor), repo, now)
 		return err
 	})
+}
+
+// RestoreRepo implements adminapi.Store.
+func (s AdminStore) RestoreRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string) (string, error) {
+	var out string
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT gitdb.admin_restore_repo($1, $2, $3, $4)`, actor.ID, cred(actor), repo, path).Scan(&out)
+	})
+	return out, err
+}
+
+// ListDeletedRepos implements adminapi.Store.
+func (s AdminStore) ListDeletedRepos(ctx context.Context, actor *auth.Principal, org int64) ([]adminapi.DeletedRepo, error) {
+	var out []adminapi.DeletedRepo
+	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, path, deleted_at, restorable FROM gitdb.admin_list_deleted_repos($1, $2, $3)`,
+			actor.ID, cred(actor), org)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.DeletedRepo, error) {
+			var d adminapi.DeletedRepo
+			return d, r.Scan(&d.ID, &d.Path, &d.DeletedAt, &d.Restorable)
+		})
+		return err
+	})
+	return out, err
 }
 
 // RenameRepo implements adminapi.Store.

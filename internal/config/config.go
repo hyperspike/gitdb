@@ -62,6 +62,7 @@ var Defaults = map[string]string{
 	"backup_interval":            "1h",
 	"backup_full_interval":       "7d",
 	"backup_retention":           "30d",
+	"delete_grace":               "30d",
 	"erasure_window":             "7d",
 	"kek_snapshot_retention":     "1d",
 	"read_concurrency":           "32",
@@ -297,6 +298,9 @@ type Reconciler struct {
 	BackupInterval     Duration `key:"backup_interval" design:"backup_interval"`
 	BackupFullInterval Duration `key:"backup_full_interval" design:"backup_full_interval"`
 	BackupRetention    Duration `key:"backup_retention" design:"backup_retention"`
+	// DeleteGrace is how long a deleted repo is kept whole, and can be restored, before its
+	// replicas are purged (M6.D1). It may not exceed backup_retention.
+	DeleteGrace Duration `key:"delete_grace" design:"delete_grace"`
 	// ErasureWindow is the published bound for erasing a tenant from live systems (design
 	// §11.10). KEKSnapshotRetention is how long the KEK store keeps its own snapshots (Raft
 	// snapshots, KMS backups): a destroyed KEK survives in them that long, so it must be

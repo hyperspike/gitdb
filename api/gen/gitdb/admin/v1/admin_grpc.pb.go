@@ -19,25 +19,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AdminService_CreateOrg_FullMethodName      = "/gitdb.admin.v1.AdminService/CreateOrg"
-	AdminService_GetOrg_FullMethodName         = "/gitdb.admin.v1.AdminService/GetOrg"
-	AdminService_ListOrgs_FullMethodName       = "/gitdb.admin.v1.AdminService/ListOrgs"
-	AdminService_CreateRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/CreateRepo"
-	AdminService_GetRepo_FullMethodName        = "/gitdb.admin.v1.AdminService/GetRepo"
-	AdminService_ListRepos_FullMethodName      = "/gitdb.admin.v1.AdminService/ListRepos"
-	AdminService_RenameRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/RenameRepo"
-	AdminService_DeleteRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/DeleteRepo"
-	AdminService_ForkRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/ForkRepo"
-	AdminService_DetachFork_FullMethodName     = "/gitdb.admin.v1.AdminService/DetachFork"
-	AdminService_OfferTransfer_FullMethodName  = "/gitdb.admin.v1.AdminService/OfferTransfer"
-	AdminService_ListTransfers_FullMethodName  = "/gitdb.admin.v1.AdminService/ListTransfers"
-	AdminService_AcceptTransfer_FullMethodName = "/gitdb.admin.v1.AdminService/AcceptTransfer"
-	AdminService_CancelTransfer_FullMethodName = "/gitdb.admin.v1.AdminService/CancelTransfer"
-	AdminService_CreateUser_FullMethodName     = "/gitdb.admin.v1.AdminService/CreateUser"
-	AdminService_GetUser_FullMethodName        = "/gitdb.admin.v1.AdminService/GetUser"
-	AdminService_GetIssuer_FullMethodName      = "/gitdb.admin.v1.AdminService/GetIssuer"
-	AdminService_LinkIdentity_FullMethodName   = "/gitdb.admin.v1.AdminService/LinkIdentity"
-	AdminService_UnlinkIdentity_FullMethodName = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
+	AdminService_CreateOrg_FullMethodName        = "/gitdb.admin.v1.AdminService/CreateOrg"
+	AdminService_GetOrg_FullMethodName           = "/gitdb.admin.v1.AdminService/GetOrg"
+	AdminService_ListOrgs_FullMethodName         = "/gitdb.admin.v1.AdminService/ListOrgs"
+	AdminService_CreateRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/CreateRepo"
+	AdminService_GetRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/GetRepo"
+	AdminService_ListRepos_FullMethodName        = "/gitdb.admin.v1.AdminService/ListRepos"
+	AdminService_RenameRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/RenameRepo"
+	AdminService_DeleteRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/DeleteRepo"
+	AdminService_RestoreRepo_FullMethodName      = "/gitdb.admin.v1.AdminService/RestoreRepo"
+	AdminService_ListDeletedRepos_FullMethodName = "/gitdb.admin.v1.AdminService/ListDeletedRepos"
+	AdminService_ForkRepo_FullMethodName         = "/gitdb.admin.v1.AdminService/ForkRepo"
+	AdminService_DetachFork_FullMethodName       = "/gitdb.admin.v1.AdminService/DetachFork"
+	AdminService_OfferTransfer_FullMethodName    = "/gitdb.admin.v1.AdminService/OfferTransfer"
+	AdminService_ListTransfers_FullMethodName    = "/gitdb.admin.v1.AdminService/ListTransfers"
+	AdminService_AcceptTransfer_FullMethodName   = "/gitdb.admin.v1.AdminService/AcceptTransfer"
+	AdminService_CancelTransfer_FullMethodName   = "/gitdb.admin.v1.AdminService/CancelTransfer"
+	AdminService_CreateUser_FullMethodName       = "/gitdb.admin.v1.AdminService/CreateUser"
+	AdminService_GetUser_FullMethodName          = "/gitdb.admin.v1.AdminService/GetUser"
+	AdminService_GetIssuer_FullMethodName        = "/gitdb.admin.v1.AdminService/GetIssuer"
+	AdminService_LinkIdentity_FullMethodName     = "/gitdb.admin.v1.AdminService/LinkIdentity"
+	AdminService_UnlinkIdentity_FullMethodName   = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -77,7 +79,17 @@ type AdminServiceClient interface {
 	// RenameRepo renames a repo within its org (M5.M1). Its id stays, and the old path
 	// redirects for redirect (0: none; at most a year).
 	RenameRepo(ctx context.Context, in *RenameRepoRequest, opts ...grpc.CallOption) (*RenameRepoResponse, error)
+	// DeleteRepo deletes a repo and frees its path. It is kept whole for delete_grace (30 days
+	// by default) and can be restored meanwhile, unless now asks for its replicas to be purged
+	// at once. Repo admins.
 	DeleteRepo(ctx context.Context, in *DeleteRepoRequest, opts ...grpc.CallOption) (*DeleteRepoResponse, error)
+	// RestoreRepo brings a deleted repo back under its id, with its refs, history and grants,
+	// as name (the name it had, when empty). FAILED_PRECONDITION once its purge has started (or
+	// no healthy replica is left): restoring from backup is the way back then; ALREADY_EXISTS
+	// when the name is taken. Org admins.
+	RestoreRepo(ctx context.Context, in *RestoreRepoRequest, opts ...grpc.CallOption) (*RestoreRepoResponse, error)
+	// ListDeletedRepos lists an org's deleted repos, newest first. Org admins.
+	ListDeletedRepos(ctx context.Context, in *ListDeletedReposRequest, opts ...grpc.CallOption) (*ListDeletedReposResponse, error)
 	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
 	// The fork shares the source's object pool, created on the first fork, and is placed on the
 	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -201,6 +213,26 @@ func (c *adminServiceClient) DeleteRepo(ctx context.Context, in *DeleteRepoReque
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteRepoResponse)
 	err := c.cc.Invoke(ctx, AdminService_DeleteRepo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) RestoreRepo(ctx context.Context, in *RestoreRepoRequest, opts ...grpc.CallOption) (*RestoreRepoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestoreRepoResponse)
+	err := c.cc.Invoke(ctx, AdminService_RestoreRepo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListDeletedRepos(ctx context.Context, in *ListDeletedReposRequest, opts ...grpc.CallOption) (*ListDeletedReposResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListDeletedReposResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListDeletedRepos_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +386,17 @@ type AdminServiceServer interface {
 	// RenameRepo renames a repo within its org (M5.M1). Its id stays, and the old path
 	// redirects for redirect (0: none; at most a year).
 	RenameRepo(context.Context, *RenameRepoRequest) (*RenameRepoResponse, error)
+	// DeleteRepo deletes a repo and frees its path. It is kept whole for delete_grace (30 days
+	// by default) and can be restored meanwhile, unless now asks for its replicas to be purged
+	// at once. Repo admins.
 	DeleteRepo(context.Context, *DeleteRepoRequest) (*DeleteRepoResponse, error)
+	// RestoreRepo brings a deleted repo back under its id, with its refs, history and grants,
+	// as name (the name it had, when empty). FAILED_PRECONDITION once its purge has started (or
+	// no healthy replica is left): restoring from backup is the way back then; ALREADY_EXISTS
+	// when the name is taken. Org admins.
+	RestoreRepo(context.Context, *RestoreRepoRequest) (*RestoreRepoResponse, error)
+	// ListDeletedRepos lists an org's deleted repos, newest first. Org admins.
+	ListDeletedRepos(context.Context, *ListDeletedReposRequest) (*ListDeletedReposResponse, error)
 	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
 	// The fork shares the source's object pool, created on the first fork, and is placed on the
 	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -427,6 +469,12 @@ func (UnimplementedAdminServiceServer) RenameRepo(context.Context, *RenameRepoRe
 }
 func (UnimplementedAdminServiceServer) DeleteRepo(context.Context, *DeleteRepoRequest) (*DeleteRepoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteRepo not implemented")
+}
+func (UnimplementedAdminServiceServer) RestoreRepo(context.Context, *RestoreRepoRequest) (*RestoreRepoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RestoreRepo not implemented")
+}
+func (UnimplementedAdminServiceServer) ListDeletedRepos(context.Context, *ListDeletedReposRequest) (*ListDeletedReposResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListDeletedRepos not implemented")
 }
 func (UnimplementedAdminServiceServer) ForkRepo(context.Context, *ForkRepoRequest) (*ForkRepoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForkRepo not implemented")
@@ -622,6 +670,42 @@ func _AdminService_DeleteRepo_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AdminServiceServer).DeleteRepo(ctx, req.(*DeleteRepoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_RestoreRepo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreRepoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).RestoreRepo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_RestoreRepo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).RestoreRepo(ctx, req.(*RestoreRepoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListDeletedRepos_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListDeletedReposRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListDeletedRepos(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListDeletedRepos_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListDeletedRepos(ctx, req.(*ListDeletedReposRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -862,6 +946,14 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteRepo",
 			Handler:    _AdminService_DeleteRepo_Handler,
+		},
+		{
+			MethodName: "RestoreRepo",
+			Handler:    _AdminService_RestoreRepo_Handler,
+		},
+		{
+			MethodName: "ListDeletedRepos",
+			Handler:    _AdminService_ListDeletedRepos_Handler,
 		},
 		{
 			MethodName: "ForkRepo",

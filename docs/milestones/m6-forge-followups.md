@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1's forks and transfers built 2026-12-21; its restore waits on D1, and wikis on a decision · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -39,7 +39,7 @@ The phases are ordered by when Hagane needs each item. Phase 1 blocks S3. Phase 
 - The source is looked up with `GetRepo`'s visibility check, so forking a repo the caller can't read is NOT_FOUND, not PERMISSION_DENIED.
 - `gitdbtest.Options.Reconciler` runs the reconciler on the wall clock, so an accepted transfer moves (within about 10s) in a forge's tests. Helpers weren't needed: the client's `Admin` calls are as short.
 - Tests: `TestAdminServiceForksAndTransfers` (gitdbtest) forks into another org and into the same org, detaches, declines and re-offers a transfer, checks the repo is frozen meanwhile, and waits for the reconciler to move it under its id. `TestForks` and `TestRepoTransfer` cover the REST side unchanged.
-- Still open here: `RestoreRepo` (with M6.D1) and wikis.
+- `RestoreRepo` and `ListDeletedRepos` came with M6.D1. Still open here: wikis.
 
 #### M6.H1 PR-merge context in PolicyHook
 
@@ -113,8 +113,17 @@ Today a delete soft-deletes the repo and frees its name, `purge-deleted` wipes i
 - **Bounds checked at start.** The reconciler refuses to start unless `delete_grace` ≤ `backup_retention`, so a restore point always exists for the whole grace period.
 - **Erasure skips the grace.** An erasure request, an org erasure or an explicit "delete now" goes straight to the purge, since `erasure_window` (7d) is shorter than the grace. `TestHistoryRewriteErasure` and the crypto-shred tests keep passing.
 - **After the grace**, restoring from backup into a new row (the M4.B2 open item) is the fallback, while bundles are still inside retention.
-- **Quota.** A repo in grace still counts against its org's space. Admins can purge early.
-- **Metrics and tests:** `gitdb_repos_deleted_pending` gauge; `TestDeleteGraceRestore` (delete, restore, push, fetch, same id), `TestDeleteGracePurge` (clock past the grace), and the erasure path skipping it.
+- **Space.** A repo in grace still takes its disk. Admins can purge early with "delete now".
+
+*As built (2026-12-21):*
+- **Schema (migration 0036).** `repos.purge_now` and `repos.purge_started_at`. Each pass of `purge-deleted` first claims, under the row lock, the repos deleted for `delete_grace` by the reconciler's clock (or marked `purge_now`), setting `purge_started_at`; only claimed repos lose replicas. `admin_restore_repo` takes the same row lock and refuses a claimed repo, so a restore and a purge never interleave. Orgs being erased are still left to the erasure. No backfill: repos deleted before 0036 were already purged, so restore finds no healthy replica and refuses them.
+- **Delete.** A new 4-argument `admin_delete_repo(…, now)`. The 3-argument one stays for the previous release's routers and means "with the grace". The admin API's rollbacks (a failed `CreateRepo` or fork) delete with `now`.
+- **Restore.** `admin_restore_repo` needs an org admin, an unclaimed repo and a healthy replica on a node that isn't dead (otherwise FAILED_PRECONDITION: restore from backup). It returns the repo at the path it had (the `.deleted-<id>` suffix stripped) or at a new name in the org; a path in use is ALREADY_EXISTS. Grants, refs, `ref_log` and the generation are untouched, and the heal loop brings the replica count back up if a node went meanwhile. The definer functions read `nodes` now (a new `owner_read` policy, as 0014 gave `replicas`).
+- **Surfaces.** gRPC: `DeleteRepoRequest.now`, `RestoreRepo`, `ListDeletedRepos` (path, `deleted_at`, `restorable`). REST: `DELETE …/repos/{repo}?now=true`, `GET /api/v1/orgs/{org}/deleted-repos`, `POST …/deleted-repos/{id}/restore`. CLI: `repo delete --now`, `repo deleted`, `repo restore <org> <id> [--name]`.
+- **Config.** `delete_grace` (30d) in design §13; the reconciler refuses to start when it exceeds `backup_retention`.
+- **No stream event on restore.** `ref_log` doesn't change, and the forge made the call, so it knows.
+- **Tests.** `TestDeleteGrace` (testcluster, replacing `TestPurgeDeletedRepo`): an hour into a 2h grace the replicas are all there and listed as restorable; a non-admin can't restore; the restore keeps the id, and pushes work; past the grace every node's copy is gone, the row stays, and restore says "being purged"; `--now` purges on the next pass. `TestAdminService` (gitdbtest) restores over gRPC onto a new name after a path clash, and checks `now` leaves nothing to restore.
+- **Gauge and alert.** The status loop exports `gitdb_repos_deleted_pending{state}`: `grace` counts deleted repos still restorable, and `purging` those due (past the grace, or deleted `--now`) that still have replicas on nodes that aren't dead. GitDBDeletedRepoPurgeStuck (a warning) fires when `purging` stays above 0 for an hour, with a runbook entry. `TestDeleteGrace` watches the gauge rise and clear, `TestMetricsLintAndPresence` requires it, and `alerts_test.yml` covers the alert.
 
 ### Phase 3: mirrors
 

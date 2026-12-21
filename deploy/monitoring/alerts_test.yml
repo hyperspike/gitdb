@@ -18,6 +18,10 @@ tests:
         values: 0x70
       - series: gitdb_single_replica_repos{instance="rc1"}
         values: 3x70
+      - series: gitdb_repos_deleted_pending{instance="rc1", state="purging"}
+        values: 0 2x70
+      - series: gitdb_repos_deleted_pending{instance="rc1", state="grace"}
+        values: 5x70
       - series: gitdb_nodes{instance="rc1", state="active"}
         values: 1x10 3x60
       - series: gitdb_backup_oldest_unbacked_seconds{instance="rc1"}
@@ -89,6 +93,17 @@ tests:
               summary: 3 repos have a single healthy replica
               description: Losing that one disk loses their pushes since the last backup. The reconciler raises them to replication_factor when nodes allow.
               runbook: docs/ops/runbooks.md#gitdbsinglereplicarepos
+      - eval_time: 30m
+        alertname: GitDBDeletedRepoPurgeStuck
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: GitDBDeletedRepoPurgeStuck
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: 2 deleted repos are past their grace and not yet purged
+              description: The purge-deleted loop retries every minute; a node it can't reach, or a failing DeleteRepo, keeps the data on disk.
+              runbook: docs/ops/runbooks.md#gitdbdeletedrepopurgestuck
       - eval_time: 12m
         alertname: GitDBBackupRPO
         exp_alerts:

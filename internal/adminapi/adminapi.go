@@ -75,6 +75,16 @@ type Transfer struct {
 	LastError  string     `json:"last_error,omitempty"`
 }
 
+// DeletedRepo is a repo deleted within its org, as ListDeletedRepos lists it (M6.D1).
+type DeletedRepo struct {
+	ID int64 `json:"id"`
+	// Path is the path it had when it was deleted.
+	Path      string    `json:"path"`
+	DeletedAt time.Time `json:"deleted_at"`
+	// Restorable: its purge hasn't started and a healthy replica is left.
+	Restorable bool `json:"restorable"`
+}
+
 // Store is the API's PostgreSQL side. actor carries the principal and credential of the caller.
 type Store interface {
 	OrgByName(ctx context.Context, name string) (Org, error)
@@ -106,7 +116,12 @@ type Store interface {
 	DeleteGrant(ctx context.Context, actor *auth.Principal, org, grant int64) error
 	ListNodes(ctx context.Context) ([]Node, error)
 	CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public bool, nodes []transport.NodeID) (int64, error)
-	DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64) error
+	// DeleteRepo soft-deletes repo; its replicas are purged after delete_grace, or at once
+	// with now. RestoreRepo brings a deleted repo back at path (empty: its old one) and
+	// returns the path; ListDeletedRepos lists org's deleted repos (M6.D1).
+	DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64, now bool) error
+	RestoreRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string) (string, error)
+	ListDeletedRepos(ctx context.Context, actor *auth.Principal, org int64) ([]DeletedRepo, error)
 	ListRepos(ctx context.Context, actor *auth.Principal, org int64) ([]Repo, error)
 	RepoByPath(ctx context.Context, org int64, path string) (Repo, error)
 	// GetRepo returns the repo with id (or, when id is 0, path) in org if actor can see it, as
@@ -205,6 +220,8 @@ func New(cfg Config) *API {
 	h("GET /api/v1/orgs/{org}/repos", a.listRepos)
 	h("POST /api/v1/orgs/{org}/repos", a.createRepo)
 	h("DELETE /api/v1/orgs/{org}/repos/{repo}", a.deleteRepo)
+	h("GET /api/v1/orgs/{org}/deleted-repos", a.listDeletedRepos)
+	h("POST /api/v1/orgs/{org}/deleted-repos/{id}/restore", a.restoreRepo)
 	h("PUT /api/v1/orgs/{org}/repos/{repo}/protection", a.setProtection)
 	h("PUT /api/v1/orgs/{org}/protection-default", a.setOrgProtectionDefault)
 	h("POST /api/v1/orgs/{org}/repos/{repo}/forks", a.createFork)
@@ -742,7 +759,29 @@ func (a *API) deleteRepo(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, a.cfg.Store.DeleteRepo(r.ctx, r.actor, o.ID, rp.ID)
+	return nil, a.cfg.Store.DeleteRepo(r.ctx, r.actor, o.ID, rp.ID, r.URL.Query().Get("now") == "true")
+}
+
+func (a *API) listDeletedRepos(r *request) (any, error) {
+	out, err := a.ListDeletedRepos(r.ctx, r.actor, r.PathValue("org"))
+	if out == nil {
+		out = []DeletedRepo{}
+	}
+	return out, err
+}
+
+func (a *API) restoreRepo(r *request) (any, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return nil, bad("deleted repo id: the repo's id")
+	}
+	var in struct {
+		Name string `json:"name"` // default: the name it had
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	return a.RestoreRepo(r.ctx, r.actor, r.PathValue("org"), id, in.Name)
 }
 
 func (a *API) setProtection(r *request) (any, error) {

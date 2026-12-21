@@ -40,7 +40,17 @@ service AdminService {
   // RenameRepo renames a repo within its org (M5.M1). Its id stays, and the old path
   // redirects for redirect (0: none; at most a year).
   rpc RenameRepo(RenameRepoRequest) returns (RenameRepoResponse);
+  // DeleteRepo deletes a repo and frees its path. It is kept whole for delete_grace (30 days
+  // by default) and can be restored meanwhile, unless now asks for its replicas to be purged
+  // at once. Repo admins.
   rpc DeleteRepo(DeleteRepoRequest) returns (DeleteRepoResponse);
+  // RestoreRepo brings a deleted repo back under its id, with its refs, history and grants,
+  // as name (the name it had, when empty). FAILED_PRECONDITION once its purge has started (or
+  // no healthy replica is left): restoring from backup is the way back then; ALREADY_EXISTS
+  // when the name is taken. Org admins.
+  rpc RestoreRepo(RestoreRepoRequest) returns (RestoreRepoResponse);
+  // ListDeletedRepos lists an org's deleted repos, newest first. Org admins.
+  rpc ListDeletedRepos(ListDeletedReposRequest) returns (ListDeletedReposResponse);
 
   // ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
   // The fork shares the source's object pool, created on the first fork, and is placed on the
@@ -211,9 +221,40 @@ message RenameRepoResponse {
 
 message DeleteRepoRequest {
   gitdb.git.v1.Repository repository = 1;
+  // now purges the replicas at once, skipping delete_grace: nothing to restore afterwards
+  // but backups.
+  bool now = 2;
 }
 
 message DeleteRepoResponse {}
+
+message DeletedRepo {
+  int64 id = 1;
+  // path is the "org/name" it had when it was deleted.
+  string path = 2;
+  google.protobuf.Timestamp deleted_at = 3;
+  // restorable: its purge hasn't started and a healthy replica is left.
+  bool restorable = 4;
+}
+
+message RestoreRepoRequest {
+  string org = 1;
+  int64 repo_id = 2;
+  // name is the repo's name in org; the name it had when empty.
+  string name = 3;
+}
+
+message RestoreRepoResponse {
+  Repo repo = 1;
+}
+
+message ListDeletedReposRequest {
+  string org = 1;
+}
+
+message ListDeletedReposResponse {
+  repeated DeletedRepo repos = 1;
+}
 
 message ForkRepoRequest {
   // repository is the source.

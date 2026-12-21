@@ -139,7 +139,7 @@ Status: **In progress** — B1–B5 code-complete 2026-12-12 against compose ver
   - A chain that ends in incrementals on a full older than `backup_full_interval` gets a consolidating full even with no push, so the chain before it can expire.
   - `TestHistoryRewriteErasure` (testcluster) force-pushes away a commit. It checks that the commit is pruned from every replica after `prune_grace` and that the old chain leaves the bucket after retention. The test scales the bounds down (full 3h, retention 6h) because clockwork fires a 1s ticker once per fake second.
 - **Bounds checked at start.** The reconciler refuses to start when `kek_snapshot_retention` (1d, the KEK store's declared snapshot retention) isn't shorter than `erasure_window` (7d), or when `kek_rotation` doesn't exceed `backup_retention`. Both settings are in design §13.
-- **Deleted repos' bytes.** A `purge-deleted` loop now runs `DeleteRepo` on the replicas of repos deleted with `admin_delete_repo`, then drops their rows; the repo row stays for audit (`TestPurgeDeletedRepo`).
+- **Deleted repos' bytes.** A `purge-deleted` loop now runs `DeleteRepo` on the replicas of repos deleted with `admin_delete_repo`, then drops their rows; the repo row stays for audit (`TestPurgeDeletedRepo`; since M6.D1, after `delete_grace`, in `TestDeleteGrace`).
 - **Open.**
   - A shared cross-org pool keeps the erased org's unshared objects as cruft for `prune_grace` (14d), longer than `erasure_window`. Pruning sooner would race the other members' pushes (F15).
   - Replicas left `removing` after a drain or replacement still keep their data. Purging them needs a grace period that the drain tests can observe.

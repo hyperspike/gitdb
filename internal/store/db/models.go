@@ -229,6 +229,8 @@ type Repo struct {
 	DeletedAt          pgtype.Timestamptz
 	ForkedFrom         *int64
 	WriteQuorum        *int16
+	PurgeNow           bool
+	PurgeStartedAt     pgtype.Timestamptz
 }
 
 type RepoRedirect struct {

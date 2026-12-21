@@ -126,7 +126,7 @@ func (a *API) fork(ctx context.Context, actor *auth.Principal, o Org, src Repo, 
 			continue
 		}
 		a.cfg.Log.WarnContext(ctx, "admin api: fork on node failed; rolling back", "node", n, "repo", fp.Repo.ID, "err", err)
-		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, to.ID, fp.Repo.ID); derr != nil {
+		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, to.ID, fp.Repo.ID, true); derr != nil {
 			a.cfg.Log.ErrorContext(ctx, "admin api: rollback of fork failed", "repo", fp.Repo.ID, "err", derr)
 		}
 		return ForkPlacement{}, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)

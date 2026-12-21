@@ -17,6 +17,7 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 		st         reconciler.ClusterStatus
 		below, due int64
 		lost, one  int64
+		grace, prg int64
 		behindSecs float64
 	)
 	err := s.Pool.QueryRow(ctx, `SELECT
@@ -41,12 +42,19 @@ func (s ReconcilerStore) ClusterStatus(ctx context.Context, quorum int, alive, m
 		  (SELECT count(*) FROM repos p
 		    WHERE p.deleted_at IS NULL AND p.generation > 0 AND p.tier = 'hot'
 		      AND (SELECT count(*) FROM replicas rp
-		            WHERE rp.repo_id = p.id AND rp.state = 'healthy' AND rp.lost_at IS NULL) = 1)`,
-		quorum, alive.Microseconds(), maintEvery.Microseconds()).Scan(&below, &behindSecs, &due, &lost, &one)
+		            WHERE rp.repo_id = p.id AND rp.state = 'healthy' AND rp.lost_at IS NULL) = 1),
+		  (SELECT count(*) FROM repos p
+		    WHERE p.deleted_at IS NOT NULL AND p.purge_started_at IS NULL AND NOT p.purge_now),
+		  (SELECT count(*) FROM repos p
+		    WHERE p.deleted_at IS NOT NULL AND (p.purge_now OR p.purge_started_at IS NOT NULL)
+		      AND EXISTS (SELECT 1 FROM replicas rp JOIN nodes n ON n.id = rp.node_id AND n.state <> 'dead'
+		                   WHERE rp.repo_id = p.id))`,
+		quorum, alive.Microseconds(), maintEvery.Microseconds()).Scan(&below, &behindSecs, &due, &lost, &one, &grace, &prg)
 	if err != nil {
 		return st, err
 	}
 	st.BelowQuorum, st.MaintenanceDue, st.Lost, st.SingleReplica = int(below), int(due), int(lost), int(one)
+	st.DeletedInGrace, st.DeletedPurging = int(grace), int(prg)
 	st.BehindMaxAge = time.Duration(behindSecs * float64(time.Second))
 	if st.SharedHost, st.ZoneShort, err = s.misplaced(ctx); err != nil {
 		return st, err
