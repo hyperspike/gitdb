@@ -133,6 +133,18 @@ After a suspected leak, skip the wait: switch at once and publish the fingerprin
 
 The reconciler's `rotate-keks` loop rotates each org's KEK every `kek_rotation` (90d) and re-wraps that org's `backups` rows (design §11.8). Nothing needs doing by hand. Keep `kek_rotation` longer than `backup_retention`, because the reconciler refuses to start otherwise. Never destroy an org KEK by hand: destroying one crypto-shreds every backup of that org ([Erasure](erasure.md)). A KEK store outage only delays backups (F32, GitDBKEKErrors).
 
+## Commit signing keys
+
+The commits and tags that API writes make (merges, web edits, cherry-picks, `ApplyPatch`, `CreateTag` and so on) are signed with SSH signatures (M6.G1). Each org can have an ed25519 key of its own, `gitdb-signing-org-<id>`. Orgs without one use the instance key, `gitdb-signing`. Commits users push keep their own signatures, untouched.
+
+- **Nodes** sign. Set `signing_keys` to `transit:<url>[#<mount>]` with a token (`signing_token_file`) that may `sign` on `transit/sign/gitdb-signing*` and `read` on `transit/keys/gitdb-signing*`, so no private key is ever on a node. If the instance key is missing, the first write creates it, which also needs `create` on `transit/keys/gitdb-signing`. `file:<dir>` keeps seeds in a directory shared by every node, for compose and tests. Empty `signing_keys` writes unsigned.
+- **Routers** list the public keys (`AdminService.ListSigningKeys`) for forges. Give them the same `signing_keys` with a token that may only `read` and `list` the keys.
+- **An org's own key** is a Transit key named `gitdb-signing-org-<id>`, of type `ed25519`, which you create. Nodes find it within a minute. Commits written before then stay signed by the instance key.
+- **Rotation** is Transit's `rotate`. New writes sign with the newest version, and every version stays listed, so old commits keep verifying. Trimming old versions (`min_decryption_version` and friends) means commits they signed no longer verify against the listed keys.
+- **Transit down.** With `signing_mode: required` (the default), writes fail `UNAVAILABLE` and are retryable. With `best_effort`, they are written unsigned and `gitdb_commits_unsigned_total` counts them. Pushes never sign, so they are unaffected.
+
+To verify in git: put `<principal> namespaces="git" <public_key>` lines from `ListSigningKeys` in an allowed-signers file, then run `git -c gpg.ssh.allowedSignersFile=<file> verify-commit <id>`.
+
 ## Credentials
 
 A leaked token, SSH key or certificate is revoked through the CLI (`gitdb token revoke`, `gitdb ssh-key remove`, `gitdb ssh-cert revoke`). See [Secret scanning](secret-scanning.md#responding-to-a-leaked-secret). Revocation reaches every router's cache through `NOTIFY gitdb_authz`, or within `authz_cache_ttl` if a notification is missed (F31).

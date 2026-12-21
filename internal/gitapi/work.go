@@ -18,6 +18,7 @@ import (
 
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/keys"
 )
 
 // work is one call's scratch quarantine (M5.W1): git writes the objects it builds there and
@@ -144,7 +145,48 @@ func (w *work) commit(ctx context.Context, tree string, parents []string, author
 	if len(msg) > 0 && msg[len(msg)-1] != '\n' {
 		b.WriteByte('\n')
 	}
-	return w.oid(ctx, &b, false, "hash-object", "-t", "commit", "-w", "--stdin")
+	obj, err := w.signed(ctx, "commit", b.Bytes())
+	if err != nil {
+		return "", err
+	}
+	return w.oid(ctx, bytes.NewReader(obj), false, "hash-object", "-t", "commit", "-w", "--stdin")
+}
+
+// signed adds the server's signature to an object a write makes (M6.G1), signed with the
+// repo's org's key or the instance key, in the SSH format: a commit gets a gpgsig header
+// after its other headers, a tag the armored signature after its message, as git writes
+// them. Without a Signer the object stays unsigned; when signing fails the write fails
+// UNAVAILABLE, or with SigningBestEffort goes on unsigned.
+func (w *work) signed(ctx context.Context, typ string, obj []byte) ([]byte, error) {
+	s := w.s.cfg.Signer
+	if s == nil {
+		return obj, nil
+	}
+	armored, _, err := keys.SSHSign(ctx, s, w.r.org, obj)
+	if err != nil {
+		if w.s.cfg.SigningBestEffort {
+			w.s.cfg.Log.WarnContext(ctx, "gitapi: writing unsigned", "repo", w.r.id, "org", w.r.org, "err", err)
+			if w.s.cfg.OnUnsigned != nil {
+				w.s.cfg.OnUnsigned()
+			}
+			return obj, nil
+		}
+		return nil, status.Errorf(codes.Unavailable, "signing is unavailable, retry: %v", err)
+	}
+	if typ == "tag" {
+		return append(obj, armored...), nil
+	}
+	end := bytes.Index(obj, []byte("\n\n")) // the end of the headers
+	if end < 0 {
+		return nil, fmt.Errorf("gitapi: a commit without a blank line")
+	}
+	var b bytes.Buffer
+	b.Write(obj[:end+1])
+	b.WriteString("gpgsig ")
+	b.Write(bytes.ReplaceAll(bytes.TrimSuffix(armored, []byte("\n")), []byte("\n"), []byte("\n ")))
+	b.WriteByte('\n')
+	b.Write(obj[end+1:])
+	return b.Bytes(), nil
 }
 
 // rawCommit is what a replayed commit keeps: its author line, message, tree and parents.

@@ -41,4 +41,48 @@ func TestTransit(t *testing.T) {
 		t.Fatal(err)
 	}
 	testOrgKEKs(t, tr)
+	testTransitSigner(t, tr)
+}
+
+// testTransitSigner checks the M6.G1 signer on Transit: the instance key made on first use,
+// an org key, rotation, and signatures ssh-keygen verifies against the listed keys.
+func testTransitSigner(t *testing.T, tr *Transit) {
+	ctx := context.Background()
+	s := NewTransitSigner(tr)
+	msg := []byte("a commit\n")
+	armored, key, err := SSHSign(ctx, s, 5, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.Name != "gitdb-signing" || key.Version != 1 {
+		t.Fatalf("signed by %+v", key)
+	}
+	if err := verifySSHSig(t, msg, armored, key); err != nil {
+		t.Fatalf("the instance key's signature doesn't verify: %v", err)
+	}
+	// Org 5 gets a key; the one-minute miss cache is skipped by moving the clock.
+	if err := tr.call(ctx, http.MethodPost, "keys/"+SigningKeyName(5), map[string]any{"type": "ed25519"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	a1, k1, err := SSHSign(ctx, s, 5, msg)
+	if err != nil || k1.Name != "gitdb-signing-org-5" || k1.Version != 1 {
+		t.Fatalf("org key: %+v, %v", k1, err)
+	}
+	if err := tr.call(ctx, http.MethodPost, "keys/"+SigningKeyName(5)+"/rotate", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	a2, k2, err := SSHSign(ctx, s, 5, msg)
+	if err != nil || k2.Version != 2 {
+		t.Fatalf("rotated: %+v, %v", k2, err)
+	}
+	ks, err := s.Keys(ctx, 5)
+	if err != nil || len(ks) != 2 {
+		t.Fatalf("Keys(5) = %+v, %v", ks, err)
+	}
+	for _, a := range [][]byte{a1, a2} {
+		if err := verifySSHSig(t, msg, a, ks...); err != nil {
+			t.Fatalf("an org signature doesn't verify against the listed keys: %v", err)
+		}
+	}
 }

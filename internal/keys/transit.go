@@ -56,7 +56,8 @@ func (t *Transit) call(ctx context.Context, method, path string, in, out any) er
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound {
+	// Transit's sign and encrypt answer a missing key with 400 "... key not found".
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode == http.StatusBadRequest && bytes.Contains(b, []byte("key not found"))) {
 		return fmt.Errorf("%w: %s", errTransitNotFound, path)
 	}
 	if resp.StatusCode/100 != 2 {

@@ -29,6 +29,7 @@ const (
 	AdminService_DeleteRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/DeleteRepo"
 	AdminService_RestoreRepo_FullMethodName      = "/gitdb.admin.v1.AdminService/RestoreRepo"
 	AdminService_ListDeletedRepos_FullMethodName = "/gitdb.admin.v1.AdminService/ListDeletedRepos"
+	AdminService_ListSigningKeys_FullMethodName  = "/gitdb.admin.v1.AdminService/ListSigningKeys"
 	AdminService_ForkRepo_FullMethodName         = "/gitdb.admin.v1.AdminService/ForkRepo"
 	AdminService_DetachFork_FullMethodName       = "/gitdb.admin.v1.AdminService/DetachFork"
 	AdminService_OfferTransfer_FullMethodName    = "/gitdb.admin.v1.AdminService/OfferTransfer"
@@ -90,6 +91,10 @@ type AdminServiceClient interface {
 	RestoreRepo(ctx context.Context, in *RestoreRepoRequest, opts ...grpc.CallOption) (*RestoreRepoResponse, error)
 	// ListDeletedRepos lists an org's deleted repos, newest first. Org admins.
 	ListDeletedRepos(ctx context.Context, in *ListDeletedReposRequest, opts ...grpc.CallOption) (*ListDeletedReposResponse, error)
+	// ListSigningKeys lists the public keys that sign what API writes make (M6.G1): the
+	// instance key and the orgs' own, every version, so a forge can verify gitdb's signatures
+	// and publish the keys. Any authenticated caller: the keys are public. gRPC only.
+	ListSigningKeys(ctx context.Context, in *ListSigningKeysRequest, opts ...grpc.CallOption) (*ListSigningKeysResponse, error)
 	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
 	// The fork shares the source's object pool, created on the first fork, and is placed on the
 	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -233,6 +238,16 @@ func (c *adminServiceClient) ListDeletedRepos(ctx context.Context, in *ListDelet
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListDeletedReposResponse)
 	err := c.cc.Invoke(ctx, AdminService_ListDeletedRepos_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListSigningKeys(ctx context.Context, in *ListSigningKeysRequest, opts ...grpc.CallOption) (*ListSigningKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSigningKeysResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListSigningKeys_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +412,10 @@ type AdminServiceServer interface {
 	RestoreRepo(context.Context, *RestoreRepoRequest) (*RestoreRepoResponse, error)
 	// ListDeletedRepos lists an org's deleted repos, newest first. Org admins.
 	ListDeletedRepos(context.Context, *ListDeletedReposRequest) (*ListDeletedReposResponse, error)
+	// ListSigningKeys lists the public keys that sign what API writes make (M6.G1): the
+	// instance key and the orgs' own, every version, so a forge can verify gitdb's signatures
+	// and publish the keys. Any authenticated caller: the keys are public. gRPC only.
+	ListSigningKeys(context.Context, *ListSigningKeysRequest) (*ListSigningKeysResponse, error)
 	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
 	// The fork shares the source's object pool, created on the first fork, and is placed on the
 	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -475,6 +494,9 @@ func (UnimplementedAdminServiceServer) RestoreRepo(context.Context, *RestoreRepo
 }
 func (UnimplementedAdminServiceServer) ListDeletedRepos(context.Context, *ListDeletedReposRequest) (*ListDeletedReposResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListDeletedRepos not implemented")
+}
+func (UnimplementedAdminServiceServer) ListSigningKeys(context.Context, *ListSigningKeysRequest) (*ListSigningKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSigningKeys not implemented")
 }
 func (UnimplementedAdminServiceServer) ForkRepo(context.Context, *ForkRepoRequest) (*ForkRepoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForkRepo not implemented")
@@ -706,6 +728,24 @@ func _AdminService_ListDeletedRepos_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AdminServiceServer).ListDeletedRepos(ctx, req.(*ListDeletedReposRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListSigningKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSigningKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListSigningKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListSigningKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListSigningKeys(ctx, req.(*ListSigningKeysRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -954,6 +994,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListDeletedRepos",
 			Handler:    _AdminService_ListDeletedRepos_Handler,
+		},
+		{
+			MethodName: "ListSigningKeys",
+			Handler:    _AdminService_ListSigningKeys_Handler,
 		},
 		{
 			MethodName: "ForkRepo",

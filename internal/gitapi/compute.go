@@ -57,7 +57,7 @@ func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest
 	if h == nil || h.GetRepoId() <= 0 {
 		return status.Error(codes.InvalidArgument, "the first message must be a header with a repo id")
 	}
-	r := &repo{id: transport.RepoID(h.GetRepoId()), format: "sha1", head: "refs/heads/main"}
+	r := &repo{id: transport.RepoID(h.GetRepoId()), format: "sha1", head: "refs/heads/main", org: h.GetOrgId()}
 	if h.GetObjectFormat() == "sha256" {
 		r.format = "sha256"
 	}
@@ -433,7 +433,7 @@ func (o *op) pinSource(ctx context.Context, fn func(sr *repo) error) (*repo, err
 	if o.src == 0 {
 		return nil, invalid("no source repository")
 	}
-	sr := &repo{id: o.src, format: o.r.format, head: o.r.head}
+	sr := &repo{id: o.src, format: o.r.format, head: o.r.head, org: o.r.org}
 	err := o.s.cfg.Repos.Pin(ctx, o.src, o.srcGen, func(dir string, g transport.Generation) error {
 		sr.dir, sr.gen = dir, g
 		return fn(sr)
@@ -543,8 +543,12 @@ func (o *op) createTag(ctx context.Context, gen transport.Generation, req *gitv1
 	if m := req.GetMessage(); len(m) > 0 && m[len(m)-1] != '\n' {
 		b.WriteByte('\n')
 	}
+	obj, err := o.w.signed(ctx, "tag", b.Bytes())
+	if err != nil {
+		return nil, err
+	}
 	// mktag checks the object as fsck would before writing it.
-	id, err := o.w.oid(ctx, &b, false, "mktag")
+	id, err := o.w.oid(ctx, bytes.NewReader(obj), false, "mktag")
 	if err != nil {
 		return nil, err
 	}

@@ -20,6 +20,7 @@ import (
 
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -50,6 +51,10 @@ type fixture struct {
 	scratchDir string
 	// bare, when set, is served instead of work's .git: a bare repo, as a replica is.
 	bare string
+	// signer, bestEffort and onUnsigned are the server's signing settings (M6.G1).
+	signer     keys.Signer
+	bestEffort bool
+	onUnsigned func()
 }
 
 // clientGit is git as a client, for building the fixture.
@@ -134,7 +139,7 @@ func (f *fixture) serve() {
 		dir = f.bare
 	}
 	s, err := New(Config{Repos: &fakeRepos{dir: dir, gen: 5}, Git: runner, ArchiveDir: t.TempDir(),
-		ScratchDir: f.scratchDir})
+		ScratchDir: f.scratchDir, Signer: f.signer, SigningBestEffort: f.bestEffort, OnUnsigned: f.onUnsigned})
 	if err != nil {
 		t.Fatal(err)
 	}

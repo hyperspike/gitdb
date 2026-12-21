@@ -52,6 +52,11 @@ service AdminService {
   // ListDeletedRepos lists an org's deleted repos, newest first. Org admins.
   rpc ListDeletedRepos(ListDeletedReposRequest) returns (ListDeletedReposResponse);
 
+  // ListSigningKeys lists the public keys that sign what API writes make (M6.G1): the
+  // instance key and the orgs' own, every version, so a forge can verify gitdb's signatures
+  // and publish the keys. Any authenticated caller: the keys are public. gRPC only.
+  rpc ListSigningKeys(ListSigningKeysRequest) returns (ListSigningKeysResponse);
+
   // ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
   // The fork shares the source's object pool, created on the first fork, and is placed on the
   // pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -361,3 +366,33 @@ message UnlinkIdentityRequest {
 }
 
 message UnlinkIdentityResponse {}
+
+message ListSigningKeysRequest {
+  // org limits the list to the instance key and this org's; empty lists every key.
+  string org = 1;
+}
+
+message ListSigningKeysResponse {
+  // signing says the router is configured with the signing keys; without them the list is
+  // empty, whatever the nodes sign with.
+  bool signing = 1;
+  repeated SigningKey keys = 2;
+}
+
+// SigningKey is one version of a signing key. Signatures are SSH signatures (git's
+// gpg.format=ssh, namespace "git"); an allowed-signers line for the key is
+// `<principal> namespaces="git" <public_key>`.
+message SigningKey {
+  // name is gitdb-signing (the instance key) or gitdb-signing-org-<id>.
+  string name = 1;
+  // org_id is the key's org, 0 for the instance key; org is its name when the caller can see
+  // the org.
+  int64 org_id = 2;
+  string org = 3;
+  int32 version = 4;
+  // public_key is in authorized-keys form, "ssh-ed25519 AAAA...".
+  string public_key = 5;
+  // fingerprint is OpenSSH's, "SHA256:...".
+  string fingerprint = 6;
+  google.protobuf.Timestamp created = 7;
+}

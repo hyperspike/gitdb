@@ -1,0 +1,100 @@
+package keys
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// verifySSHSig checks an armored signature of msg with ssh-keygen -Y verify, as git does
+// for gpg.format=ssh, against an allowed-signers file of keys.
+func verifySSHSig(t *testing.T, msg, armored []byte, keys ...SigningKey) error {
+	t.Helper()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	dir := t.TempDir()
+	var allowed bytes.Buffer
+	for _, k := range keys {
+		ak, err := SSHAuthorizedKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allowed.WriteString("gitdb@example.com namespaces=\"git\" " + ak + "\n")
+	}
+	af, sf := filepath.Join(dir, "allowed"), filepath.Join(dir, "sig")
+	if err := os.WriteFile(af, allowed.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sf, armored, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("ssh-keygen", "-Y", "verify", "-f", af, "-I", "gitdb@example.com", "-n", "git", "-s", sf) // #nosec G204 -- test
+	cmd.Stdin = bytes.NewReader(msg)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Logf("ssh-keygen: %s", out)
+	}
+	return err
+}
+
+func TestFileSignerSSHSig(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := ParseSigner("file:"+dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := []byte("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nhello\n")
+	// Org 7 has no key: the instance key, made on first use, signs.
+	armored, key, err := SSHSign(ctx, s, 7, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.Name != "gitdb-signing" || key.Org != 0 || key.Version != 1 || !bytes.HasPrefix(armored, []byte("-----BEGIN SSH SIGNATURE-----\n")) {
+		t.Fatalf("signed by %+v:\n%s", key, armored)
+	}
+	if err := verifySSHSig(t, msg, armored, key); err != nil {
+		t.Fatalf("the instance key's signature doesn't verify: %v", err)
+	}
+	if err := verifySSHSig(t, append(msg, 'x'), armored, key); err == nil {
+		t.Fatal("a changed message verifies")
+	}
+
+	// Org 7 gets a key: it signs from then on; rotating adds a version and keeps the old.
+	if err := RotateFileSigningKey(dir, 7); err != nil {
+		t.Fatal(err)
+	}
+	a1, k1, err := SSHSign(ctx, s, 7, msg)
+	if err != nil || k1.Name != "gitdb-signing-org-7" || k1.Version != 1 {
+		t.Fatalf("org key: %+v, %v", k1, err)
+	}
+	if err := verifySSHSig(t, msg, a1, key); err == nil {
+		t.Fatal("the org's signature verifies with the instance key")
+	}
+	if err := RotateFileSigningKey(dir, 7); err != nil {
+		t.Fatal(err)
+	}
+	a2, k2, err := SSHSign(ctx, s, 7, msg)
+	if err != nil || k2.Version != 2 || bytes.Equal(k1.Public, k2.Public) {
+		t.Fatalf("rotated: %+v, %v", k2, err)
+	}
+	ks, err := s.Keys(ctx, 7)
+	if err != nil || len(ks) != 2 || ks[0].Version != 1 || ks[1].Version != 2 {
+		t.Fatalf("Keys(7) = %+v, %v", ks, err)
+	}
+	for _, c := range []struct {
+		sig []byte
+		key SigningKey
+	}{{a1, k1}, {a2, k2}} {
+		if err := verifySSHSig(t, msg, c.sig, ks...); err != nil {
+			t.Fatalf("v%d doesn't verify against the listed keys: %v", c.key.Version, err)
+		}
+	}
+	if ks, err := s.Keys(ctx, 8); err != nil || len(ks) != 0 {
+		t.Fatalf("Keys(8) = %+v, %v", ks, err)
+	}
+}

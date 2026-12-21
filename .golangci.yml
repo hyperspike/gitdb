@@ -49,6 +49,8 @@ linters:
             - "!**/internal/sshserver/server_test.go"
             - "!**/internal/testcluster/ssh_integration_test.go"
             - "!**/test/e2e/ssh_e2e_test.go"
+            # ssh-keygen -Y verify checks the server's SSH signatures as git does (M6.G1).
+            - "!**/internal/keys/signer_test.go"
             # JGit and libgit2 are other git implementations, run through their own commands.
             - "!**/test/e2e/libs_e2e_test.go"
             # gitdb credential install edits the user's own global git config, which

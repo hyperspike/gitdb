@@ -20,6 +20,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/config"
 	"github.com/hyperspike/gitdb/internal/gitapi"
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/node"
 	"github.com/hyperspike/gitdb/internal/policyhook"
 	"github.com/hyperspike/gitdb/internal/scan"
@@ -215,10 +216,18 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 		log.InfoContext(ctx, "git ready", "version", fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]))
 		d.Handler, load, sweep, recoverRepos, maintLoop, checkDisk = n, n.Load, n.SweepIncoming, n.Recover, n.RunMaintenanceLoop, n.CheckDisk
 		if readL != nil {
+			signer, err := nodeSigner(ctx, log, cfg)
+			if err != nil {
+				_, _ = ctl.Close(), bulk.Close()
+				return err
+			}
+			unsigned := prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_commits_unsigned_total",
+				Help: "Commits and tags API writes made unsigned because signing failed (signing_mode best_effort, M6.G1)."})
+			d.Registry.MustRegister(unsigned)
 			api, err := gitapi.New(gitapi.Config{Repos: n, Git: git, Log: log, Concurrency: cfg.ReadConcurrency,
 				Timeout: cfg.ReadTimeout.D(), ArchiveDir: filepath.Join(cfg.DataDir, "cache", "archives"),
 				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize), ScratchDir: filepath.Join(cfg.DataDir, "scratch"),
-				Scope: cfg.NodeID})
+				Scope: cfg.NodeID, Signer: signer, SigningBestEffort: cfg.SigningMode == "best_effort", OnUnsigned: unsigned.Inc})
 			if err != nil {
 				_, _ = ctl.Close(), bulk.Close()
 				return err
@@ -406,4 +415,22 @@ func scanMetrics(reg prometheus.Registerer) func(time.Duration, string, int) {
 		}
 		findings.Add(float64(n))
 	}
+}
+
+// nodeSigner is the node's signer for API writes (M6.G1), or nil when signing_keys is empty.
+func nodeSigner(ctx context.Context, log *slog.Logger, cfg config.Node) (keys.Signer, error) {
+	switch cfg.SigningMode {
+	case "required", "best_effort":
+	default:
+		return nil, fmt.Errorf("signing_mode %q: want required or best_effort", cfg.SigningMode)
+	}
+	if cfg.SigningKeys == "" {
+		log.InfoContext(ctx, "signing_keys is not set: API writes' commits are unsigned")
+		return nil, nil
+	}
+	s, err := keys.ParseSigner(cfg.SigningKeys, cfg.SigningTokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("signing_keys: %w", err)
+	}
+	return s, nil
 }

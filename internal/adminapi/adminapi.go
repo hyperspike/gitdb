@@ -18,6 +18,7 @@ import (
 	"github.com/jonboulle/clockwork"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/placement"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -168,6 +169,8 @@ type Config struct {
 	RPCTimeout  time.Duration
 	// SessionTTL is how long a gitdb login session lasts (session_ttl); 0 means 12h.
 	SessionTTL time.Duration
+	// Signer lists the signing keys' public halves (ListSigningKeys, M6.G1); nil lists none.
+	Signer keys.Signer
 }
 
 // API serves /api/v1.

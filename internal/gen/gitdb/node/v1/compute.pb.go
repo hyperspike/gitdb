@@ -117,6 +117,9 @@ type ComputeHeader struct {
 	// least at source_generation.
 	SourceRepoId     int64 `protobuf:"varint,5,opt,name=source_repo_id,json=sourceRepoId,proto3" json:"source_repo_id,omitempty"`
 	SourceGeneration int64 `protobuf:"varint,6,opt,name=source_generation,json=sourceGeneration,proto3" json:"source_generation,omitempty"`
+	// org_id is the repo's org, whose key signs the commits and tags the write makes (M6.G1);
+	// 0 signs with the instance key.
+	OrgId int64 `protobuf:"varint,7,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
 	// Types that are valid to be assigned to Op:
 	//
 	//	*ComputeHeader_UpdateRefs
@@ -202,6 +205,13 @@ func (x *ComputeHeader) GetSourceRepoId() int64 {
 func (x *ComputeHeader) GetSourceGeneration() int64 {
 	if x != nil {
 		return x.SourceGeneration
+	}
+	return 0
+}
+
+func (x *ComputeHeader) GetOrgId() int64 {
+	if x != nil {
+		return x.OrgId
 	}
 	return 0
 }
@@ -556,7 +566,7 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\x0eComputeRequest\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeHeaderH\x00R\x06header\x125\n" +
 	"\acontent\x18\x02 \x01(\v2\x19.gitdb.git.v1.FileContentH\x00R\acontentB\x05\n" +
-	"\x03msg\"\xa9\a\n" +
+	"\x03msg\"\xc0\a\n" +
 	"\rComputeHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1e\n" +
 	"\n" +
@@ -565,7 +575,8 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\robject_format\x18\x03 \x01(\tR\fobjectFormat\x12\x12\n" +
 	"\x04head\x18\x04 \x01(\tR\x04head\x12$\n" +
 	"\x0esource_repo_id\x18\x05 \x01(\x03R\fsourceRepoId\x12+\n" +
-	"\x11source_generation\x18\x06 \x01(\x03R\x10sourceGeneration\x12B\n" +
+	"\x11source_generation\x18\x06 \x01(\x03R\x10sourceGeneration\x12\x15\n" +
+	"\x06org_id\x18\a \x01(\x03R\x05orgId\x12B\n" +
 	"\vupdate_refs\x18\n" +
 	" \x01(\v2\x1f.gitdb.git.v1.UpdateRefsRequestH\x00R\n" +
 	"updateRefs\x12E\n" +

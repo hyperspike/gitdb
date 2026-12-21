@@ -101,7 +101,7 @@ type write struct {
 // run computes the write on a replica and sends it through the push path.
 func (w *write) run(ctx context.Context, hdr *nodev1.ComputeHeader) (*nodev1.ComputeResult, *gitv1.WriteResponseHeader, error) {
 	r := w.r
-	hdr.RepoId, hdr.ObjectFormat, hdr.Head = int64(w.repo.ID), w.repo.ObjectFormat, w.repo.Head
+	hdr.RepoId, hdr.ObjectFormat, hdr.Head, hdr.OrgId = int64(w.repo.ID), w.repo.ObjectFormat, w.repo.Head, w.repo.Org
 	if err := w.source(ctx, hdr); err != nil {
 		return nil, nil, err
 	}

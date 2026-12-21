@@ -38,6 +38,9 @@ message ComputeHeader {
   // least at source_generation.
   int64 source_repo_id = 5;
   int64 source_generation = 6;
+  // org_id is the repo's org, whose key signs the commits and tags the write makes (M6.G1);
+  // 0 signs with the instance key.
+  int64 org_id = 7;
   oneof op {
     gitdb.git.v1.UpdateRefsRequest update_refs = 10;
     gitdb.git.v1.MergeBranchRequest merge_branch = 11;

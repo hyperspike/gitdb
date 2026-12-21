@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane, R1 and W1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane, R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -123,6 +123,19 @@ Each one goes through M5.W1's path: computed on one current node, fetched to the
 - **Failure.** When Transit is unreachable, writes that must be signed fail with `UNAVAILABLE`, retryable. A per-org setting `signing: required|best_effort` chooses between that and writing unsigned with a metric (`gitdb_commits_unsigned_total`). The default is `required`. Pushes are unaffected (F32 stays off the hot path).
 - **Later, if Hagane asks:** commits a user signs through the API. `CommitFiles` builds the commit on the server, so this needs two steps: one RPC returns the unsigned commit object, the client signs it, and a second writes it with the signature, under the same expected old oid.
 - **Tests:** a signed merge verifies with `git verify-commit` against the published key; rotation keeps old commits verifying; Transit down under `required` fails retryably; a transfer switches keys.
+
+*As built (2026-12-21), SSH signatures:*
+- **`keys.Signer`** has `Sign(org, msg)`, which falls back to the instance key when the org has none, plus `Keys(org)` and `Orgs()`.
+  - `FileSigner` keeps seeds as `<name>.<version>.key` in a directory every signer shares, and makes the instance key on first use.
+  - `TransitSigner` signs with Transit's `sign/<name>`, raw ed25519 with no prehash. It reads public keys from `keys/<name>`, caches them per version, and checks each signature against the version that made it, so a signature can never name the wrong key.
+  - An org without a key costs one miss a minute. Transit answers a missing key with 400 "key not found", which the client maps to not found.
+  - The instance key is created on first use if the token may.
+  - Settings: `signing_keys` (`file:` or `transit:`, the `kek_store` syntax) and `signing_token_file`.
+- **Format**: `keys.SSHSign` builds `SSHSIG` (OpenSSH's PROTOCOL.sshsig, namespace `git`, SHA-512) and armors it as `ssh-keygen -Y sign` does. A commit gets a `gpgsig` header after its other headers. A tag gets the armored signature after its message. git checks both natively: `TestServerSigning` and `TestServerSigningCluster` run `git verify-commit` and `git verify-tag`, and `TestFileSignerSSHSig` and `TestTransit` (on OpenBao) run `ssh-keygen -Y verify`.
+- **Where**: every commit and tag a write makes goes through `work.commit` or `createTag`, so merges, squashes, rebases, cherry-picks, reverts, `CommitFiles`, conflict resolutions, speculative candidates, `ApplyPatch` and `CreateTag` are all signed. `ComputeHeader.org_id`, set by the router from the repo, picks the key at signing time, so a transferred repo signs with its new org's key from then on.
+- **Failure**: `signing_mode` is a node setting (`required` by default, or `best_effort`) rather than a per-org one for now. Under `required` a signing failure is `UNAVAILABLE`. Under `best_effort` the write goes on unsigned and `gitdb_commits_unsigned_total` counts it.
+- **Public keys**: `AdminService.ListSigningKeys` (gRPC only) returns every version of the instance key and of every org's key, or of one org's. Each entry has the authorized-keys form, the OpenSSH fingerprint and the creation time. Routers need `signing_keys` too, read-only. `gitdbtest.Options.SigningKeyDir` turns signing on for a forge's tests.
+- **Not yet**: OpenPGP signatures; the per-org `signing_mode`; managing org keys through gitdb (operators create the `gitdb-signing-org-<id>` Transit key); a test of a real transfer switching keys (covered by construction, since the org comes with each write).
 
 #### M6.D1 Restoring deleted repos
 

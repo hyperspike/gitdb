@@ -38,6 +38,7 @@ import (
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
+	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -79,6 +80,12 @@ type Config struct {
 	MaxFileBytes int64
 	// Scope is the failpoint scope, the node's id.
 	Scope string
+	// Signer signs the commits and tags writes make (M6.G1); nil writes them unsigned.
+	Signer keys.Signer
+	// SigningBestEffort writes a commit unsigned when Signer fails, calling OnUnsigned,
+	// instead of failing the write with UNAVAILABLE (signing_mode best_effort).
+	SigningBestEffort bool
+	OnUnsigned        func()
 }
 
 // Server serves the read services of gitdb.git.v1.
@@ -155,6 +162,8 @@ type repo struct {
 	gen    transport.Generation
 	head   string
 	format string
+	// org is the repo's org, for writes' signatures (M6.G1).
+	org int64
 }
 
 func (r *repo) header() *gitv1.ResponseHeader {

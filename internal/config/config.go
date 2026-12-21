@@ -191,11 +191,15 @@ type Router struct {
 
 	SessionTokenTTL Duration `key:"session_token_ttl" design:"session_token_ttl"`
 	// PlatformKEKFile unwraps router_keys (design §11.8); unset, the router has no session keys.
-	PlatformKEKFile      string   `key:"platform_kek_file" secretfile:"one" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
-	AuthzCacheTTL        Duration `key:"authz_cache_ttl" design:"authz_cache_ttl"`
-	AuthFailureBurst     int      `key:"auth_failure_burst" design:"auth_failure_burst"`
-	AuthFailureRefill    Duration `key:"auth_failure_refill" design:"auth_failure_refill"`
-	SessionTTL           Duration `key:"session_ttl" design:"session_ttl"`
+	PlatformKEKFile   string   `key:"platform_kek_file" secretfile:"one" help:"platform KEK key file (compose and tests; production uses Transit or KMS)"`
+	AuthzCacheTTL     Duration `key:"authz_cache_ttl" design:"authz_cache_ttl"`
+	AuthFailureBurst  int      `key:"auth_failure_burst" design:"auth_failure_burst"`
+	AuthFailureRefill Duration `key:"auth_failure_refill" design:"auth_failure_refill"`
+	SessionTTL        Duration `key:"session_ttl" design:"session_ttl"`
+	// The nodes' signing keys (M6.G1), for AdminService.ListSigningKeys: the router only reads
+	// their public halves, so a Transit token here needs read and list on the keys, not sign.
+	SigningKeys          string   `key:"signing_keys" help:"the nodes' signing_keys, to list their public keys: file:<dir> or transit:<url>[#mount]"`
+	SigningTokenFile     string   `key:"signing_token_file" secret:"true" secretfile:"one" help:"OpenBao/Vault token file for transit: signing_keys"`
 	TokenMaxTTL          Duration `key:"token_max_ttl" design:"token_max_ttl"`
 	FederatedTokenMaxTTL Duration `key:"federated_token_max_ttl" design:"federated_token_max_ttl"`
 	ClockSkew            Duration `key:"clock_skew" design:"clock_skew"`
@@ -230,6 +234,11 @@ type Node struct {
 	ReadTimeout      Duration `key:"read_timeout" design:"read_timeout"`
 	ReadCgroup       string   `key:"read_cgroup" help:"cgroup v2 directory for the public API's git processes; empty runs them under nice"`
 	ArchiveCacheSize Size     `key:"archive_cache_size" design:"archive_cache_size"`
+	// Server-side signing of what API writes make (M6.G1): the keys, and what a write does
+	// when they can't sign (required: fail, retryably; best_effort: write it unsigned).
+	SigningKeys      string `key:"signing_keys" help:"keys that sign API writes' commits and tags: file:<dir> or transit:<url>[#mount]; empty writes them unsigned"`
+	SigningTokenFile string `key:"signing_token_file" secret:"true" secretfile:"one" help:"OpenBao/Vault token file for transit: signing_keys"`
+	SigningMode      string `key:"signing_mode" default:"required" help:"when signing_keys can't sign: required fails the write (retryably), best_effort writes it unsigned and counts it"`
 	// Failure domains: replicas of a repo spread over zones, then hosts (design §7,
 	// "Placement"). Empty leaves what the nodes row has, which gitdb-operator fills in on
 	// Kubernetes; a node with no host known counts as a host of its own.

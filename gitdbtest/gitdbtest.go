@@ -57,6 +57,11 @@ type Options struct {
 	// between orgs (within about 10s) and runs maintenance and healing. Off by default, since
 	// a forge's tests rarely need it.
 	Reconciler bool
+	// SigningKeyDir turns on server-side signing (M6.G1): the commits and tags API writes make
+	// are signed in the SSH format with ed25519 keys kept in this directory, the instance key
+	// made on first use. AdminService.ListSigningKeys lists the public keys. Empty leaves
+	// them unsigned.
+	SigningKeyDir string
 }
 
 // GitDB is a running single-node gitdb.
@@ -123,6 +128,9 @@ func Start(t testing.TB, o Options) *GitDB {
 	}
 	if o.AuthzMaxTTL > 0 {
 		env = append(env, "GITDB_AUTHZ_PROVIDER_MAX_TTL="+o.AuthzMaxTTL.String())
+	}
+	if o.SigningKeyDir != "" {
+		env = append(env, "GITDB_SIGNING_KEYS=file:"+o.SigningKeyDir)
 	}
 	c := testcluster.New(t, testcluster.Options{Nodes: 1, Routers: 1, Postgres: server(t, o.PostgresDSN), RealTime: true, Reconciler: o.Reconciler, Env: env})
 	ctx := context.Background()

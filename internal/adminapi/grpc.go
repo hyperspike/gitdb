@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -12,6 +13,7 @@ import (
 	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/keys"
 )
 
 // GRPC serves gitdb.admin.v1.AdminService from the same operations as the REST handlers. The
@@ -415,6 +417,56 @@ func (g *GRPC) ListDeletedRepos(ctx context.Context, req *adminv1.ListDeletedRep
 	out := &adminv1.ListDeletedReposResponse{}
 	for _, d := range ds {
 		out.Repos = append(out.Repos, &adminv1.DeletedRepo{Id: d.ID, Path: d.Path, DeletedAt: timestamppb.New(d.DeletedAt), Restorable: d.Restorable})
+	}
+	return out, nil
+}
+
+// ListSigningKeys implements adminv1.AdminServiceServer (M6.G1).
+func (g *GRPC) ListSigningKeys(ctx context.Context, req *adminv1.ListSigningKeysRequest) (*adminv1.ListSigningKeysResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s := g.API.cfg.Signer
+	if s == nil {
+		return &adminv1.ListSigningKeysResponse{}, nil
+	}
+	names := map[int64]string{}
+	var orgs []int64
+	if req.GetOrg() != "" {
+		o, err := g.API.cfg.Store.OrgByName(ctx, req.GetOrg())
+		if err != nil {
+			return nil, g.grpcErr(ctx, "ListSigningKeys", err)
+		}
+		orgs, names[o.ID] = []int64{o.ID}, o.Name
+	} else {
+		if orgs, err = s.Orgs(ctx); err != nil {
+			return nil, g.grpcErr(ctx, "ListSigningKeys", err)
+		}
+		visible, err := g.API.cfg.Store.ListOrgs(ctx, p)
+		if err != nil {
+			return nil, g.grpcErr(ctx, "ListSigningKeys", err)
+		}
+		for _, o := range visible {
+			names[o.ID] = o.Name
+		}
+	}
+	out := &adminv1.ListSigningKeysResponse{Signing: true}
+	for _, org := range append([]int64{0}, orgs...) {
+		ks, err := s.Keys(ctx, org)
+		if err != nil {
+			g.API.cfg.Log.WarnContext(ctx, "admin: list signing keys", "org", org, "err", err)
+			return nil, status.Error(codes.Unavailable, "the signing keys can't be read; retry")
+		}
+		for _, k := range ks {
+			pub, err := ssh.NewPublicKey(k.Public)
+			if err != nil {
+				return nil, g.grpcErr(ctx, "ListSigningKeys", err)
+			}
+			ak, _ := keys.SSHAuthorizedKey(k)
+			out.Keys = append(out.Keys, &adminv1.SigningKey{Name: k.Name, OrgId: k.Org, Org: names[k.Org], Version: int32(k.Version), // #nosec G115 -- key versions
+				PublicKey: ak, Fingerprint: ssh.FingerprintSHA256(pub), Created: timestamppb.New(k.Created)})
+		}
 	}
 	return out, nil
 }

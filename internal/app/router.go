@@ -571,9 +571,16 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	}
 	git := router.New(cfgR)
 	mux := http.NewServeMux()
+	var signer keys.Signer
+	if cfg.SigningKeys != "" {
+		if signer, err = keys.ParseSigner(cfg.SigningKeys, cfg.SigningTokenFile); err != nil {
+			return frontDoor{}, fmt.Errorf("signing_keys: %w", err)
+		}
+	}
 	admin := adminapi.New(adminapi.Config{
 		Store: store.AdminStore{Pool: pool}, Nodes: reg, Auth: authn, Clock: d.Clock, Log: d.Log,
 		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(), SessionTTL: cfg.SessionTTL.D(),
+		Signer: signer,
 	})
 	mux.Handle("/api/v1/", admin)
 	mux.Handle("/", git)
