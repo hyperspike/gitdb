@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -153,7 +152,7 @@ func TestPRMergeContext(t *testing.T) {
 	}
 
 	// Over SSH: a key scoped to the repo is a deploy key; a user's own key isn't.
-	if _, err := exec.LookPath("ssh"); err != nil {
+	if !sshAvailable() {
 		t.Log("no ssh client on PATH: deploy keys not checked")
 		return
 	}

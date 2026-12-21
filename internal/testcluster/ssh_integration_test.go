@@ -21,9 +21,15 @@ import (
 )
 
 func needSSH(t *testing.T) {
-	if _, err := exec.LookPath("ssh"); err != nil {
+	if !sshAvailable() {
 		t.Skip("no ssh client on PATH")
 	}
+}
+
+// sshAvailable says whether there is an ssh client on PATH.
+func sshAvailable() bool {
+	_, err := exec.LookPath("ssh")
+	return err == nil
 }
 
 // sshGit runs git with core.sshCommand logging in with a key (plus extra ssh options).
