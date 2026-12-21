@@ -156,7 +156,8 @@ Each one goes through M5.W1's path: computed on one current node, fetched to the
   - A key's creation time is its version's, so fingerprints agree everywhere.
   - Node `signing_format` takes `ssh` (the default) or `openpgp`. `ListSigningKeys` adds `openpgp_fingerprint` and, when the router can sign, `openpgp_public_key`.
   - Verified with gpg 2.2: `TestFileSignerOpenPGP` and `TestTransit` run `gpg --verify`; `TestServerSigningOpenPGP` and `TestOpenPGPSigningCluster` run `git verify-commit` and `verify-tag`.
-- **Not yet**: a per-org `signing_format`; a test of a real transfer switching keys (covered by construction, since the org comes with each write).
+- **Per-org format (2026-12-21)**: `orgs.signing_format` (migration 0040) and `SetOrgSigningFormat`; the router passes it in `ComputeHeader.signing_format`, overriding the node's. `TestServerSigningCluster` switches an org to OpenPGP on ssh nodes and `TestOpenPGPSigningCluster` the reverse.
+- **Not yet**: a test of a real transfer switching keys (covered by construction, since the org comes with each write).
 
 #### M6.D1 Restoring deleted repos
 

@@ -168,7 +168,11 @@ func (w *work) signed(ctx context.Context, typ string, obj []byte) ([]byte, erro
 	}
 	var armored []byte
 	var err error
-	if w.s.cfg.SigningFormat == "openpgp" {
+	format := w.r.signingFormat
+	if format == "" {
+		format = w.s.cfg.SigningFormat
+	}
+	if format == "openpgp" {
 		armored, _, err = keys.PGPSign(ctx, s, w.r.org, obj, time.Now())
 	} else {
 		armored, _, err = keys.SSHSign(ctx, s, w.r.org, obj)

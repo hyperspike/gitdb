@@ -157,6 +157,45 @@ func TestServerSigningCluster(t *testing.T) {
 	if err := verify(clone, four, org); err != nil {
 		t.Fatalf("signing didn't come back: %v", err)
 	}
+
+	// The org's signing_format: openpgp on these ssh nodes, verified with gpg against the
+	// listed key; empty goes back to ssh.
+	_, err = admin.SetOrgSigningFormat(ctx, &adminv1.SetOrgSigningFormatRequest{Org: "acme", Format: "openpgp"})
+	code(t, err, codes.PermissionDenied)
+	_, err = admin.SetOrgSigningFormat(olga, &adminv1.SetOrgSigningFormatRequest{Org: "acme", Format: "x509"})
+	code(t, err, codes.InvalidArgument)
+	if _, err := admin.SetOrgSigningFormat(olga, &adminv1.SetOrgSigningFormatRequest{Org: "acme", Format: "openpgp"}); err != nil {
+		t.Fatal(err)
+	}
+	five := edit(four, "five.txt")
+	if _, err := admin.SetOrgSigningFormat(olga, &adminv1.SetOrgSigningFormatRequest{Org: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	six := edit(five, "six.txt")
+	g.run(clone, "fetch", "-q", "origin")
+	if out := g.run(clone, "cat-file", "-p", five); !strings.Contains(out, "gpgsig -----BEGIN PGP SIGNATURE-----") {
+		t.Fatalf("acme's commit under openpgp:\n%s", out)
+	}
+	ak, err := admin.ListSigningKeys(ctx, &adminv1.ListSigningKeysRequest{Org: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acmeKey *adminv1.SigningKey
+	for _, k := range ak.GetKeys() {
+		if k.GetOrgId() == org {
+			acmeKey = k
+		}
+	}
+	if acmeKey == nil || acmeKey.GetOpenpgpPublicKey() == "" {
+		t.Fatalf("acme's listed key: %v", ak)
+	}
+	if out, err := g.try(clone, "-c", "gpg.program="+gpgWrapper(t, acmeKey.GetOpenpgpPublicKey()), "verify-commit", "--raw", five); err != nil ||
+		!strings.Contains(out, acmeKey.GetOpenpgpFingerprint()) {
+		t.Fatalf("gpg verify of acme's openpgp commit: %v\n%s", err, out)
+	}
+	if err := verify(clone, six, org); err != nil {
+		t.Fatalf("ssh signing didn't come back: %v", err)
+	}
 	c.Check(t)
 }
 
@@ -195,7 +234,46 @@ func TestOpenPGPSigningCluster(t *testing.T) {
 	if err != nil || len(lk.GetKeys()) != 1 || lk.GetKeys()[0].GetOpenpgpPublicKey() == "" || len(lk.GetKeys()[0].GetOpenpgpFingerprint()) != 40 {
 		t.Fatalf("ListSigningKeys = %v, %v", lk, err)
 	}
-	home, err := os.MkdirTemp("", "gpg")
+	wrapper := gpgWrapper(t, lk.GetKeys()[0].GetOpenpgpPublicKey())
+	clone := t.TempDir()
+	g.run(clone, "clone", "-q", url, ".")
+	out, err := g.try(clone, "-c", "gpg.program="+wrapper, "verify-commit", "--raw", r.GetCommitId())
+	if err != nil || !strings.Contains(out, "GOODSIG") || !strings.Contains(out, lk.GetKeys()[0].GetOpenpgpFingerprint()) {
+		t.Fatalf("git verify-commit: %v\n%s", err, out)
+	}
+	// And the other way: acme on ssh, on these openpgp nodes.
+	olga := bearer(tctx(t), c.Token("olga", "acme", "admin"))
+	if _, err := adminv1.NewAdminServiceClient(c.APIConn(0)).SetOrgSigningFormat(olga, &adminv1.SetOrgSigningFormatRequest{Org: "acme", Format: "ssh"}); err != nil {
+		t.Fatal(err)
+	}
+	cf, err = gitv1.NewOperationServiceClient(c.APIConn(0)).CommitFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cf.Send(&gitv1.CommitFilesRequest{Msg: &gitv1.CommitFilesRequest_Header{Header: &gitv1.CommitFilesHeader{
+		Header: wh("acme/api", ""), Branch: "main", ExpectedTarget: r.GetCommitId(), Committer: bot, Message: []byte("ssh edit"),
+		Actions: []*gitv1.FileAction{{Kind: gitv1.FileAction_KIND_CREATE, Path: []byte("c.txt")}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cf.Send(&gitv1.CommitFilesRequest{Msg: &gitv1.CommitFilesRequest_Content{Content: &gitv1.FileContent{Data: []byte("c\n"), Last: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := cf.CloseAndRecv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.run(clone, "fetch", "-q", "origin")
+	if obj := g.run(clone, "cat-file", "-p", r2.GetCommitId()); !strings.Contains(obj, "gpgsig -----BEGIN SSH SIGNATURE-----") {
+		t.Fatalf("acme's commit under ssh on openpgp nodes:\n%s", obj)
+	}
+	c.Check(t)
+}
+
+// gpgWrapper is a gpg for git's gpg.program that verifies against pub only: its own keyring,
+// filled before each call.
+func gpgWrapper(t *testing.T, pub string) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "gpg") // short: gpg's socket paths are short
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,18 +282,12 @@ func TestOpenPGPSigningCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	asc := filepath.Join(home, "keys.asc")
-	if err := os.WriteFile(asc, []byte(lk.GetKeys()[0].GetOpenpgpPublicKey()), 0o600); err != nil {
+	if err := os.WriteFile(asc, []byte(pub), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	wrapper := filepath.Join(home, "gpg.sh")
 	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\ngpg --homedir '"+home+"' --batch --quiet --import '"+asc+"' >/dev/null 2>&1\nexec gpg --homedir '"+home+"' \"$@\"\n"), 0o700); err != nil { // #nosec G306 -- a script git runs
 		t.Fatal(err)
 	}
-	clone := t.TempDir()
-	g.run(clone, "clone", "-q", url, ".")
-	out, err := g.try(clone, "-c", "gpg.program="+wrapper, "verify-commit", "--raw", r.GetCommitId())
-	if err != nil || !strings.Contains(out, "GOODSIG") || !strings.Contains(out, lk.GetKeys()[0].GetOpenpgpFingerprint()) {
-		t.Fatalf("git verify-commit: %v\n%s", err, out)
-	}
-	c.Check(t)
+	return wrapper
 }

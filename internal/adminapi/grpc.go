@@ -556,3 +556,24 @@ func (g *GRPC) SetOrgSigningMode(ctx context.Context, req *adminv1.SetOrgSigning
 	}
 	return &adminv1.SetOrgSigningModeResponse{}, nil
 }
+
+// SetOrgSigningFormat implements adminv1.AdminServiceServer (M6.G1).
+func (g *GRPC) SetOrgSigningFormat(ctx context.Context, req *adminv1.SetOrgSigningFormatRequest) (*adminv1.SetOrgSigningFormatResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch req.GetFormat() {
+	case "", "ssh", "openpgp":
+	default:
+		return nil, status.Errorf(codes.InvalidArgument, "format %q: want ssh, openpgp or empty", req.GetFormat())
+	}
+	o, err := g.API.cfg.Store.OrgByName(ctx, req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "SetOrgSigningFormat", err)
+	}
+	if err := g.API.cfg.Store.SetOrgSigningFormat(ctx, p, o.ID, req.GetFormat()); err != nil {
+		return nil, g.grpcErr(ctx, "SetOrgSigningFormat", err)
+	}
+	return &adminv1.SetOrgSigningFormatResponse{}, nil
+}

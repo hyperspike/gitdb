@@ -19,30 +19,31 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AdminService_CreateOrg_FullMethodName         = "/gitdb.admin.v1.AdminService/CreateOrg"
-	AdminService_GetOrg_FullMethodName            = "/gitdb.admin.v1.AdminService/GetOrg"
-	AdminService_ListOrgs_FullMethodName          = "/gitdb.admin.v1.AdminService/ListOrgs"
-	AdminService_CreateRepo_FullMethodName        = "/gitdb.admin.v1.AdminService/CreateRepo"
-	AdminService_GetRepo_FullMethodName           = "/gitdb.admin.v1.AdminService/GetRepo"
-	AdminService_ListRepos_FullMethodName         = "/gitdb.admin.v1.AdminService/ListRepos"
-	AdminService_RenameRepo_FullMethodName        = "/gitdb.admin.v1.AdminService/RenameRepo"
-	AdminService_DeleteRepo_FullMethodName        = "/gitdb.admin.v1.AdminService/DeleteRepo"
-	AdminService_RestoreRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/RestoreRepo"
-	AdminService_ListDeletedRepos_FullMethodName  = "/gitdb.admin.v1.AdminService/ListDeletedRepos"
-	AdminService_ListSigningKeys_FullMethodName   = "/gitdb.admin.v1.AdminService/ListSigningKeys"
-	AdminService_RotateSigningKey_FullMethodName  = "/gitdb.admin.v1.AdminService/RotateSigningKey"
-	AdminService_SetOrgSigningMode_FullMethodName = "/gitdb.admin.v1.AdminService/SetOrgSigningMode"
-	AdminService_ForkRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/ForkRepo"
-	AdminService_DetachFork_FullMethodName        = "/gitdb.admin.v1.AdminService/DetachFork"
-	AdminService_OfferTransfer_FullMethodName     = "/gitdb.admin.v1.AdminService/OfferTransfer"
-	AdminService_ListTransfers_FullMethodName     = "/gitdb.admin.v1.AdminService/ListTransfers"
-	AdminService_AcceptTransfer_FullMethodName    = "/gitdb.admin.v1.AdminService/AcceptTransfer"
-	AdminService_CancelTransfer_FullMethodName    = "/gitdb.admin.v1.AdminService/CancelTransfer"
-	AdminService_CreateUser_FullMethodName        = "/gitdb.admin.v1.AdminService/CreateUser"
-	AdminService_GetUser_FullMethodName           = "/gitdb.admin.v1.AdminService/GetUser"
-	AdminService_GetIssuer_FullMethodName         = "/gitdb.admin.v1.AdminService/GetIssuer"
-	AdminService_LinkIdentity_FullMethodName      = "/gitdb.admin.v1.AdminService/LinkIdentity"
-	AdminService_UnlinkIdentity_FullMethodName    = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
+	AdminService_CreateOrg_FullMethodName           = "/gitdb.admin.v1.AdminService/CreateOrg"
+	AdminService_GetOrg_FullMethodName              = "/gitdb.admin.v1.AdminService/GetOrg"
+	AdminService_ListOrgs_FullMethodName            = "/gitdb.admin.v1.AdminService/ListOrgs"
+	AdminService_CreateRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/CreateRepo"
+	AdminService_GetRepo_FullMethodName             = "/gitdb.admin.v1.AdminService/GetRepo"
+	AdminService_ListRepos_FullMethodName           = "/gitdb.admin.v1.AdminService/ListRepos"
+	AdminService_RenameRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/RenameRepo"
+	AdminService_DeleteRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/DeleteRepo"
+	AdminService_RestoreRepo_FullMethodName         = "/gitdb.admin.v1.AdminService/RestoreRepo"
+	AdminService_ListDeletedRepos_FullMethodName    = "/gitdb.admin.v1.AdminService/ListDeletedRepos"
+	AdminService_ListSigningKeys_FullMethodName     = "/gitdb.admin.v1.AdminService/ListSigningKeys"
+	AdminService_RotateSigningKey_FullMethodName    = "/gitdb.admin.v1.AdminService/RotateSigningKey"
+	AdminService_SetOrgSigningMode_FullMethodName   = "/gitdb.admin.v1.AdminService/SetOrgSigningMode"
+	AdminService_SetOrgSigningFormat_FullMethodName = "/gitdb.admin.v1.AdminService/SetOrgSigningFormat"
+	AdminService_ForkRepo_FullMethodName            = "/gitdb.admin.v1.AdminService/ForkRepo"
+	AdminService_DetachFork_FullMethodName          = "/gitdb.admin.v1.AdminService/DetachFork"
+	AdminService_OfferTransfer_FullMethodName       = "/gitdb.admin.v1.AdminService/OfferTransfer"
+	AdminService_ListTransfers_FullMethodName       = "/gitdb.admin.v1.AdminService/ListTransfers"
+	AdminService_AcceptTransfer_FullMethodName      = "/gitdb.admin.v1.AdminService/AcceptTransfer"
+	AdminService_CancelTransfer_FullMethodName      = "/gitdb.admin.v1.AdminService/CancelTransfer"
+	AdminService_CreateUser_FullMethodName          = "/gitdb.admin.v1.AdminService/CreateUser"
+	AdminService_GetUser_FullMethodName             = "/gitdb.admin.v1.AdminService/GetUser"
+	AdminService_GetIssuer_FullMethodName           = "/gitdb.admin.v1.AdminService/GetIssuer"
+	AdminService_LinkIdentity_FullMethodName        = "/gitdb.admin.v1.AdminService/LinkIdentity"
+	AdminService_UnlinkIdentity_FullMethodName      = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -106,6 +107,10 @@ type AdminServiceClient interface {
 	// SetOrgSigningMode sets what an org's API writes do about signing, overriding the nodes'
 	// signing_mode: required, best_effort or off; empty goes back to the nodes'. Org admins.
 	SetOrgSigningMode(ctx context.Context, in *SetOrgSigningModeRequest, opts ...grpc.CallOption) (*SetOrgSigningModeResponse, error)
+	// SetOrgSigningFormat sets the format of an org's signatures, overriding the nodes'
+	// signing_format: ssh (git's gpg.format=ssh) or openpgp (gpg); empty goes back to the
+	// nodes'. The keys are the same either way, and ListSigningKeys lists both forms. Org admins.
+	SetOrgSigningFormat(ctx context.Context, in *SetOrgSigningFormatRequest, opts ...grpc.CallOption) (*SetOrgSigningFormatResponse, error)
 	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
 	// The fork shares the source's object pool, created on the first fork, and is placed on the
 	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -285,6 +290,16 @@ func (c *adminServiceClient) SetOrgSigningMode(ctx context.Context, in *SetOrgSi
 	return out, nil
 }
 
+func (c *adminServiceClient) SetOrgSigningFormat(ctx context.Context, in *SetOrgSigningFormatRequest, opts ...grpc.CallOption) (*SetOrgSigningFormatResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetOrgSigningFormatResponse)
+	err := c.cc.Invoke(ctx, AdminService_SetOrgSigningFormat_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) ForkRepo(ctx context.Context, in *ForkRepoRequest, opts ...grpc.CallOption) (*ForkRepoResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ForkRepoResponse)
@@ -456,6 +471,10 @@ type AdminServiceServer interface {
 	// SetOrgSigningMode sets what an org's API writes do about signing, overriding the nodes'
 	// signing_mode: required, best_effort or off; empty goes back to the nodes'. Org admins.
 	SetOrgSigningMode(context.Context, *SetOrgSigningModeRequest) (*SetOrgSigningModeResponse, error)
+	// SetOrgSigningFormat sets the format of an org's signatures, overriding the nodes'
+	// signing_format: ssh (git's gpg.format=ssh) or openpgp (gpg); empty goes back to the
+	// nodes'. The keys are the same either way, and ListSigningKeys lists both forms. Org admins.
+	SetOrgSigningFormat(context.Context, *SetOrgSigningFormatRequest) (*SetOrgSigningFormatResponse, error)
 	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
 	// The fork shares the source's object pool, created on the first fork, and is placed on the
 	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
@@ -543,6 +562,9 @@ func (UnimplementedAdminServiceServer) RotateSigningKey(context.Context, *Rotate
 }
 func (UnimplementedAdminServiceServer) SetOrgSigningMode(context.Context, *SetOrgSigningModeRequest) (*SetOrgSigningModeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetOrgSigningMode not implemented")
+}
+func (UnimplementedAdminServiceServer) SetOrgSigningFormat(context.Context, *SetOrgSigningFormatRequest) (*SetOrgSigningFormatResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetOrgSigningFormat not implemented")
 }
 func (UnimplementedAdminServiceServer) ForkRepo(context.Context, *ForkRepoRequest) (*ForkRepoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForkRepo not implemented")
@@ -832,6 +854,24 @@ func _AdminService_SetOrgSigningMode_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_SetOrgSigningFormat_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetOrgSigningFormatRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SetOrgSigningFormat(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SetOrgSigningFormat_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SetOrgSigningFormat(ctx, req.(*SetOrgSigningFormatRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_ForkRepo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ForkRepoRequest)
 	if err := dec(in); err != nil {
@@ -1088,6 +1128,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetOrgSigningMode",
 			Handler:    _AdminService_SetOrgSigningMode_Handler,
+		},
+		{
+			MethodName: "SetOrgSigningFormat",
+			Handler:    _AdminService_SetOrgSigningFormat_Handler,
 		},
 		{
 			MethodName: "ForkRepo",

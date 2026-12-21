@@ -108,6 +108,7 @@ type Org struct {
 	CreatedAt              pgtype.Timestamptz
 	PersonalPrincipalID    *int64
 	SigningMode            *string
+	SigningFormat          *string
 }
 
 type OrgErasure struct {

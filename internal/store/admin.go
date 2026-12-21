@@ -685,3 +685,9 @@ func (s AdminStore) AuthorizeSigningKey(ctx context.Context, actor *auth.Princip
 	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_authorize_signing_key($1, $2, $3)`, actor.ID, cred(actor), org)
 	return adminErr(err)
 }
+
+// SetOrgSigningFormat implements adminapi.Store.
+func (s AdminStore) SetOrgSigningFormat(ctx context.Context, actor *auth.Principal, org int64, format string) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_set_org_signing_format($1, $2, $3, $4)`, actor.ID, cred(actor), org, format)
+	return adminErr(err)
+}

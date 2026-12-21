@@ -127,6 +127,8 @@ type Store interface {
 	CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public, wiki bool, nodes []transport.NodeID) (int64, int64, error)
 	// SetOrgSigningMode sets org's signing_mode ("" for the nodes'); org admins (M6.G1).
 	SetOrgSigningMode(ctx context.Context, actor *auth.Principal, org int64, mode string) error
+	// SetOrgSigningFormat sets org's signing_format ("" for the nodes'); org admins.
+	SetOrgSigningFormat(ctx context.Context, actor *auth.Principal, org int64, format string) error
 	// AuthorizeSigningKey checks, and audits, that actor may rotate org's signing key (0:
 	// the instance key, site admins).
 	AuthorizeSigningKey(ctx context.Context, actor *auth.Principal, org int64) error

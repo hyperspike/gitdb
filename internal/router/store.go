@@ -29,6 +29,8 @@ type Repo struct {
 	Pool int64
 	// SigningMode is the repo's org's signing_mode (M6.G1); empty keeps the nodes'.
 	SigningMode string
+	// SigningFormat is the org's signing_format (ssh, openpgp); empty keeps the nodes'.
+	SigningFormat string
 }
 
 // Ref is one ref in PostgreSQL.

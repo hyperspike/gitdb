@@ -27,7 +27,8 @@ func (q *Queries) GetOrgByName(ctx context.Context, name string) (int64, error) 
 
 const getRepoByID = `-- name: GetRepoByID :one
 SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum, pool_id,
-       coalesce(gitdb.org_signing_mode(org_id), '')::text AS signing_mode
+       coalesce(gitdb.org_signing_mode(org_id), '')::text AS signing_mode,
+       coalesce(gitdb.org_signing_format(org_id), '')::text AS signing_format
   FROM repos
  WHERE id = $1 AND deleted_at IS NULL
 `
@@ -46,6 +47,7 @@ type GetRepoByIDRow struct {
 	WriteQuorum     *int16
 	PoolID          *int64
 	SigningMode     string
+	SigningFormat   string
 }
 
 func (q *Queries) GetRepoByID(ctx context.Context, id int64) (GetRepoByIDRow, error) {
@@ -65,13 +67,15 @@ func (q *Queries) GetRepoByID(ctx context.Context, id int64) (GetRepoByIDRow, er
 		&i.WriteQuorum,
 		&i.PoolID,
 		&i.SigningMode,
+		&i.SigningFormat,
 	)
 	return i, err
 }
 
 const getRepoByPath = `-- name: GetRepoByPath :one
 SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum, pool_id,
-       coalesce(gitdb.org_signing_mode(org_id), '')::text AS signing_mode
+       coalesce(gitdb.org_signing_mode(org_id), '')::text AS signing_mode,
+       coalesce(gitdb.org_signing_format(org_id), '')::text AS signing_format
   FROM repos
  WHERE path = $1 AND deleted_at IS NULL
 `
@@ -90,6 +94,7 @@ type GetRepoByPathRow struct {
 	WriteQuorum     *int16
 	PoolID          *int64
 	SigningMode     string
+	SigningFormat   string
 }
 
 func (q *Queries) GetRepoByPath(ctx context.Context, path string) (GetRepoByPathRow, error) {
@@ -109,6 +114,7 @@ func (q *Queries) GetRepoByPath(ctx context.Context, path string) (GetRepoByPath
 		&i.WriteQuorum,
 		&i.PoolID,
 		&i.SigningMode,
+		&i.SigningFormat,
 	)
 	return i, err
 }

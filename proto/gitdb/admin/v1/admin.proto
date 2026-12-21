@@ -65,6 +65,10 @@ service AdminService {
   // SetOrgSigningMode sets what an org's API writes do about signing, overriding the nodes'
   // signing_mode: required, best_effort or off; empty goes back to the nodes'. Org admins.
   rpc SetOrgSigningMode(SetOrgSigningModeRequest) returns (SetOrgSigningModeResponse);
+  // SetOrgSigningFormat sets the format of an org's signatures, overriding the nodes'
+  // signing_format: ssh (git's gpg.format=ssh) or openpgp (gpg); empty goes back to the
+  // nodes'. The keys are the same either way, and ListSigningKeys lists both forms. Org admins.
+  rpc SetOrgSigningFormat(SetOrgSigningFormatRequest) returns (SetOrgSigningFormatResponse);
 
   // ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
   // The fork shares the source's object pool, created on the first fork, and is placed on the
@@ -437,3 +441,11 @@ message SetOrgSigningModeRequest {
 }
 
 message SetOrgSigningModeResponse {}
+
+message SetOrgSigningFormatRequest {
+  string org = 1;
+  // format is "ssh", "openpgp", or empty for the nodes' signing_format.
+  string format = 2;
+}
+
+message SetOrgSigningFormatResponse {}
