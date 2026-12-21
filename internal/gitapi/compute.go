@@ -64,7 +64,8 @@ func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest
 	if strings.HasPrefix(h.GetHead(), "refs/") {
 		r.head = h.GetHead()
 	}
-	op := &op{s: c.s, r: r, contents: &contents{st: st, limit: c.s.cfg.MaxFileBytes}, now: time.Now()}
+	op := &op{s: c.s, r: r, contents: &contents{st: st, limit: c.s.cfg.MaxFileBytes}, now: time.Now(),
+		src: transport.RepoID(h.GetSourceRepoId()), srcGen: transport.Generation(h.GetSourceGeneration())}
 	res, w, err := op.run(ctx, h)
 	if w != nil {
 		defer w.close()
@@ -179,6 +180,10 @@ type op struct {
 	w        *work
 	contents *contents
 	now      time.Time
+	// src is the write's source repo in the fork network (M6.P1, M6.W1), at least at srcGen;
+	// 0 is none.
+	src    transport.RepoID
+	srcGen transport.Generation
 }
 
 func (o *op) run(ctx context.Context, h *nodev1.ComputeHeader) (*nodev1.ComputeResult, *work, error) {
@@ -187,7 +192,11 @@ func (o *op) run(ctx context.Context, h *nodev1.ComputeHeader) (*nodev1.ComputeR
 	gen := transport.Generation(h.GetGeneration())
 	switch x := h.GetOp().(type) {
 	case *nodev1.ComputeHeader_UpdateRefs:
-		res, err = o.updateRefs(ctx, gen, x.UpdateRefs.GetChanges(), transport.RepoID(h.GetSourceRepoId()), transport.Generation(h.GetSourceGeneration()))
+		res, err = o.updateRefs(ctx, gen, x.UpdateRefs.GetChanges())
+	case *nodev1.ComputeHeader_ApplyPatch:
+		res, err = o.applyPatch(ctx, gen, x.ApplyPatch)
+	case *nodev1.ComputeHeader_CreateTag:
+		res, err = o.createTag(ctx, gen, x.CreateTag)
 	case *nodev1.ComputeHeader_CreateBranch:
 		res, err = o.createBranch(ctx, gen, x.CreateBranch)
 	case *nodev1.ComputeHeader_CommitFiles:
@@ -296,7 +305,7 @@ func expect(tips map[string]string, ref, want string) error {
 
 // updateRefs checks a ref CAS: names, expected targets, and that every new target is a
 // commit some ref reaches or an annotated tag a ref points at (F5).
-func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes []*gitv1.RefChange, src transport.RepoID, srcGen transport.Generation) (*nodev1.ComputeResult, error) {
+func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes []*gitv1.RefChange) (*nodev1.ComputeResult, error) {
 	if len(changes) == 0 || len(changes) > maxChanges {
 		return nil, invalid("give 1 to %d changes", maxChanges)
 	}
@@ -314,7 +323,7 @@ func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes [
 		if err := errors.Join(checkOID(o.r, c.GetOldTarget(), "old_target"), checkOID(o.r, c.GetNewTarget(), "new_target")); err != nil {
 			return nil, err
 		}
-		if s := transport.RepoID(c.GetSourceRepositoryId()); s != 0 && s != src {
+		if s := transport.RepoID(c.GetSourceRepositoryId()); s != 0 && s != o.src {
 			return nil, invalid("%s names source %d, which the router didn't check", c.GetName(), s)
 		}
 		seen[c.GetName()] = true
@@ -344,7 +353,7 @@ func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes [
 		return nil, err
 	}
 	if len(sourced) > 0 {
-		if err := o.sourced(ctx, src, srcGen, sourced); err != nil {
+		if err := o.sourced(ctx, sourced); err != nil {
 			return nil, err
 		}
 	}
@@ -378,11 +387,9 @@ func (o *op) updateRefs(ctx context.Context, gen transport.Generation, changes [
 // refs reach. The write's pack then carries the objects they reach and this repo's refs
 // don't, read through a quarantine with src's objects as a second alternate; Prepare checks
 // that pack on every replica as it would a push's.
-func (o *op) sourced(ctx context.Context, src transport.RepoID, srcGen transport.Generation, changes []*gitv1.RefChange) error {
-	sr := &repo{id: src, format: o.r.format, head: o.r.head}
+func (o *op) sourced(ctx context.Context, changes []*gitv1.RefChange) error {
 	var types map[string]string
-	err := o.s.cfg.Repos.Pin(ctx, src, srcGen, func(dir string, g transport.Generation) error {
-		sr.dir, sr.gen = dir, g
+	sr, err := o.pinSource(ctx, func(sr *repo) error {
 		var err error
 		types, err = o.s.objectTypes(ctx, sr, changes)
 		return err
@@ -400,18 +407,57 @@ func (o *op) sourced(ctx context.Context, src transport.RepoID, srcGen transport
 	if err := o.s.checkReachable(ctx, sr, ids); err != nil {
 		return err
 	}
-	w, err := o.s.newWork(o.r)
-	if err != nil {
+	return o.borrow(ctx, sr, ids)
+}
+
+// sourceCommit resolves rev in the source repo, as reads resolve revisions, and borrows
+// what it reaches.
+func (o *op) sourceCommit(ctx context.Context, rev string) (string, error) {
+	var res resolved
+	sr, err := o.pinSource(ctx, func(sr *repo) error {
+		var err error
+		res, err = o.s.resolveCommits(ctx, sr, []string{rev}, false)
 		return err
+	})
+	if err != nil {
+		return "", err
 	}
-	o.w = w
-	w.q.Alternates = append(w.q.Alternates, filepath.Join(sr.dir, "objects"))
+	if err := o.s.checkReachable(ctx, sr, res.raw); err != nil {
+		return "", err
+	}
+	return res.ids[0], o.borrow(ctx, sr, res.ids)
+}
+
+// pinSource pins the source repo at srcGen and runs fn under the pin.
+func (o *op) pinSource(ctx context.Context, fn func(sr *repo) error) (*repo, error) {
+	if o.src == 0 {
+		return nil, invalid("no source repository")
+	}
+	sr := &repo{id: o.src, format: o.r.format, head: o.r.head}
+	err := o.s.cfg.Repos.Pin(ctx, o.src, o.srcGen, func(dir string, g transport.Generation) error {
+		sr.dir, sr.gen = dir, g
+		return fn(sr)
+	})
+	return sr, err
+}
+
+// borrow makes the source's objects readable in the work, through a second alternate, and
+// has the write carry what ids reach and this repo's refs don't.
+func (o *op) borrow(ctx context.Context, sr *repo, ids []string) error {
+	if o.w == nil {
+		w, err := o.s.newWork(o.r)
+		if err != nil {
+			return err
+		}
+		o.w = w
+	}
+	o.w.q.Alternates = append(o.w.q.Alternates, filepath.Join(sr.dir, "objects"))
 	// Ids only: validated hex, so no --end-of-options, which rev-list would take for a rev.
-	out, err := w.git(ctx, nil, false, append(append([]string{"rev-list", "--objects", "--no-object-names"}, ids...), "--not", "--glob=refs/*")...)
+	out, err := o.w.git(ctx, nil, false, append(append([]string{"rev-list", "--objects", "--no-object-names"}, ids...), "--not", "--glob=refs/*")...)
 	if err != nil {
 		return err
 	}
-	w.copied = strings.Fields(string(out))
+	o.w.copied = append(o.w.copied, strings.Fields(string(out))...)
 	return nil
 }
 
@@ -464,6 +510,45 @@ func (o *op) createBranch(ctx context.Context, gen transport.Generation, req *gi
 		return nil, err
 	}
 	return &nodev1.ComputeResult{CommitId: ids[0], Changes: []*gitv1.RefChange{{Name: ref, NewTarget: ids[0]}}}, nil
+}
+
+// createTag writes an annotated tag object of a commit (M6.W1) and creates its ref. The
+// result's commit_id is the target; the change's new target is the tag.
+func (o *op) createTag(ctx context.Context, gen transport.Generation, req *gitv1.CreateTagRequest) (*nodev1.ComputeResult, error) {
+	ref := req.GetName()
+	if !strings.HasPrefix(ref, "refs/") {
+		ref = "refs/tags/" + ref
+	}
+	name := strings.TrimPrefix(ref, "refs/tags/")
+	if !strings.HasPrefix(ref, "refs/tags/") || name == "" || !validRefName(ref) {
+		return nil, invalid("bad tag %q", req.GetName())
+	}
+	if bytes.IndexByte(req.GetMessage(), 0) >= 0 {
+		return nil, invalid("the message has a NUL byte")
+	}
+	tagger, err := ident(req.GetTagger(), o.now)
+	if err != nil {
+		return nil, fmt.Errorf("tagger: %w", err)
+	}
+	tips, ids, err := o.pin(ctx, gen, []string{ref}, []string{req.GetTarget()})
+	if err != nil {
+		return nil, err
+	}
+	if err := expect(tips, ref, ""); err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "object %s\ntype commit\ntag %s\ntagger %s\n\n", ids[0], name, tagger)
+	b.Write(req.GetMessage())
+	if m := req.GetMessage(); len(m) > 0 && m[len(m)-1] != '\n' {
+		b.WriteByte('\n')
+	}
+	// mktag checks the object as fsck would before writing it.
+	id, err := o.w.oid(ctx, &b, false, "mktag")
+	if err != nil {
+		return nil, err
+	}
+	return &nodev1.ComputeResult{CommitId: ids[0], Changes: []*gitv1.RefChange{{Name: ref, NewTarget: id}}}, nil
 }
 
 // base is where a branch write starts: the branch's tip, which must be expected; or, when
@@ -530,11 +615,20 @@ func (o *op) mergeBranch(ctx context.Context, gen transport.Generation, req *git
 	if req.GetExpectedTarget() == "" {
 		return nil, invalid("expected_target is required")
 	}
-	ref, tip, ids, err := o.base(ctx, gen, req.GetTargetBranch(), req.GetExpectedTarget(), "", false, req.GetSource())
+	var revs []string
+	if o.src == 0 {
+		revs = []string{req.GetSource()}
+	}
+	ref, tip, ids, err := o.base(ctx, gen, req.GetTargetBranch(), req.GetExpectedTarget(), "", false, revs...)
 	if err != nil {
 		return nil, err
 	}
-	src := ids[0]
+	var src string
+	if o.src == 0 {
+		src = ids[0]
+	} else if src, err = o.sourceCommit(ctx, req.GetSource()); err != nil {
+		return nil, err
+	}
 	upToDate, err := o.ancestor(ctx, src, tip)
 	if err != nil {
 		return nil, err

@@ -112,8 +112,9 @@ type ComputeHeader struct {
 	ObjectFormat string `protobuf:"bytes,3,opt,name=object_format,json=objectFormat,proto3" json:"object_format,omitempty"`
 	// head is the repo's HEAD in PostgreSQL, for the revision "HEAD".
 	Head string `protobuf:"bytes,4,opt,name=head,proto3" json:"head,omitempty"`
-	// source_repo_id is UpdateRefs' source repo (RefChange.source_repository_id), which the
-	// router checked; the replica's copy of it must be at least at source_generation.
+	// source_repo_id is the write's source repo (RefChange.source_repository_id, or
+	// MergeBranchRequest's), which the router checked; the replica's copy of it must be at
+	// least at source_generation.
 	SourceRepoId     int64 `protobuf:"varint,5,opt,name=source_repo_id,json=sourceRepoId,proto3" json:"source_repo_id,omitempty"`
 	SourceGeneration int64 `protobuf:"varint,6,opt,name=source_generation,json=sourceGeneration,proto3" json:"source_generation,omitempty"`
 	// Types that are valid to be assigned to Op:
@@ -126,6 +127,8 @@ type ComputeHeader struct {
 	//	*ComputeHeader_CreateBranch
 	//	*ComputeHeader_ResolveConflicts
 	//	*ComputeHeader_SpeculativeMerge
+	//	*ComputeHeader_CreateTag
+	//	*ComputeHeader_ApplyPatch
 	Op            isComputeHeader_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -282,6 +285,24 @@ func (x *ComputeHeader) GetSpeculativeMerge() *v1.SpeculativeMergeRequest {
 	return nil
 }
 
+func (x *ComputeHeader) GetCreateTag() *v1.CreateTagRequest {
+	if x != nil {
+		if x, ok := x.Op.(*ComputeHeader_CreateTag); ok {
+			return x.CreateTag
+		}
+	}
+	return nil
+}
+
+func (x *ComputeHeader) GetApplyPatch() *v1.ApplyPatchHeader {
+	if x != nil {
+		if x, ok := x.Op.(*ComputeHeader_ApplyPatch); ok {
+			return x.ApplyPatch
+		}
+	}
+	return nil
+}
+
 type isComputeHeader_Op interface {
 	isComputeHeader_Op()
 }
@@ -318,6 +339,14 @@ type ComputeHeader_SpeculativeMerge struct {
 	SpeculativeMerge *v1.SpeculativeMergeRequest `protobuf:"bytes,17,opt,name=speculative_merge,json=speculativeMerge,proto3,oneof"`
 }
 
+type ComputeHeader_CreateTag struct {
+	CreateTag *v1.CreateTagRequest `protobuf:"bytes,18,opt,name=create_tag,json=createTag,proto3,oneof"`
+}
+
+type ComputeHeader_ApplyPatch struct {
+	ApplyPatch *v1.ApplyPatchHeader `protobuf:"bytes,19,opt,name=apply_patch,json=applyPatch,proto3,oneof"`
+}
+
 func (*ComputeHeader_UpdateRefs) isComputeHeader_Op() {}
 
 func (*ComputeHeader_MergeBranch) isComputeHeader_Op() {}
@@ -333,6 +362,10 @@ func (*ComputeHeader_CreateBranch) isComputeHeader_Op() {}
 func (*ComputeHeader_ResolveConflicts) isComputeHeader_Op() {}
 
 func (*ComputeHeader_SpeculativeMerge) isComputeHeader_Op() {}
+
+func (*ComputeHeader_CreateTag) isComputeHeader_Op() {}
+
+func (*ComputeHeader_ApplyPatch) isComputeHeader_Op() {}
 
 type ComputeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -429,7 +462,9 @@ type ComputeResult struct {
 	// has_pack says pack chunks follow.
 	HasPack bool `protobuf:"varint,5,opt,name=has_pack,json=hasPack,proto3" json:"has_pack,omitempty"`
 	// speculative is SpeculativeMerge's per-entry outcome.
-	Speculative   []*v1.SpeculativeResult `protobuf:"bytes,6,rep,name=speculative,proto3" json:"speculative,omitempty"`
+	Speculative []*v1.SpeculativeResult `protobuf:"bytes,6,rep,name=speculative,proto3" json:"speculative,omitempty"`
+	// commit_ids are ApplyPatch's commits, in order.
+	CommitIds     []string `protobuf:"bytes,7,rep,name=commit_ids,json=commitIds,proto3" json:"commit_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -506,6 +541,13 @@ func (x *ComputeResult) GetSpeculative() []*v1.SpeculativeResult {
 	return nil
 }
 
+func (x *ComputeResult) GetCommitIds() []string {
+	if x != nil {
+		return x.CommitIds
+	}
+	return nil
+}
+
 var File_gitdb_node_v1_compute_proto protoreflect.FileDescriptor
 
 const file_gitdb_node_v1_compute_proto_rawDesc = "" +
@@ -514,7 +556,7 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\x0eComputeRequest\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeHeaderH\x00R\x06header\x125\n" +
 	"\acontent\x18\x02 \x01(\v2\x19.gitdb.git.v1.FileContentH\x00R\acontentB\x05\n" +
-	"\x03msg\"\xa5\x06\n" +
+	"\x03msg\"\xa9\a\n" +
 	"\rComputeHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1e\n" +
 	"\n" +
@@ -534,12 +576,16 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\fcommit_files\x18\x0e \x01(\v2\x1f.gitdb.git.v1.CommitFilesHeaderH\x00R\vcommitFiles\x12R\n" +
 	"\rcreate_branch\x18\x0f \x01(\v2+.gitdb.git.v1.CreateBranchFromCommitRequestH\x00R\fcreateBranch\x12S\n" +
 	"\x11resolve_conflicts\x18\x10 \x01(\v2$.gitdb.git.v1.ResolveConflictsHeaderH\x00R\x10resolveConflicts\x12T\n" +
-	"\x11speculative_merge\x18\x11 \x01(\v2%.gitdb.git.v1.SpeculativeMergeRequestH\x00R\x10speculativeMergeB\x04\n" +
+	"\x11speculative_merge\x18\x11 \x01(\v2%.gitdb.git.v1.SpeculativeMergeRequestH\x00R\x10speculativeMerge\x12?\n" +
+	"\n" +
+	"create_tag\x18\x12 \x01(\v2\x1e.gitdb.git.v1.CreateTagRequestH\x00R\tcreateTag\x12A\n" +
+	"\vapply_patch\x18\x13 \x01(\v2\x1e.gitdb.git.v1.ApplyPatchHeaderH\x00R\n" +
+	"applyPatchB\x04\n" +
 	"\x02op\"f\n" +
 	"\x0fComputeResponse\x126\n" +
 	"\x06result\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeResultH\x00R\x06result\x12\x14\n" +
 	"\x04pack\x18\x02 \x01(\fH\x00R\x04packB\x05\n" +
-	"\x03msg\"\x93\x02\n" +
+	"\x03msg\"\xb2\x02\n" +
 	"\rComputeResult\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\x03R\n" +
@@ -548,7 +594,9 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\tcommit_id\x18\x03 \x01(\tR\bcommitId\x124\n" +
 	"\tconflicts\x18\x04 \x03(\v2\x16.gitdb.git.v1.ConflictR\tconflicts\x12\x19\n" +
 	"\bhas_pack\x18\x05 \x01(\bR\ahasPack\x12A\n" +
-	"\vspeculative\x18\x06 \x03(\v2\x1f.gitdb.git.v1.SpeculativeResultR\vspeculative2^\n" +
+	"\vspeculative\x18\x06 \x03(\v2\x1f.gitdb.git.v1.SpeculativeResultR\vspeculative\x12\x1d\n" +
+	"\n" +
+	"commit_ids\x18\a \x03(\tR\tcommitIds2^\n" +
 	"\x0eComputeService\x12L\n" +
 	"\aCompute\x12\x1d.gitdb.node.v1.ComputeRequest\x1a\x1e.gitdb.node.v1.ComputeResponse(\x010\x01B\xb6\x01\n" +
 	"\x11com.gitdb.node.v1B\fComputeProtoP\x01Z=github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1;nodev1\xa2\x02\x03GNX\xaa\x02\rGitdb.Node.V1\xca\x02\rGitdb\\Node\\V1\xe2\x02\x19Gitdb\\Node\\V1\\GPBMetadata\xea\x02\x0fGitdb::Node::V1b\x06proto3"
@@ -580,9 +628,11 @@ var file_gitdb_node_v1_compute_proto_goTypes = []any{
 	(*v1.CreateBranchFromCommitRequest)(nil), // 10: gitdb.git.v1.CreateBranchFromCommitRequest
 	(*v1.ResolveConflictsHeader)(nil),        // 11: gitdb.git.v1.ResolveConflictsHeader
 	(*v1.SpeculativeMergeRequest)(nil),       // 12: gitdb.git.v1.SpeculativeMergeRequest
-	(*v1.RefChange)(nil),                     // 13: gitdb.git.v1.RefChange
-	(*v1.Conflict)(nil),                      // 14: gitdb.git.v1.Conflict
-	(*v1.SpeculativeResult)(nil),             // 15: gitdb.git.v1.SpeculativeResult
+	(*v1.CreateTagRequest)(nil),              // 13: gitdb.git.v1.CreateTagRequest
+	(*v1.ApplyPatchHeader)(nil),              // 14: gitdb.git.v1.ApplyPatchHeader
+	(*v1.RefChange)(nil),                     // 15: gitdb.git.v1.RefChange
+	(*v1.Conflict)(nil),                      // 16: gitdb.git.v1.Conflict
+	(*v1.SpeculativeResult)(nil),             // 17: gitdb.git.v1.SpeculativeResult
 }
 var file_gitdb_node_v1_compute_proto_depIdxs = []int32{
 	1,  // 0: gitdb.node.v1.ComputeRequest.header:type_name -> gitdb.node.v1.ComputeHeader
@@ -595,17 +645,19 @@ var file_gitdb_node_v1_compute_proto_depIdxs = []int32{
 	10, // 7: gitdb.node.v1.ComputeHeader.create_branch:type_name -> gitdb.git.v1.CreateBranchFromCommitRequest
 	11, // 8: gitdb.node.v1.ComputeHeader.resolve_conflicts:type_name -> gitdb.git.v1.ResolveConflictsHeader
 	12, // 9: gitdb.node.v1.ComputeHeader.speculative_merge:type_name -> gitdb.git.v1.SpeculativeMergeRequest
-	3,  // 10: gitdb.node.v1.ComputeResponse.result:type_name -> gitdb.node.v1.ComputeResult
-	13, // 11: gitdb.node.v1.ComputeResult.changes:type_name -> gitdb.git.v1.RefChange
-	14, // 12: gitdb.node.v1.ComputeResult.conflicts:type_name -> gitdb.git.v1.Conflict
-	15, // 13: gitdb.node.v1.ComputeResult.speculative:type_name -> gitdb.git.v1.SpeculativeResult
-	0,  // 14: gitdb.node.v1.ComputeService.Compute:input_type -> gitdb.node.v1.ComputeRequest
-	2,  // 15: gitdb.node.v1.ComputeService.Compute:output_type -> gitdb.node.v1.ComputeResponse
-	15, // [15:16] is the sub-list for method output_type
-	14, // [14:15] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	13, // 10: gitdb.node.v1.ComputeHeader.create_tag:type_name -> gitdb.git.v1.CreateTagRequest
+	14, // 11: gitdb.node.v1.ComputeHeader.apply_patch:type_name -> gitdb.git.v1.ApplyPatchHeader
+	3,  // 12: gitdb.node.v1.ComputeResponse.result:type_name -> gitdb.node.v1.ComputeResult
+	15, // 13: gitdb.node.v1.ComputeResult.changes:type_name -> gitdb.git.v1.RefChange
+	16, // 14: gitdb.node.v1.ComputeResult.conflicts:type_name -> gitdb.git.v1.Conflict
+	17, // 15: gitdb.node.v1.ComputeResult.speculative:type_name -> gitdb.git.v1.SpeculativeResult
+	0,  // 16: gitdb.node.v1.ComputeService.Compute:input_type -> gitdb.node.v1.ComputeRequest
+	2,  // 17: gitdb.node.v1.ComputeService.Compute:output_type -> gitdb.node.v1.ComputeResponse
+	17, // [17:18] is the sub-list for method output_type
+	16, // [16:17] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_node_v1_compute_proto_init() }
@@ -626,6 +678,8 @@ func file_gitdb_node_v1_compute_proto_init() {
 		(*ComputeHeader_CreateBranch)(nil),
 		(*ComputeHeader_ResolveConflicts)(nil),
 		(*ComputeHeader_SpeculativeMerge)(nil),
+		(*ComputeHeader_CreateTag)(nil),
+		(*ComputeHeader_ApplyPatch)(nil),
 	}
 	file_gitdb_node_v1_compute_proto_msgTypes[2].OneofWrappers = []any{
 		(*ComputeResponse_Result)(nil),

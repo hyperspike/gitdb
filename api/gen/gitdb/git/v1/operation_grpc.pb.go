@@ -26,6 +26,8 @@ const (
 	OperationService_CreateBranchFromCommit_FullMethodName = "/gitdb.git.v1.OperationService/CreateBranchFromCommit"
 	OperationService_ResolveConflicts_FullMethodName       = "/gitdb.git.v1.OperationService/ResolveConflicts"
 	OperationService_SpeculativeMerge_FullMethodName       = "/gitdb.git.v1.OperationService/SpeculativeMerge"
+	OperationService_CreateTag_FullMethodName              = "/gitdb.git.v1.OperationService/CreateTag"
+	OperationService_ApplyPatch_FullMethodName             = "/gitdb.git.v1.OperationService/ApplyPatch"
 )
 
 // OperationServiceClient is the client API for OperationService service.
@@ -60,6 +62,17 @@ type OperationServiceClient interface {
 	// that passed with one UpdateRefs, target_branch from expected_target to that candidate,
 	// which is a fast-forward, deleting the batch's refs in the same call.
 	SpeculativeMerge(ctx context.Context, in *SpeculativeMergeRequest, opts ...grpc.CallOption) (*SpeculativeMergeResponse, error)
+	// CreateTag creates an annotated tag of a commit, with the caller's tagger and message
+	// (M6.W1). The tag must not exist. A lightweight tag is UpdateRefs.
+	CreateTag(ctx context.Context, in *CreateTagRequest, opts ...grpc.CallOption) (*CreateTagResponse, error)
+	// ApplyPatch applies a patch series onto a branch (M6.W1): mbox text as git format-patch
+	// writes it (or RawPatch returns), one commit per patch, each keeping its author, date and
+	// message, with the caller as committer. A patch whose context moved is applied with a
+	// 3-way merge (git apply --3way); one that still doesn't apply fails the call with its
+	// conflicts as merges report them (FAILED_PRECONDITION with ListConflictsResponse), or
+	// FAILED_PRECONDITION alone when there is nothing to merge. The first message is the
+	// header; the series follows as content.
+	ApplyPatch(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ApplyPatchRequest, ApplyPatchResponse], error)
 }
 
 type operationServiceClient struct {
@@ -146,6 +159,29 @@ func (c *operationServiceClient) SpeculativeMerge(ctx context.Context, in *Specu
 	return out, nil
 }
 
+func (c *operationServiceClient) CreateTag(ctx context.Context, in *CreateTagRequest, opts ...grpc.CallOption) (*CreateTagResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateTagResponse)
+	err := c.cc.Invoke(ctx, OperationService_CreateTag_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *operationServiceClient) ApplyPatch(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ApplyPatchRequest, ApplyPatchResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &OperationService_ServiceDesc.Streams[2], OperationService_ApplyPatch_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ApplyPatchRequest, ApplyPatchResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type OperationService_ApplyPatchClient = grpc.ClientStreamingClient[ApplyPatchRequest, ApplyPatchResponse]
+
 // OperationServiceServer is the server API for OperationService service.
 // All implementations must embed UnimplementedOperationServiceServer
 // for forward compatibility.
@@ -178,6 +214,17 @@ type OperationServiceServer interface {
 	// that passed with one UpdateRefs, target_branch from expected_target to that candidate,
 	// which is a fast-forward, deleting the batch's refs in the same call.
 	SpeculativeMerge(context.Context, *SpeculativeMergeRequest) (*SpeculativeMergeResponse, error)
+	// CreateTag creates an annotated tag of a commit, with the caller's tagger and message
+	// (M6.W1). The tag must not exist. A lightweight tag is UpdateRefs.
+	CreateTag(context.Context, *CreateTagRequest) (*CreateTagResponse, error)
+	// ApplyPatch applies a patch series onto a branch (M6.W1): mbox text as git format-patch
+	// writes it (or RawPatch returns), one commit per patch, each keeping its author, date and
+	// message, with the caller as committer. A patch whose context moved is applied with a
+	// 3-way merge (git apply --3way); one that still doesn't apply fails the call with its
+	// conflicts as merges report them (FAILED_PRECONDITION with ListConflictsResponse), or
+	// FAILED_PRECONDITION alone when there is nothing to merge. The first message is the
+	// header; the series follows as content.
+	ApplyPatch(grpc.ClientStreamingServer[ApplyPatchRequest, ApplyPatchResponse]) error
 	mustEmbedUnimplementedOperationServiceServer()
 }
 
@@ -208,6 +255,12 @@ func (UnimplementedOperationServiceServer) ResolveConflicts(grpc.ClientStreaming
 }
 func (UnimplementedOperationServiceServer) SpeculativeMerge(context.Context, *SpeculativeMergeRequest) (*SpeculativeMergeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SpeculativeMerge not implemented")
+}
+func (UnimplementedOperationServiceServer) CreateTag(context.Context, *CreateTagRequest) (*CreateTagResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateTag not implemented")
+}
+func (UnimplementedOperationServiceServer) ApplyPatch(grpc.ClientStreamingServer[ApplyPatchRequest, ApplyPatchResponse]) error {
+	return status.Error(codes.Unimplemented, "method ApplyPatch not implemented")
 }
 func (UnimplementedOperationServiceServer) mustEmbedUnimplementedOperationServiceServer() {}
 func (UnimplementedOperationServiceServer) testEmbeddedByValue()                          {}
@@ -334,6 +387,31 @@ func _OperationService_SpeculativeMerge_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OperationService_CreateTag_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateTagRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OperationServiceServer).CreateTag(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OperationService_CreateTag_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OperationServiceServer).CreateTag(ctx, req.(*CreateTagRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OperationService_ApplyPatch_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(OperationServiceServer).ApplyPatch(&grpc.GenericServerStream[ApplyPatchRequest, ApplyPatchResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type OperationService_ApplyPatchServer = grpc.ClientStreamingServer[ApplyPatchRequest, ApplyPatchResponse]
+
 // OperationService_ServiceDesc is the grpc.ServiceDesc for OperationService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -361,6 +439,10 @@ var OperationService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "SpeculativeMerge",
 			Handler:    _OperationService_SpeculativeMerge_Handler,
 		},
+		{
+			MethodName: "CreateTag",
+			Handler:    _OperationService_CreateTag_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -371,6 +453,11 @@ var OperationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ResolveConflicts",
 			Handler:       _OperationService_ResolveConflicts_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "ApplyPatch",
+			Handler:       _OperationService_ApplyPatch_Handler,
 			ClientStreams: true,
 		},
 	},

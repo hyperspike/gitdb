@@ -34,6 +34,17 @@ service OperationService {
   // that passed with one UpdateRefs, target_branch from expected_target to that candidate,
   // which is a fast-forward, deleting the batch's refs in the same call.
   rpc SpeculativeMerge(SpeculativeMergeRequest) returns (SpeculativeMergeResponse);
+  // CreateTag creates an annotated tag of a commit, with the caller's tagger and message
+  // (M6.W1). The tag must not exist. A lightweight tag is UpdateRefs.
+  rpc CreateTag(CreateTagRequest) returns (CreateTagResponse);
+  // ApplyPatch applies a patch series onto a branch (M6.W1): mbox text as git format-patch
+  // writes it (or RawPatch returns), one commit per patch, each keeping its author, date and
+  // message, with the caller as committer. A patch whose context moved is applied with a
+  // 3-way merge (git apply --3way); one that still doesn't apply fails the call with its
+  // conflicts as merges report them (FAILED_PRECONDITION with ListConflictsResponse), or
+  // FAILED_PRECONDITION alone when there is nothing to merge. The first message is the
+  // header; the series follows as content.
+  rpc ApplyPatch(stream ApplyPatchRequest) returns (ApplyPatchResponse);
 }
 
 // MergeMethod is how a merge lands.
@@ -64,6 +75,11 @@ message MergeBranchRequest {
   Signature committer = 7;
   // message is the merge or squash commit's message (unused by fast-forward and rebase).
   bytes message = 8;
+  // source_repository_id resolves source in another repo of this repo's fork network
+  // (M6.W1), whose objects come with the write: a fork's branch merged into its upstream, or
+  // SyncFork, the upstream's branch fast-forwarded or merged into a fork. The caller needs
+  // read on it.
+  int64 source_repository_id = 9;
 }
 
 message MergeBranchResponse {
@@ -270,4 +286,47 @@ message SpeculativeResult {
   // up_to_date says source was already in the stack: the entry adds nothing, and
   // commit_id is the previous candidate.
   bool up_to_date = 7;
+}
+
+message CreateTagRequest {
+  WriteHeader header = 1;
+  // name is a tag name or a full ref under refs/tags/.
+  string name = 2;
+  // target is a revision naming the commit to tag.
+  string target = 3;
+  Signature tagger = 4;
+  bytes message = 5;
+}
+
+message CreateTagResponse {
+  WriteResponseHeader header = 1;
+  // tag_id is the tag object's id, target_id the commit's; both are empty on an
+  // already_applied retry.
+  string tag_id = 2;
+  string target_id = 3;
+}
+
+message ApplyPatchRequest {
+  oneof msg {
+    ApplyPatchHeader header = 1;
+    // content is the series, whole or in pieces: a piece with last unset continues it.
+    FileContent content = 2;
+  }
+}
+
+message ApplyPatchHeader {
+  WriteHeader header = 1;
+  string branch = 2;
+  // expected_target is the branch's current id; empty creates the branch at start_point.
+  string expected_target = 3;
+  string start_point = 4;
+  Signature committer = 5;
+}
+
+message ApplyPatchResponse {
+  WriteResponseHeader header = 1;
+  // commit_id is the branch's new tip; commit_ids are the series' commits in order. Both are
+  // empty on an already_applied retry.
+  string commit_id = 2;
+  repeated string commit_ids = 3;
 }

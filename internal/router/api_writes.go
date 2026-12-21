@@ -387,6 +387,20 @@ func (s operationServer) CreateBranchFromCommit(ctx context.Context, req *gitv1.
 	return &gitv1.CreateBranchFromCommitResponse{Header: out, CommitId: res.GetCommitId()}, nil
 }
 
+// CreateTag implements gitv1.OperationServiceServer (M6.W1).
+func (s operationServer) CreateTag(ctx context.Context, req *gitv1.CreateTagRequest) (*gitv1.CreateTagResponse, error) {
+	res, out, err := s.r.writeCall(ctx, opPrefix+"CreateTag", req.GetHeader(),
+		&nodev1.ComputeHeader{Op: &nodev1.ComputeHeader_CreateTag{CreateTag: req}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp := &gitv1.CreateTagResponse{Header: out, TargetId: res.GetCommitId()}
+	if ch := res.GetChanges(); len(ch) == 1 {
+		resp.TagId = ch[0].GetNewTarget()
+	}
+	return resp, nil
+}
+
 // streamContents forwards a client stream's FileContent messages until it ends.
 func streamContents[T interface{ GetContent() *gitv1.FileContent }](recv func() (T, error)) func(send func(*gitv1.FileContent) error) error {
 	return func(send func(*gitv1.FileContent) error) error {
@@ -421,6 +435,24 @@ func (s operationServer) CommitFiles(st grpc.ClientStreamingServer[gitv1.CommitF
 		return err
 	}
 	return st.SendAndClose(&gitv1.CommitFilesResponse{Header: out, CommitId: res.GetCommitId()})
+}
+
+// ApplyPatch implements gitv1.OperationServiceServer (M6.W1).
+func (s operationServer) ApplyPatch(st grpc.ClientStreamingServer[gitv1.ApplyPatchRequest, gitv1.ApplyPatchResponse]) error {
+	m, err := st.Recv()
+	if err != nil {
+		return err
+	}
+	h := m.GetHeader()
+	if h == nil {
+		return status.Error(codes.InvalidArgument, "the first message must be the header")
+	}
+	res, out, err := s.r.writeCall(st.Context(), opPrefix+"ApplyPatch", h.GetHeader(),
+		&nodev1.ComputeHeader{Op: &nodev1.ComputeHeader_ApplyPatch{ApplyPatch: h}}, streamContents(st.Recv))
+	if err != nil {
+		return err
+	}
+	return st.SendAndClose(&gitv1.ApplyPatchResponse{Header: out, CommitId: res.GetCommitId(), CommitIds: res.GetCommitIds()})
 }
 
 func (s operationServer) ResolveConflicts(st grpc.ClientStreamingServer[gitv1.ResolveConflictsRequest, gitv1.ResolveConflictsResponse]) error {
@@ -562,13 +594,16 @@ func oidOrEmpty(s string) bool {
 	return err == nil
 }
 
-// source checks UpdateRefs' source repo (RefChange.source_repository_id, M6.P1): one repo,
-// readable by the caller, in the target's fork network. The compute node gets it with its
-// generation, so its copy has every ref the caller could have seen.
+// source checks a write's source repo (RefChange.source_repository_id, M6.P1, or
+// MergeBranchRequest's, M6.W1): one repo, readable by the caller, in the target's fork
+// network. The compute node gets it with its generation, so its copy has every ref the
+// caller could have seen.
 func (w *write) source(ctx context.Context, hdr *nodev1.ComputeHeader) error {
-	ur := hdr.GetUpdateRefs()
-	var id int64
-	for _, c := range ur.GetChanges() {
+	id := hdr.GetMergeBranch().GetSourceRepositoryId()
+	if id < 0 {
+		return status.Error(codes.InvalidArgument, "source_repository_id must be positive")
+	}
+	for _, c := range hdr.GetUpdateRefs().GetChanges() {
 		switch s := c.GetSourceRepositoryId(); {
 		case s == 0:
 		case s < 0:

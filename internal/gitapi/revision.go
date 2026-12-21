@@ -114,7 +114,7 @@ func (s *Server) resolveCommits(ctx context.Context, r *repo, revs []string, opt
 			}
 		}
 		if res.ids[i] == "" && !optional {
-			return res, notFound("revision %q", revs[i])
+			return res, notFound("revision %q", revs[i]) // #nosec G602 -- i ranges over revs
 		}
 	}
 	return res, sc.Err()

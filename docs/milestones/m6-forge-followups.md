@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane; R1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane, R1 and W1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -97,6 +97,11 @@ Each one goes through M5.W1's path: computed on one current node, fetched to the
 - **`ApplyPatch`**: a 3-way `git apply --3way` of a patch or a series (`git am`) in the quarantine, onto a branch with an expected old oid. Conflicts are reported the way `ConflictService` reports them.
 - **`CreateTag`**: an annotated tag with the caller as tagger, signed under M6.G1.
 - **`SyncFork`**: fast-forward a fork's branch to its source's, or merge it when it has diverged. Both repos are in one pool, so nothing needs to be fetched.
+
+*As built (2026-12-21):*
+- **`ApplyPatch`** is `OperationService.ApplyPatch`, a client stream: the header, then the series as content (mbox, as `git format-patch` or `RawPatch` writes it). `git am` needs a work tree, so the node does what it does in the quarantine and its own index. `git mailsplit` and `git mailinfo` take the series apart, then for each patch it runs `read-tree` of the last commit, `git apply --cached --3way` and `write-tree`, and commits with the patch's author, date and message and the caller as committer. A patch whose context moved goes through the 3-way merge. One that still conflicts returns its conflicts as merges do (from `ls-files -u`, with the patch named in each message). A patch with nothing to merge is `FAILED_PRECONDITION`, and so is an empty patch. Up to 1000 patches, and the series is capped like any content (`max_file_bytes`). The response lists each commit.
+- **`CreateTag`** is `OperationService.CreateTag`: `git mktag` of an annotated tag of a commit, which checks the object as fsck would, with the caller's tagger and message. The tag must not exist. Signing waits for G1.
+- **`SyncFork`** is `MergeBranchRequest.source_repository_id`, not an RPC of its own. The source revision resolves in another repo of the fork network, through the same router check and node borrowing as fork heads (P1). Syncing a fork is a merge into the fork with the upstream as the source (`FAST_FORWARD` or a merge). The same field merges a fork's pull request straight into the upstream with no `refs/pull/` ref, in every merge method.
 
 ### Phase 2: signing and deletion
 

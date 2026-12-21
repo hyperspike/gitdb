@@ -103,4 +103,68 @@ func TestForkPullHead(t *testing.T) {
 		t.Fatalf("refs/pull/1/head = %s, want %s", got, next)
 	}
 	c.Check(t)
+
+	// M6.W1 SyncFork: MergeBranch with the upstream as the source. New upstream content
+	// first, which the fork doesn't have.
+	writeFile(t, src+"/upstream.txt", "only upstream\n")
+	g.run(src, "add", "-A")
+	g.run(src, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "upstream")
+	up := g.run(src, "rev-parse", "HEAD")
+	g.run(src, "push", "-q", c.RepoURL(0, "acme/api", dev), "main")
+	upID := int64(c.pathID(t, "acme/api"))
+	ops := gitv1.NewOperationServiceClient(c.APIConn(0))
+	merge := func(repo, branch, expected, source string, sourceRepo int64, method gitv1.MergeMethod) (string, error) {
+		r, err := ops.MergeBranch(ctx, &gitv1.MergeBranchRequest{Header: wh(repo, ""), TargetBranch: branch, ExpectedTarget: expected,
+			Source: source, SourceRepositoryId: sourceRepo, Method: method, Committer: bot})
+		return r.GetCommitId(), err
+	}
+	// A fork branch still at the fork point fast-forwards to the upstream's main.
+	if _, err := gitv1.NewRefServiceClient(c.APIConn(0)).UpdateRefs(ctx, &gitv1.UpdateRefsRequest{Header: wh("acme/api-fork", ""),
+		Changes: []*gitv1.RefChange{{Name: "refs/heads/sync", NewTarget: base}}}); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := merge("acme/api-fork", "sync", base, "main", upID, gitv1.MergeMethod_MERGE_METHOD_FAST_FORWARD); err != nil || id != up {
+		t.Fatalf("SyncFork fast-forward = %s, %v (want %s)", id, err, up)
+	}
+	// The fork's main has diverged: a fast-forward is refused, a merge works.
+	_, err = merge("acme/api-fork", "main", next, "main", upID, gitv1.MergeMethod_MERGE_METHOD_FAST_FORWARD)
+	code(t, err, codes.FailedPrecondition)
+	synced, err := merge("acme/api-fork", "main", next, "main", upID, gitv1.MergeMethod_MERGE_METHOD_MERGE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkClone := t.TempDir()
+	g.run(forkClone, "clone", "-q", c.RepoURL(0, "acme/api-fork", dev), ".")
+	if got := g.run(forkClone, "rev-parse", "HEAD^1", "HEAD^2"); got != next+"\n"+up || g.run(forkClone, "rev-parse", "HEAD") != synced {
+		t.Fatalf("the fork's merge has parents %q, want %s and %s", got, next, up)
+	}
+	if got := g.run(forkClone, "show", "HEAD:upstream.txt"); got != "only upstream" {
+		t.Fatalf("upstream.txt in the fork = %q", got)
+	}
+	// A source outside the network, or one the revision isn't in, is refused.
+	_, err = merge("acme/api-fork", "main", synced, "main", otherID, gitv1.MergeMethod_MERGE_METHOD_MERGE)
+	code(t, err, codes.FailedPrecondition)
+	_, err = merge("acme/api-fork", "main", synced, "nope", upID, gitv1.MergeMethod_MERGE_METHOD_MERGE)
+	code(t, err, codes.NotFound)
+
+	// And the other way: the fork's pull request merged into the upstream, straight from the
+	// fork, with no refs/pull/ ref.
+	writeFile(t, forkClone+"/pr.txt", "a pull request\n")
+	g.run(forkClone, "add", "-A")
+	g.run(forkClone, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "pr")
+	g.run(forkClone, "push", "-q", "origin", "HEAD:refs/heads/pr")
+	merged, err := merge("acme/api", "main", up, "pr", forkID, gitv1.MergeMethod_MERGE_METHOD_SQUASH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.run(fetch, "fetch", "-q", c.RepoURL(0, "acme/api", dev), "main:refs/remotes/base/main")
+	if got := g.run(fetch, "rev-parse", "refs/remotes/base/main"); got != merged {
+		t.Fatalf("upstream main = %s, want %s", got, merged)
+	}
+	for file, want := range map[string]string{"pr.txt": "a pull request", "feature.txt": "only in the fork", "upstream.txt": "only upstream"} {
+		if got := g.run(fetch, "show", "refs/remotes/base/main:"+file); got != want {
+			t.Fatalf("%s upstream = %q", file, got)
+		}
+	}
+	c.Check(t)
 }
