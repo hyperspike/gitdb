@@ -21,6 +21,8 @@ service CommitService {
   rpc MergeBase(MergeBaseRequest) returns (MergeBaseResponse);
   rpc LastCommitForPaths(LastCommitForPathsRequest) returns (LastCommitForPathsResponse);
   rpc GetTag(GetTagRequest) returns (GetTagResponse);
+  // ListTags lists tags with what GetTag gives for each, for a tags or releases page.
+  rpc ListTags(ListTagsRequest) returns (ListTagsResponse);
   // ListAncestryMerges says whether commit is in branch's history, and lists the merge
   // commits on the ancestry path from commit to branch, oldest first (M6.P1): the first is
   // where commit was merged. A pull request merged outside the forge shows here. merged with
@@ -169,6 +171,41 @@ message GetTagResponse {
   ObjectType target_type = 9;
   // commit is the target when it is a commit.
   Commit commit = 10;
+}
+
+message ListTagsRequest {
+  ReadHeader header = 1;
+  // order is "" or "name" (byte order of names, as ListRefs), or "created": newest first, by
+  // an annotated tag's tagger date or a lightweight tag's commit date, ties by name.
+  string order = 2;
+  // contains keeps tags whose name contains it.
+  string contains = 3;
+  // page: a token holds the last tag's sort key, not a generation, since a replica's refs
+  // move on every push; each page lists the tags then after that key, so a tag made between
+  // pages shows up on a later page only if it sorts after the key.
+  Page page = 4;
+}
+
+message ListTagsResponse {
+  ResponseHeader header = 1;
+  repeated Tag tags = 2;
+  string next_page_token = 3;
+}
+
+// Tag is one tag: GetTagResponse's fields.
+message Tag {
+  // name is the full ref name.
+  string name = 1;
+  string id = 2;
+  bool annotated = 3;
+  Signature tagger = 4;
+  bytes message = 5;
+  bool signed = 6;
+  string target_id = 7;
+  ObjectType target_type = 8;
+  Commit commit = 9;
+  // created is the sort date of order "created".
+  google.protobuf.Timestamp created = 10;
 }
 
 message ListAncestryMergesRequest {

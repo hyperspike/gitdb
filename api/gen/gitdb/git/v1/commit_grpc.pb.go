@@ -27,6 +27,7 @@ const (
 	CommitService_MergeBase_FullMethodName          = "/gitdb.git.v1.CommitService/MergeBase"
 	CommitService_LastCommitForPaths_FullMethodName = "/gitdb.git.v1.CommitService/LastCommitForPaths"
 	CommitService_GetTag_FullMethodName             = "/gitdb.git.v1.CommitService/GetTag"
+	CommitService_ListTags_FullMethodName           = "/gitdb.git.v1.CommitService/ListTags"
 	CommitService_ListAncestryMerges_FullMethodName = "/gitdb.git.v1.CommitService/ListAncestryMerges"
 )
 
@@ -50,6 +51,8 @@ type CommitServiceClient interface {
 	MergeBase(ctx context.Context, in *MergeBaseRequest, opts ...grpc.CallOption) (*MergeBaseResponse, error)
 	LastCommitForPaths(ctx context.Context, in *LastCommitForPathsRequest, opts ...grpc.CallOption) (*LastCommitForPathsResponse, error)
 	GetTag(ctx context.Context, in *GetTagRequest, opts ...grpc.CallOption) (*GetTagResponse, error)
+	// ListTags lists tags with what GetTag gives for each, for a tags or releases page.
+	ListTags(ctx context.Context, in *ListTagsRequest, opts ...grpc.CallOption) (*ListTagsResponse, error)
 	// ListAncestryMerges says whether commit is in branch's history, and lists the merge
 	// commits on the ancestry path from commit to branch, oldest first (M6.P1): the first is
 	// where commit was merged. A pull request merged outside the forge shows here. merged with
@@ -145,6 +148,16 @@ func (c *commitServiceClient) GetTag(ctx context.Context, in *GetTagRequest, opt
 	return out, nil
 }
 
+func (c *commitServiceClient) ListTags(ctx context.Context, in *ListTagsRequest, opts ...grpc.CallOption) (*ListTagsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTagsResponse)
+	err := c.cc.Invoke(ctx, CommitService_ListTags_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *commitServiceClient) ListAncestryMerges(ctx context.Context, in *ListAncestryMergesRequest, opts ...grpc.CallOption) (*ListAncestryMergesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAncestryMergesResponse)
@@ -175,6 +188,8 @@ type CommitServiceServer interface {
 	MergeBase(context.Context, *MergeBaseRequest) (*MergeBaseResponse, error)
 	LastCommitForPaths(context.Context, *LastCommitForPathsRequest) (*LastCommitForPathsResponse, error)
 	GetTag(context.Context, *GetTagRequest) (*GetTagResponse, error)
+	// ListTags lists tags with what GetTag gives for each, for a tags or releases page.
+	ListTags(context.Context, *ListTagsRequest) (*ListTagsResponse, error)
 	// ListAncestryMerges says whether commit is in branch's history, and lists the merge
 	// commits on the ancestry path from commit to branch, oldest first (M6.P1): the first is
 	// where commit was merged. A pull request merged outside the forge shows here. merged with
@@ -213,6 +228,9 @@ func (UnimplementedCommitServiceServer) LastCommitForPaths(context.Context, *Las
 }
 func (UnimplementedCommitServiceServer) GetTag(context.Context, *GetTagRequest) (*GetTagResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTag not implemented")
+}
+func (UnimplementedCommitServiceServer) ListTags(context.Context, *ListTagsRequest) (*ListTagsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTags not implemented")
 }
 func (UnimplementedCommitServiceServer) ListAncestryMerges(context.Context, *ListAncestryMergesRequest) (*ListAncestryMergesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAncestryMerges not implemented")
@@ -382,6 +400,24 @@ func _CommitService_GetTag_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CommitService_ListTags_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTagsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CommitServiceServer).ListTags(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CommitService_ListTags_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CommitServiceServer).ListTags(ctx, req.(*ListTagsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CommitService_ListAncestryMerges_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListAncestryMergesRequest)
 	if err := dec(in); err != nil {
@@ -438,6 +474,10 @@ var CommitService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetTag",
 			Handler:    _CommitService_GetTag_Handler,
+		},
+		{
+			MethodName: "ListTags",
+			Handler:    _CommitService_ListTags_Handler,
 		},
 		{
 			MethodName: "ListAncestryMerges",

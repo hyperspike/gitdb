@@ -41,6 +41,12 @@ func TestCreateTagApplyPatch(t *testing.T) {
 	if got := g.run(src, "cat-file", "-t", "v1"); got != "tag" {
 		t.Fatalf("v1 is a %s", got)
 	}
+	// Through the router, at the tag's generation.
+	lt, err := gitv1.NewCommitServiceClient(conn).ListTags(ctx, &gitv1.ListTagsRequest{Header: byPath("acme/api", tr.GetHeader().GetGeneration()), Order: "created"})
+	if err != nil || len(lt.GetTags()) != 1 || lt.GetTags()[0].GetId() != tr.GetTagId() || lt.GetTags()[0].GetCommit().GetId() != first ||
+		string(lt.GetTags()[0].GetMessage()) != "one\n" {
+		t.Fatalf("ListTags = %v, %v", lt, err)
+	}
 	_, err = ops.CreateTag(ctx, &gitv1.CreateTagRequest{Header: wh("acme/api", ""), Name: "v1", Target: "main", Tagger: bot})
 	code(t, err, codes.Aborted)
 

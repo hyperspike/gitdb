@@ -1186,6 +1186,259 @@ func (x *GetTagResponse) GetCommit() *Commit {
 	return nil
 }
 
+type ListTagsRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	// order is "" or "name" (byte order of names, as ListRefs), or "created": newest first, by
+	// an annotated tag's tagger date or a lightweight tag's commit date, ties by name.
+	Order string `protobuf:"bytes,2,opt,name=order,proto3" json:"order,omitempty"`
+	// contains keeps tags whose name contains it.
+	Contains string `protobuf:"bytes,3,opt,name=contains,proto3" json:"contains,omitempty"`
+	// page: a token holds the last tag's sort key, not a generation, since a replica's refs
+	// move on every push; each page lists the tags then after that key, so a tag made between
+	// pages shows up on a later page only if it sorts after the key.
+	Page          *Page `protobuf:"bytes,4,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTagsRequest) Reset() {
+	*x = ListTagsRequest{}
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTagsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTagsRequest) ProtoMessage() {}
+
+func (x *ListTagsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTagsRequest.ProtoReflect.Descriptor instead.
+func (*ListTagsRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListTagsRequest) GetHeader() *ReadHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *ListTagsRequest) GetOrder() string {
+	if x != nil {
+		return x.Order
+	}
+	return ""
+}
+
+func (x *ListTagsRequest) GetContains() string {
+	if x != nil {
+		return x.Contains
+	}
+	return ""
+}
+
+func (x *ListTagsRequest) GetPage() *Page {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+type ListTagsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Header        *ResponseHeader        `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Tags          []*Tag                 `protobuf:"bytes,2,rep,name=tags,proto3" json:"tags,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTagsResponse) Reset() {
+	*x = ListTagsResponse{}
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTagsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTagsResponse) ProtoMessage() {}
+
+func (x *ListTagsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTagsResponse.ProtoReflect.Descriptor instead.
+func (*ListTagsResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListTagsResponse) GetHeader() *ResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *ListTagsResponse) GetTags() []*Tag {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *ListTagsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// Tag is one tag: GetTagResponse's fields.
+type Tag struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// name is the full ref name.
+	Name       string     `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Id         string     `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Annotated  bool       `protobuf:"varint,3,opt,name=annotated,proto3" json:"annotated,omitempty"`
+	Tagger     *Signature `protobuf:"bytes,4,opt,name=tagger,proto3" json:"tagger,omitempty"`
+	Message    []byte     `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	Signed     bool       `protobuf:"varint,6,opt,name=signed,proto3" json:"signed,omitempty"`
+	TargetId   string     `protobuf:"bytes,7,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
+	TargetType ObjectType `protobuf:"varint,8,opt,name=target_type,json=targetType,proto3,enum=gitdb.git.v1.ObjectType" json:"target_type,omitempty"`
+	Commit     *Commit    `protobuf:"bytes,9,opt,name=commit,proto3" json:"commit,omitempty"`
+	// created is the sort date of order "created".
+	Created       *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Tag) Reset() {
+	*x = Tag{}
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Tag) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Tag) ProtoMessage() {}
+
+func (x *Tag) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Tag.ProtoReflect.Descriptor instead.
+func (*Tag) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *Tag) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Tag) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Tag) GetAnnotated() bool {
+	if x != nil {
+		return x.Annotated
+	}
+	return false
+}
+
+func (x *Tag) GetTagger() *Signature {
+	if x != nil {
+		return x.Tagger
+	}
+	return nil
+}
+
+func (x *Tag) GetMessage() []byte {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *Tag) GetSigned() bool {
+	if x != nil {
+		return x.Signed
+	}
+	return false
+}
+
+func (x *Tag) GetTargetId() string {
+	if x != nil {
+		return x.TargetId
+	}
+	return ""
+}
+
+func (x *Tag) GetTargetType() ObjectType {
+	if x != nil {
+		return x.TargetType
+	}
+	return ObjectType_OBJECT_TYPE_UNSPECIFIED
+}
+
+func (x *Tag) GetCommit() *Commit {
+	if x != nil {
+		return x.Commit
+	}
+	return nil
+}
+
+func (x *Tag) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
 type ListAncestryMergesRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Header *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
@@ -1201,7 +1454,7 @@ type ListAncestryMergesRequest struct {
 
 func (x *ListAncestryMergesRequest) Reset() {
 	*x = ListAncestryMergesRequest{}
-	mi := &file_gitdb_git_v1_commit_proto_msgTypes[18]
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1213,7 +1466,7 @@ func (x *ListAncestryMergesRequest) String() string {
 func (*ListAncestryMergesRequest) ProtoMessage() {}
 
 func (x *ListAncestryMergesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_commit_proto_msgTypes[18]
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1226,7 +1479,7 @@ func (x *ListAncestryMergesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAncestryMergesRequest.ProtoReflect.Descriptor instead.
 func (*ListAncestryMergesRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{18}
+	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListAncestryMergesRequest) GetHeader() *ReadHeader {
@@ -1271,7 +1524,7 @@ type ListAncestryMergesResponse struct {
 
 func (x *ListAncestryMergesResponse) Reset() {
 	*x = ListAncestryMergesResponse{}
-	mi := &file_gitdb_git_v1_commit_proto_msgTypes[19]
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1283,7 +1536,7 @@ func (x *ListAncestryMergesResponse) String() string {
 func (*ListAncestryMergesResponse) ProtoMessage() {}
 
 func (x *ListAncestryMergesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_commit_proto_msgTypes[19]
+	mi := &file_gitdb_git_v1_commit_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1296,7 +1549,7 @@ func (x *ListAncestryMergesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAncestryMergesResponse.ProtoReflect.Descriptor instead.
 func (*ListAncestryMergesResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{19}
+	return file_gitdb_git_v1_commit_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListAncestryMergesResponse) GetHeader() *ResponseHeader {
@@ -1416,7 +1669,29 @@ const file_gitdb_git_v1_commit_proto_rawDesc = "" +
 	"\vtarget_type\x18\t \x01(\x0e2\x18.gitdb.git.v1.ObjectTypeR\n" +
 	"targetType\x12,\n" +
 	"\x06commit\x18\n" +
-	" \x01(\v2\x14.gitdb.git.v1.CommitR\x06commit\"\x8f\x01\n" +
+	" \x01(\v2\x14.gitdb.git.v1.CommitR\x06commit\"\x9d\x01\n" +
+	"\x0fListTagsRequest\x120\n" +
+	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x14\n" +
+	"\x05order\x18\x02 \x01(\tR\x05order\x12\x1a\n" +
+	"\bcontains\x18\x03 \x01(\tR\bcontains\x12&\n" +
+	"\x04page\x18\x04 \x01(\v2\x12.gitdb.git.v1.PageR\x04page\"\x97\x01\n" +
+	"\x10ListTagsResponse\x124\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12%\n" +
+	"\x04tags\x18\x02 \x03(\v2\x11.gitdb.git.v1.TagR\x04tags\x12&\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"\xe6\x02\n" +
+	"\x03Tag\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1c\n" +
+	"\tannotated\x18\x03 \x01(\bR\tannotated\x12/\n" +
+	"\x06tagger\x18\x04 \x01(\v2\x17.gitdb.git.v1.SignatureR\x06tagger\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\fR\amessage\x12\x16\n" +
+	"\x06signed\x18\x06 \x01(\bR\x06signed\x12\x1b\n" +
+	"\ttarget_id\x18\a \x01(\tR\btargetId\x129\n" +
+	"\vtarget_type\x18\b \x01(\x0e2\x18.gitdb.git.v1.ObjectTypeR\n" +
+	"targetType\x12,\n" +
+	"\x06commit\x18\t \x01(\v2\x14.gitdb.git.v1.CommitR\x06commit\x124\n" +
+	"\acreated\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\x8f\x01\n" +
 	"\x19ListAncestryMergesRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x16\n" +
@@ -1426,7 +1701,7 @@ const file_gitdb_git_v1_commit_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x16\n" +
 	"\x06merged\x18\x02 \x01(\bR\x06merged\x12,\n" +
 	"\x06merges\x18\x03 \x03(\v2\x14.gitdb.git.v1.CommitR\x06merges\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated2\x8f\x06\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated2\xda\x06\n" +
 	"\rCommitService\x12L\n" +
 	"\tGetCommit\x12\x1e.gitdb.git.v1.GetCommitRequest\x1a\x1f.gitdb.git.v1.GetCommitResponse\x12O\n" +
 	"\n" +
@@ -1437,7 +1712,8 @@ const file_gitdb_git_v1_commit_proto_rawDesc = "" +
 	"IsAncestor\x12\x1f.gitdb.git.v1.IsAncestorRequest\x1a .gitdb.git.v1.IsAncestorResponse\x12L\n" +
 	"\tMergeBase\x12\x1e.gitdb.git.v1.MergeBaseRequest\x1a\x1f.gitdb.git.v1.MergeBaseResponse\x12g\n" +
 	"\x12LastCommitForPaths\x12'.gitdb.git.v1.LastCommitForPathsRequest\x1a(.gitdb.git.v1.LastCommitForPathsResponse\x12C\n" +
-	"\x06GetTag\x12\x1b.gitdb.git.v1.GetTagRequest\x1a\x1c.gitdb.git.v1.GetTagResponse\x12g\n" +
+	"\x06GetTag\x12\x1b.gitdb.git.v1.GetTagRequest\x1a\x1c.gitdb.git.v1.GetTagResponse\x12I\n" +
+	"\bListTags\x12\x1d.gitdb.git.v1.ListTagsRequest\x1a\x1e.gitdb.git.v1.ListTagsResponse\x12g\n" +
 	"\x12ListAncestryMerges\x12'.gitdb.git.v1.ListAncestryMergesRequest\x1a(.gitdb.git.v1.ListAncestryMergesResponseB\xa9\x01\n" +
 	"\x10com.gitdb.git.v1B\vCommitProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
@@ -1453,7 +1729,7 @@ func file_gitdb_git_v1_commit_proto_rawDescGZIP() []byte {
 	return file_gitdb_git_v1_commit_proto_rawDescData
 }
 
-var file_gitdb_git_v1_commit_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_gitdb_git_v1_commit_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_gitdb_git_v1_commit_proto_goTypes = []any{
 	(*GetCommitRequest)(nil),           // 0: gitdb.git.v1.GetCommitRequest
 	(*GetCommitResponse)(nil),          // 1: gitdb.git.v1.GetCommitResponse
@@ -1473,72 +1749,85 @@ var file_gitdb_git_v1_commit_proto_goTypes = []any{
 	(*PathCommit)(nil),                 // 15: gitdb.git.v1.PathCommit
 	(*GetTagRequest)(nil),              // 16: gitdb.git.v1.GetTagRequest
 	(*GetTagResponse)(nil),             // 17: gitdb.git.v1.GetTagResponse
-	(*ListAncestryMergesRequest)(nil),  // 18: gitdb.git.v1.ListAncestryMergesRequest
-	(*ListAncestryMergesResponse)(nil), // 19: gitdb.git.v1.ListAncestryMergesResponse
-	(*ReadHeader)(nil),                 // 20: gitdb.git.v1.ReadHeader
-	(*ResponseHeader)(nil),             // 21: gitdb.git.v1.ResponseHeader
-	(*Commit)(nil),                     // 22: gitdb.git.v1.Commit
-	(*timestamppb.Timestamp)(nil),      // 23: google.protobuf.Timestamp
-	(*Page)(nil),                       // 24: gitdb.git.v1.Page
-	(*Signature)(nil),                  // 25: gitdb.git.v1.Signature
-	(ObjectType)(0),                    // 26: gitdb.git.v1.ObjectType
+	(*ListTagsRequest)(nil),            // 18: gitdb.git.v1.ListTagsRequest
+	(*ListTagsResponse)(nil),           // 19: gitdb.git.v1.ListTagsResponse
+	(*Tag)(nil),                        // 20: gitdb.git.v1.Tag
+	(*ListAncestryMergesRequest)(nil),  // 21: gitdb.git.v1.ListAncestryMergesRequest
+	(*ListAncestryMergesResponse)(nil), // 22: gitdb.git.v1.ListAncestryMergesResponse
+	(*ReadHeader)(nil),                 // 23: gitdb.git.v1.ReadHeader
+	(*ResponseHeader)(nil),             // 24: gitdb.git.v1.ResponseHeader
+	(*Commit)(nil),                     // 25: gitdb.git.v1.Commit
+	(*timestamppb.Timestamp)(nil),      // 26: google.protobuf.Timestamp
+	(*Page)(nil),                       // 27: gitdb.git.v1.Page
+	(*Signature)(nil),                  // 28: gitdb.git.v1.Signature
+	(ObjectType)(0),                    // 29: gitdb.git.v1.ObjectType
 }
 var file_gitdb_git_v1_commit_proto_depIdxs = []int32{
-	20, // 0: gitdb.git.v1.GetCommitRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 1: gitdb.git.v1.GetCommitResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	22, // 2: gitdb.git.v1.GetCommitResponse.commit:type_name -> gitdb.git.v1.Commit
-	20, // 3: gitdb.git.v1.GetCommitsRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 4: gitdb.git.v1.GetCommitsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	22, // 5: gitdb.git.v1.GetCommitsResponse.commits:type_name -> gitdb.git.v1.Commit
-	23, // 6: gitdb.git.v1.CommitFilter.after:type_name -> google.protobuf.Timestamp
-	23, // 7: gitdb.git.v1.CommitFilter.before:type_name -> google.protobuf.Timestamp
-	20, // 8: gitdb.git.v1.ListCommitsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	23, // 0: gitdb.git.v1.GetCommitRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 1: gitdb.git.v1.GetCommitResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	25, // 2: gitdb.git.v1.GetCommitResponse.commit:type_name -> gitdb.git.v1.Commit
+	23, // 3: gitdb.git.v1.GetCommitsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 4: gitdb.git.v1.GetCommitsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	25, // 5: gitdb.git.v1.GetCommitsResponse.commits:type_name -> gitdb.git.v1.Commit
+	26, // 6: gitdb.git.v1.CommitFilter.after:type_name -> google.protobuf.Timestamp
+	26, // 7: gitdb.git.v1.CommitFilter.before:type_name -> google.protobuf.Timestamp
+	23, // 8: gitdb.git.v1.ListCommitsRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	4,  // 9: gitdb.git.v1.ListCommitsRequest.filter:type_name -> gitdb.git.v1.CommitFilter
-	24, // 10: gitdb.git.v1.ListCommitsRequest.page:type_name -> gitdb.git.v1.Page
-	21, // 11: gitdb.git.v1.ListCommitsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	22, // 12: gitdb.git.v1.ListCommitsResponse.commits:type_name -> gitdb.git.v1.Commit
-	20, // 13: gitdb.git.v1.CountCommitsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	27, // 10: gitdb.git.v1.ListCommitsRequest.page:type_name -> gitdb.git.v1.Page
+	24, // 11: gitdb.git.v1.ListCommitsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	25, // 12: gitdb.git.v1.ListCommitsResponse.commits:type_name -> gitdb.git.v1.Commit
+	23, // 13: gitdb.git.v1.CountCommitsRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	4,  // 14: gitdb.git.v1.CountCommitsRequest.filter:type_name -> gitdb.git.v1.CommitFilter
-	21, // 15: gitdb.git.v1.CountCommitsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	20, // 16: gitdb.git.v1.IsAncestorRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 17: gitdb.git.v1.IsAncestorResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	20, // 18: gitdb.git.v1.MergeBaseRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 19: gitdb.git.v1.MergeBaseResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	20, // 20: gitdb.git.v1.LastCommitForPathsRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 21: gitdb.git.v1.LastCommitForPathsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	24, // 15: gitdb.git.v1.CountCommitsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	23, // 16: gitdb.git.v1.IsAncestorRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 17: gitdb.git.v1.IsAncestorResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	23, // 18: gitdb.git.v1.MergeBaseRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 19: gitdb.git.v1.MergeBaseResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	23, // 20: gitdb.git.v1.LastCommitForPathsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 21: gitdb.git.v1.LastCommitForPathsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	15, // 22: gitdb.git.v1.LastCommitForPathsResponse.commits:type_name -> gitdb.git.v1.PathCommit
-	22, // 23: gitdb.git.v1.PathCommit.commit:type_name -> gitdb.git.v1.Commit
-	20, // 24: gitdb.git.v1.GetTagRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 25: gitdb.git.v1.GetTagResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	25, // 26: gitdb.git.v1.GetTagResponse.tagger:type_name -> gitdb.git.v1.Signature
-	26, // 27: gitdb.git.v1.GetTagResponse.target_type:type_name -> gitdb.git.v1.ObjectType
-	22, // 28: gitdb.git.v1.GetTagResponse.commit:type_name -> gitdb.git.v1.Commit
-	20, // 29: gitdb.git.v1.ListAncestryMergesRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	21, // 30: gitdb.git.v1.ListAncestryMergesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	22, // 31: gitdb.git.v1.ListAncestryMergesResponse.merges:type_name -> gitdb.git.v1.Commit
-	0,  // 32: gitdb.git.v1.CommitService.GetCommit:input_type -> gitdb.git.v1.GetCommitRequest
-	2,  // 33: gitdb.git.v1.CommitService.GetCommits:input_type -> gitdb.git.v1.GetCommitsRequest
-	5,  // 34: gitdb.git.v1.CommitService.ListCommits:input_type -> gitdb.git.v1.ListCommitsRequest
-	7,  // 35: gitdb.git.v1.CommitService.CountCommits:input_type -> gitdb.git.v1.CountCommitsRequest
-	9,  // 36: gitdb.git.v1.CommitService.IsAncestor:input_type -> gitdb.git.v1.IsAncestorRequest
-	11, // 37: gitdb.git.v1.CommitService.MergeBase:input_type -> gitdb.git.v1.MergeBaseRequest
-	13, // 38: gitdb.git.v1.CommitService.LastCommitForPaths:input_type -> gitdb.git.v1.LastCommitForPathsRequest
-	16, // 39: gitdb.git.v1.CommitService.GetTag:input_type -> gitdb.git.v1.GetTagRequest
-	18, // 40: gitdb.git.v1.CommitService.ListAncestryMerges:input_type -> gitdb.git.v1.ListAncestryMergesRequest
-	1,  // 41: gitdb.git.v1.CommitService.GetCommit:output_type -> gitdb.git.v1.GetCommitResponse
-	3,  // 42: gitdb.git.v1.CommitService.GetCommits:output_type -> gitdb.git.v1.GetCommitsResponse
-	6,  // 43: gitdb.git.v1.CommitService.ListCommits:output_type -> gitdb.git.v1.ListCommitsResponse
-	8,  // 44: gitdb.git.v1.CommitService.CountCommits:output_type -> gitdb.git.v1.CountCommitsResponse
-	10, // 45: gitdb.git.v1.CommitService.IsAncestor:output_type -> gitdb.git.v1.IsAncestorResponse
-	12, // 46: gitdb.git.v1.CommitService.MergeBase:output_type -> gitdb.git.v1.MergeBaseResponse
-	14, // 47: gitdb.git.v1.CommitService.LastCommitForPaths:output_type -> gitdb.git.v1.LastCommitForPathsResponse
-	17, // 48: gitdb.git.v1.CommitService.GetTag:output_type -> gitdb.git.v1.GetTagResponse
-	19, // 49: gitdb.git.v1.CommitService.ListAncestryMerges:output_type -> gitdb.git.v1.ListAncestryMergesResponse
-	41, // [41:50] is the sub-list for method output_type
-	32, // [32:41] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	25, // 23: gitdb.git.v1.PathCommit.commit:type_name -> gitdb.git.v1.Commit
+	23, // 24: gitdb.git.v1.GetTagRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 25: gitdb.git.v1.GetTagResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	28, // 26: gitdb.git.v1.GetTagResponse.tagger:type_name -> gitdb.git.v1.Signature
+	29, // 27: gitdb.git.v1.GetTagResponse.target_type:type_name -> gitdb.git.v1.ObjectType
+	25, // 28: gitdb.git.v1.GetTagResponse.commit:type_name -> gitdb.git.v1.Commit
+	23, // 29: gitdb.git.v1.ListTagsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	27, // 30: gitdb.git.v1.ListTagsRequest.page:type_name -> gitdb.git.v1.Page
+	24, // 31: gitdb.git.v1.ListTagsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	20, // 32: gitdb.git.v1.ListTagsResponse.tags:type_name -> gitdb.git.v1.Tag
+	28, // 33: gitdb.git.v1.Tag.tagger:type_name -> gitdb.git.v1.Signature
+	29, // 34: gitdb.git.v1.Tag.target_type:type_name -> gitdb.git.v1.ObjectType
+	25, // 35: gitdb.git.v1.Tag.commit:type_name -> gitdb.git.v1.Commit
+	26, // 36: gitdb.git.v1.Tag.created:type_name -> google.protobuf.Timestamp
+	23, // 37: gitdb.git.v1.ListAncestryMergesRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	24, // 38: gitdb.git.v1.ListAncestryMergesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	25, // 39: gitdb.git.v1.ListAncestryMergesResponse.merges:type_name -> gitdb.git.v1.Commit
+	0,  // 40: gitdb.git.v1.CommitService.GetCommit:input_type -> gitdb.git.v1.GetCommitRequest
+	2,  // 41: gitdb.git.v1.CommitService.GetCommits:input_type -> gitdb.git.v1.GetCommitsRequest
+	5,  // 42: gitdb.git.v1.CommitService.ListCommits:input_type -> gitdb.git.v1.ListCommitsRequest
+	7,  // 43: gitdb.git.v1.CommitService.CountCommits:input_type -> gitdb.git.v1.CountCommitsRequest
+	9,  // 44: gitdb.git.v1.CommitService.IsAncestor:input_type -> gitdb.git.v1.IsAncestorRequest
+	11, // 45: gitdb.git.v1.CommitService.MergeBase:input_type -> gitdb.git.v1.MergeBaseRequest
+	13, // 46: gitdb.git.v1.CommitService.LastCommitForPaths:input_type -> gitdb.git.v1.LastCommitForPathsRequest
+	16, // 47: gitdb.git.v1.CommitService.GetTag:input_type -> gitdb.git.v1.GetTagRequest
+	18, // 48: gitdb.git.v1.CommitService.ListTags:input_type -> gitdb.git.v1.ListTagsRequest
+	21, // 49: gitdb.git.v1.CommitService.ListAncestryMerges:input_type -> gitdb.git.v1.ListAncestryMergesRequest
+	1,  // 50: gitdb.git.v1.CommitService.GetCommit:output_type -> gitdb.git.v1.GetCommitResponse
+	3,  // 51: gitdb.git.v1.CommitService.GetCommits:output_type -> gitdb.git.v1.GetCommitsResponse
+	6,  // 52: gitdb.git.v1.CommitService.ListCommits:output_type -> gitdb.git.v1.ListCommitsResponse
+	8,  // 53: gitdb.git.v1.CommitService.CountCommits:output_type -> gitdb.git.v1.CountCommitsResponse
+	10, // 54: gitdb.git.v1.CommitService.IsAncestor:output_type -> gitdb.git.v1.IsAncestorResponse
+	12, // 55: gitdb.git.v1.CommitService.MergeBase:output_type -> gitdb.git.v1.MergeBaseResponse
+	14, // 56: gitdb.git.v1.CommitService.LastCommitForPaths:output_type -> gitdb.git.v1.LastCommitForPathsResponse
+	17, // 57: gitdb.git.v1.CommitService.GetTag:output_type -> gitdb.git.v1.GetTagResponse
+	19, // 58: gitdb.git.v1.CommitService.ListTags:output_type -> gitdb.git.v1.ListTagsResponse
+	22, // 59: gitdb.git.v1.CommitService.ListAncestryMerges:output_type -> gitdb.git.v1.ListAncestryMergesResponse
+	50, // [50:60] is the sub-list for method output_type
+	40, // [40:50] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_commit_proto_init() }
@@ -1553,7 +1842,7 @@ func file_gitdb_git_v1_commit_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_commit_proto_rawDesc), len(file_gitdb_git_v1_commit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

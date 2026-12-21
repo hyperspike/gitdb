@@ -222,6 +222,15 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
   - Tests: `TestMirrorSSH` (fetch and push against an SSH git server; a wrong host key; a missing host key; bad URLs; the port and address policy) and `TestSSHBridgeRefuses`.
 - **Not yet**: pushing a pack bigger than the push path's limits in one call, for very large imports; scheduling (the forge calls the RPCs on its own schedule).
 
+### Since: asked for by Hagane's UI work
+
+- **`CommitService.ListTags` (2026-12-21)**, for a tags or releases page, instead of one `GetTag` a tag.
+  - Each `Tag` has `GetTag`'s fields (peeled through nested tags, the tag message and tagger, the commit) and `created`.
+  - Orders: `name` (byte order, as `ListRefs`) or `created` (newest first: the tagger date, or a lightweight tag's committer date; ties by name). `contains` filters names.
+  - The page token is the last tag's sort key, not a generation: a replica's refs move on every push, so a generation-pinned token would expire all the time. A page lists the tags after the key as the replica then has them.
+  - Served by the node from `for-each-ref`, so a page costs a walk of the repo's tag refs.
+  - Tests: `TestListTags` (orders, paging a tag at a time, a nested and a lightweight tag, a 2020 tag made with `mktag`, `contains`, a token from another order refused) and a check through the router in `TestCreateTagApplyPatch`.
+
 ---
 
 ## Exit criteria

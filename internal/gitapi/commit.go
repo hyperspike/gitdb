@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -14,6 +16,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"golang.org/x/sync/errgroup"
 
@@ -681,4 +684,146 @@ func (c commitServer) ListAncestryMerges(ctx context.Context, req *gitv1.ListAnc
 		return nil, toStatus(err)
 	}
 	return resp, nil
+}
+
+// tagToken is ListTags' page token: the last tag's sort key.
+type tagToken struct {
+	Order   string `json:"o"`
+	Name    string `json:"n"`
+	Created int64  `json:"c"`
+}
+
+// tagLine is a tag as for-each-ref lists it.
+type tagLine struct {
+	name, id, typ string
+	created       int64
+}
+
+func (c commitServer) ListTags(ctx context.Context, req *gitv1.ListTagsRequest) (*gitv1.ListTagsResponse, error) {
+	order := req.GetOrder()
+	switch order {
+	case "":
+		order = "name"
+	case "name", "created":
+	default:
+		return nil, status.Error(codes.InvalidArgument, `order must be "", "name" or "created"`)
+	}
+	if strings.ContainsAny(req.GetContains(), "\x00\n") {
+		return nil, status.Error(codes.InvalidArgument, "bad contains")
+	}
+	var after *tagToken
+	if t := req.GetPage().GetToken(); t != "" {
+		b, err := base64.RawURLEncoding.DecodeString(t)
+		after = &tagToken{}
+		if err != nil || json.Unmarshal(b, after) != nil || after.Order != order {
+			return nil, status.Error(codes.InvalidArgument, "bad page token")
+		}
+	}
+	size := pageSize(req.GetPage().GetSize())
+	ctx, done, err := c.s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var page []tagLine
+	more := false
+	r, err := c.s.open(ctx, req.GetHeader(), func(r *repo) error {
+		// The last --sort is the main key.
+		args := []string{"for-each-ref", "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(creatordate:unix)", "--sort=refname"}
+		if order == "created" {
+			args = append(args, "--sort=-creatordate")
+		}
+		out, err := c.s.run(ctx, r, "", append(args, "refs/tags/")...)
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			f := strings.Split(l, "\x00")
+			if len(f) != 4 || !isOID(f[1]) {
+				continue
+			}
+			t := tagLine{name: f[0], id: f[1], typ: f[2]}
+			t.created, _ = strconv.ParseInt(f[3], 10, 64)
+			if !strings.Contains(strings.TrimPrefix(t.name, "refs/tags/"), req.GetContains()) || !t.after(order, after) {
+				continue
+			}
+			if len(page) == size {
+				more = true
+				break
+			}
+			page = append(page, t)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp := &gitv1.ListTagsResponse{Header: r.header()}
+	if more {
+		last := page[len(page)-1]
+		b, _ := json.Marshal(tagToken{Order: order, Name: last.name, Created: last.created})
+		resp.NextPageToken = base64.RawURLEncoding.EncodeToString(b)
+	}
+	if len(page) == 0 {
+		return resp, nil
+	}
+	// Peel each tag through nested tags, then read the tag objects and the commits.
+	var in strings.Builder
+	for _, t := range page {
+		in.WriteString(t.id + "^{}\n")
+	}
+	out, err := c.s.run(ctx, r, in.String(), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	peeled := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(peeled) != len(page) {
+		return nil, status.Error(codes.Internal, "cat-file: unexpected output")
+	}
+	var want []string
+	for i, t := range page {
+		target, ttyp, _ := strings.Cut(peeled[i], " ")
+		tag := &gitv1.Tag{Name: t.name, Id: t.id, Annotated: t.typ == "tag", Created: timestamppb.New(time.Unix(t.created, 0))}
+		if isOID(target) {
+			tag.TargetId, tag.TargetType = target, objectType(ttyp)
+		}
+		if tag.Annotated {
+			want = append(want, t.id)
+		}
+		if ttyp == "commit" {
+			want = append(want, target)
+		}
+		resp.Tags = append(resp.Tags, tag)
+	}
+	objs, err := c.s.readObjects(ctx, r, want, 0)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	tags, commits := map[string]object{}, map[string]*gitv1.Commit{}
+	for _, o := range objs {
+		switch o.typ {
+		case "tag":
+			tags[o.id] = o
+		case "commit":
+			commits[o.id] = parseCommit(o.id, o.data)
+		}
+	}
+	for _, t := range resp.Tags {
+		if o, ok := tags[t.Id]; ok {
+			t.Tagger, t.Message, t.Signed = parseTag(o.data)
+		}
+		t.Commit = commits[t.TargetId]
+	}
+	return resp, nil
+}
+
+// after says t sorts after the token's tag.
+func (t tagLine) after(order string, k *tagToken) bool {
+	if k == nil {
+		return true
+	}
+	if order == "created" && t.created != k.Created {
+		return t.created < k.Created
+	}
+	return t.name > k.Name
 }
