@@ -299,6 +299,17 @@ func TestConflicts(t *testing.T) {
 	if lc.GetMergeBase() != f.ids["rename"] || len(lc.GetConflicts()) != 1 {
 		t.Fatalf("ListConflicts: %v", lc)
 	}
+	if c := lc.GetConflicts()[0]; len(c.GetMerged()) != 0 {
+		t.Fatal("merged without include_merged")
+	}
+	lm, err := cc.ListConflicts(f.ctx, &gitv1.ListConflictsRequest{Header: hdr(), Target: "left", Source: "right", IncludeMerged: true})
+	if err != nil || len(lm.GetConflicts()) != 1 {
+		t.Fatalf("ListConflicts include_merged: %v %v", lm, err)
+	}
+	if got := string(lm.GetConflicts()[0].GetMerged()); !strings.HasPrefix(got, "hello\n<<<<<<< ") ||
+		!strings.Contains(got, "\nleft\n=======\nright\n>>>>>>> ") {
+		t.Fatalf("merged %q", got)
+	}
 	c := lc.GetConflicts()[0]
 	if string(c.GetPath()) != "DOCS.md" || c.GetType() != gitv1.Conflict_TYPE_CONTENT || c.GetBase().GetId() == "" ||
 		len(c.GetHunks()) != 1 || c.GetHunks()[0].GetStartLine() != 2 ||

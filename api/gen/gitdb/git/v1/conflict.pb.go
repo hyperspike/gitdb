@@ -223,10 +223,13 @@ func (x *CheckMergeableResponse) GetConflictedPaths() int32 {
 }
 
 type ListConflictsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Header        *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
-	Target        string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	Source        string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Target string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Source string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	// include_merged fills in each content or add/add conflict's merged file, conflict markers
+	// and all, so a forge can offer it for editing.
+	IncludeMerged bool `protobuf:"varint,4,opt,name=include_merged,json=includeMerged,proto3" json:"include_merged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -280,6 +283,13 @@ func (x *ListConflictsRequest) GetSource() string {
 		return x.Source
 	}
 	return ""
+}
+
+func (x *ListConflictsRequest) GetIncludeMerged() bool {
+	if x != nil {
+		return x.IncludeMerged
+	}
+	return false
 }
 
 type ListConflictsResponse struct {
@@ -354,9 +364,14 @@ type Conflict struct {
 	// message is git's own explanation.
 	Message []byte `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
 	// hunks are the conflicting regions of a content conflict, at most 100.
-	Hunks         []*ConflictHunk `protobuf:"bytes,7,rep,name=hunks,proto3" json:"hunks,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Hunks []*ConflictHunk `protobuf:"bytes,7,rep,name=hunks,proto3" json:"hunks,omitempty"`
+	// merged is the file as the merge leaves it, with git's conflict markers ("<<<<<<< ",
+	// "=======", ">>>>>>> "): only when include_merged asks, for a content or add/add
+	// conflict, and empty with merged_too_large over 1 MiB.
+	Merged         []byte `protobuf:"bytes,8,opt,name=merged,proto3" json:"merged,omitempty"`
+	MergedTooLarge bool   `protobuf:"varint,9,opt,name=merged_too_large,json=mergedTooLarge,proto3" json:"merged_too_large,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Conflict) Reset() {
@@ -436,6 +451,20 @@ func (x *Conflict) GetHunks() []*ConflictHunk {
 		return x.Hunks
 	}
 	return nil
+}
+
+func (x *Conflict) GetMerged() []byte {
+	if x != nil {
+		return x.Merged
+	}
+	return nil
+}
+
+func (x *Conflict) GetMergedTooLarge() bool {
+	if x != nil {
+		return x.MergedTooLarge
+	}
+	return false
 }
 
 type ConflictSide struct {
@@ -565,16 +594,17 @@ const file_gitdb_git_v1_conflict_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x1c\n" +
 	"\tmergeable\x18\x02 \x01(\bR\tmergeable\x12\x17\n" +
 	"\atree_id\x18\x03 \x01(\tR\x06treeId\x12)\n" +
-	"\x10conflicted_paths\x18\x04 \x01(\x05R\x0fconflictedPaths\"x\n" +
+	"\x10conflicted_paths\x18\x04 \x01(\x05R\x0fconflictedPaths\"\x9f\x01\n" +
 	"\x14ListConflictsRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x16\n" +
-	"\x06source\x18\x03 \x01(\tR\x06source\"\xa2\x01\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12%\n" +
+	"\x0einclude_merged\x18\x04 \x01(\bR\rincludeMerged\"\xa2\x01\n" +
 	"\x15ListConflictsResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x1d\n" +
 	"\n" +
 	"merge_base\x18\x02 \x01(\tR\tmergeBase\x124\n" +
-	"\tconflicts\x18\x03 \x03(\v2\x16.gitdb.git.v1.ConflictR\tconflicts\"\xd5\x03\n" +
+	"\tconflicts\x18\x03 \x03(\v2\x16.gitdb.git.v1.ConflictR\tconflicts\"\x97\x04\n" +
 	"\bConflict\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\fR\x04path\x12/\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1b.gitdb.git.v1.Conflict.TypeR\x04type\x12.\n" +
@@ -582,7 +612,9 @@ const file_gitdb_git_v1_conflict_proto_rawDesc = "" +
 	"\x04ours\x18\x04 \x01(\v2\x1a.gitdb.git.v1.ConflictSideR\x04ours\x122\n" +
 	"\x06theirs\x18\x05 \x01(\v2\x1a.gitdb.git.v1.ConflictSideR\x06theirs\x12\x18\n" +
 	"\amessage\x18\x06 \x01(\fR\amessage\x120\n" +
-	"\x05hunks\x18\a \x03(\v2\x1a.gitdb.git.v1.ConflictHunkR\x05hunks\"\xa3\x01\n" +
+	"\x05hunks\x18\a \x03(\v2\x1a.gitdb.git.v1.ConflictHunkR\x05hunks\x12\x16\n" +
+	"\x06merged\x18\b \x01(\fR\x06merged\x12(\n" +
+	"\x10merged_too_large\x18\t \x01(\bR\x0emergedTooLarge\"\xa3\x01\n" +
 	"\x04Type\x12\x14\n" +
 	"\x10TYPE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fTYPE_CONTENT\x10\x01\x12\x16\n" +

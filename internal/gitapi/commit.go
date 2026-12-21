@@ -56,7 +56,7 @@ func (c commitServer) GetCommit(ctx context.Context, req *gitv1.GetCommitRequest
 	if err != nil {
 		return nil, err
 	}
-	cs, err := c.s.readCommits(ctx, r, ids)
+	cs, err := c.s.readCommitsSigned(ctx, r, ids, req.GetIncludeSignature())
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -85,7 +85,7 @@ func (c commitServer) GetCommits(ctx context.Context, req *gitv1.GetCommitsReque
 			found = append(found, id)
 		}
 	}
-	cs, err := c.s.readCommits(ctx, r, found)
+	cs, err := c.s.readCommitsSigned(ctx, r, found, req.GetIncludeSignature())
 	if err != nil {
 		return nil, toStatus(err)
 	}

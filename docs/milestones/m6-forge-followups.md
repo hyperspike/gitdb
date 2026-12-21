@@ -239,6 +239,18 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
   - Repeating either is NOT_FOUND, which a forge's retry reads as done.
   - Tests: `TestAdminServiceErasure` (non-admins refused, the name reusable, the erased org's repos closed at once, repeats NOT_FOUND).
 
+### Since: asked for by Hagane's signed commits and conflict editor
+
+- **`include_signature` on `GetCommit` and `GetCommits` (2026-12-21)**, so a forge can verify a commit's signature against its users' keys and show "Verified".
+  - A signed commit then carries `signature` (armored, continuation lines unfolded) and `signed_payload` (the object less that one header, which is what `git verify-commit` checks).
+  - A sha256 repo takes `gpgsig-sha256` first, a sha1 repo `gpgsig`; the other header, if there is one, stays in the payload, as git has it.
+  - Off by default: list and page reads don't carry signatures.
+  - Tests: `TestCommitSignature` (unfolding, a `mergetag` kept, sha256's choice) and `TestGetCommitSignature` (an SSH-signed commit that `ssh-keygen -Y verify` accepts over the returned payload, through `GetCommit` and `GetCommits`).
+- **`include_merged` on `ListConflicts` (2026-12-21)**, so a forge can offer each conflicted file for editing and send it back through `ResolveConflicts`.
+  - Each content or add/add conflict then carries `merged`: the file as `merge-tree` leaves it, with git's conflict markers, and the other side's clean changes to it. The hunks alone can't rebuild that file.
+  - Over 1 MiB, `merged` is empty and `merged_too_large` is set.
+  - Tests: `TestConflicts` (absent without the flag; the markers with it).
+
 ---
 
 ## Exit criteria

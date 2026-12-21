@@ -33,6 +33,9 @@ service CommitService {
 message GetCommitRequest {
   ReadHeader header = 1;
   string revision = 2;
+  // include_signature fills in the commit's signature and signed_payload, so a forge can
+  // verify it.
+  bool include_signature = 3;
 }
 
 message GetCommitResponse {
@@ -44,6 +47,8 @@ message GetCommitsRequest {
   ReadHeader header = 1;
   // revisions: at most 1000.
   repeated string revisions = 2;
+  // include_signature, as in GetCommitRequest.
+  bool include_signature = 3;
 }
 
 message GetCommitsResponse {

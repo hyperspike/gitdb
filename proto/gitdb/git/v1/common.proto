@@ -74,6 +74,12 @@ message Commit {
   bool signed = 9;
   // trailers are the message's git trailers ("Signed-off-by", "Co-Authored-By"...).
   repeated Trailer trailers = 10;
+  // signature is the armored signature, unfolded, and signed_payload what it signs: the
+  // commit object without its signature headers, as git verify-commit checks it. Only when
+  // include_signature asks and the commit is signed. The repo's own format's header is
+  // taken (gpgsig-sha256 in a sha256 repo), else the other.
+  bytes signature = 11;
+  bytes signed_payload = 12;
 }
 
 // Trailer is one "Key: value" trailer of a commit message.

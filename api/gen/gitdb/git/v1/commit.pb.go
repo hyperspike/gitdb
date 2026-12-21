@@ -23,11 +23,14 @@ const (
 )
 
 type GetCommitRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Header        *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
-	Revision      string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Header   *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Revision string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// include_signature fills in the commit's signature and signed_payload, so a forge can
+	// verify it.
+	IncludeSignature bool `protobuf:"varint,3,opt,name=include_signature,json=includeSignature,proto3" json:"include_signature,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetCommitRequest) Reset() {
@@ -72,6 +75,13 @@ func (x *GetCommitRequest) GetRevision() string {
 		return x.Revision
 	}
 	return ""
+}
+
+func (x *GetCommitRequest) GetIncludeSignature() bool {
+	if x != nil {
+		return x.IncludeSignature
+	}
+	return false
 }
 
 type GetCommitResponse struct {
@@ -130,9 +140,11 @@ type GetCommitsRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Header *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
 	// revisions: at most 1000.
-	Revisions     []string `protobuf:"bytes,2,rep,name=revisions,proto3" json:"revisions,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Revisions []string `protobuf:"bytes,2,rep,name=revisions,proto3" json:"revisions,omitempty"`
+	// include_signature, as in GetCommitRequest.
+	IncludeSignature bool `protobuf:"varint,3,opt,name=include_signature,json=includeSignature,proto3" json:"include_signature,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetCommitsRequest) Reset() {
@@ -177,6 +189,13 @@ func (x *GetCommitsRequest) GetRevisions() []string {
 		return x.Revisions
 	}
 	return nil
+}
+
+func (x *GetCommitsRequest) GetIncludeSignature() bool {
+	if x != nil {
+		return x.IncludeSignature
+	}
+	return false
 }
 
 type GetCommitsResponse struct {
@@ -1584,16 +1603,18 @@ var File_gitdb_git_v1_commit_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_commit_proto_rawDesc = "" +
 	"\n" +
-	"\x19gitdb/git/v1/commit.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"`\n" +
+	"\x19gitdb/git/v1/commit.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8d\x01\n" +
 	"\x10GetCommitRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\tR\brevision\"w\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12+\n" +
+	"\x11include_signature\x18\x03 \x01(\bR\x10includeSignature\"w\n" +
 	"\x11GetCommitResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12,\n" +
-	"\x06commit\x18\x02 \x01(\v2\x14.gitdb.git.v1.CommitR\x06commit\"c\n" +
+	"\x06commit\x18\x02 \x01(\v2\x14.gitdb.git.v1.CommitR\x06commit\"\x90\x01\n" +
 	"\x11GetCommitsRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1c\n" +
-	"\trevisions\x18\x02 \x03(\tR\trevisions\"z\n" +
+	"\trevisions\x18\x02 \x03(\tR\trevisions\x12+\n" +
+	"\x11include_signature\x18\x03 \x01(\bR\x10includeSignature\"z\n" +
 	"\x12GetCommitsResponse\x124\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12.\n" +
 	"\acommits\x18\x02 \x03(\v2\x14.gitdb.git.v1.CommitR\acommits\"\xf7\x02\n" +

@@ -92,7 +92,7 @@ func (c conflictServer) ListConflicts(ctx context.Context, req *gitv1.ListConfli
 	if err != nil {
 		return nil, toStatus(err)
 	}
-	if err := w.addHunks(ctx, m); err != nil {
+	if err := w.addHunks(ctx, m, req.GetIncludeMerged()); err != nil {
 		return nil, toStatus(err)
 	}
 	return &gitv1.ListConflictsResponse{Header: r.header(), MergeBase: base, Conflicts: m.conflicts}, nil
@@ -101,8 +101,12 @@ func (c conflictServer) ListConflicts(ctx context.Context, req *gitv1.ListConfli
 // maxHunkFile caps the merged file read for hunks.
 const maxHunkFile = 8 << 20
 
-// addHunks fills in the hunks of content conflicts from the merged tree's files.
-func (w *work) addHunks(ctx context.Context, m merged) error {
+// maxMerged caps Conflict.merged.
+const maxMerged = 1 << 20
+
+// addHunks fills in the hunks of content conflicts from the merged tree's files, and with
+// withMerged the files themselves.
+func (w *work) addHunks(ctx context.Context, m merged, withMerged bool) error {
 	for _, c := range m.conflicts {
 		if c.GetType() != gitv1.Conflict_TYPE_CONTENT && c.GetType() != gitv1.Conflict_TYPE_ADD_ADD {
 			continue
@@ -113,6 +117,13 @@ func (w *work) addHunks(ctx context.Context, m merged) error {
 		}
 		if len(data) <= maxHunkFile {
 			c.Hunks = hunks(data)
+		}
+		if withMerged {
+			if len(data) <= maxMerged {
+				c.Merged = data
+			} else {
+				c.MergedTooLarge = true
+			}
 		}
 	}
 	return nil

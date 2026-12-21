@@ -357,7 +357,13 @@ type Commit struct {
 	// signed says the commit carries a gpgsig or gpgsig-sha256 header. gitdb doesn't verify it.
 	Signed bool `protobuf:"varint,9,opt,name=signed,proto3" json:"signed,omitempty"`
 	// trailers are the message's git trailers ("Signed-off-by", "Co-Authored-By"...).
-	Trailers      []*Trailer `protobuf:"bytes,10,rep,name=trailers,proto3" json:"trailers,omitempty"`
+	Trailers []*Trailer `protobuf:"bytes,10,rep,name=trailers,proto3" json:"trailers,omitempty"`
+	// signature is the armored signature, unfolded, and signed_payload what it signs: the
+	// commit object without its signature headers, as git verify-commit checks it. Only when
+	// include_signature asks and the commit is signed. The repo's own format's header is
+	// taken (gpgsig-sha256 in a sha256 repo), else the other.
+	Signature     []byte `protobuf:"bytes,11,opt,name=signature,proto3" json:"signature,omitempty"`
+	SignedPayload []byte `protobuf:"bytes,12,opt,name=signed_payload,json=signedPayload,proto3" json:"signed_payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -458,6 +464,20 @@ func (x *Commit) GetSigned() bool {
 func (x *Commit) GetTrailers() []*Trailer {
 	if x != nil {
 		return x.Trailers
+	}
+	return nil
+}
+
+func (x *Commit) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
+func (x *Commit) GetSignedPayload() []byte {
+	if x != nil {
+		return x.SignedPayload
 	}
 	return nil
 }
@@ -596,7 +616,7 @@ const file_gitdb_git_v1_common_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\fR\x04name\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\fR\x05email\x12.\n" +
 	"\x04when\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x04when\x12\x1a\n" +
-	"\btimezone\x18\x04 \x01(\tR\btimezone\"\xce\x02\n" +
+	"\btimezone\x18\x04 \x01(\tR\btimezone\"\x93\x03\n" +
 	"\x06Commit\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\atree_id\x18\x02 \x01(\tR\x06treeId\x12\x1d\n" +
@@ -609,7 +629,9 @@ const file_gitdb_git_v1_common_proto_rawDesc = "" +
 	"\tbody_size\x18\b \x01(\x03R\bbodySize\x12\x16\n" +
 	"\x06signed\x18\t \x01(\bR\x06signed\x121\n" +
 	"\btrailers\x18\n" +
-	" \x03(\v2\x15.gitdb.git.v1.TrailerR\btrailers\"1\n" +
+	" \x03(\v2\x15.gitdb.git.v1.TrailerR\btrailers\x12\x1c\n" +
+	"\tsignature\x18\v \x01(\fR\tsignature\x12%\n" +
+	"\x0esigned_payload\x18\f \x01(\fR\rsignedPayload\"1\n" +
 	"\aTrailer\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value\"0\n" +

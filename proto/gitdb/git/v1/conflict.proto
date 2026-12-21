@@ -30,6 +30,9 @@ message ListConflictsRequest {
   ReadHeader header = 1;
   string target = 2;
   string source = 3;
+  // include_merged fills in each content or add/add conflict's merged file, conflict markers
+  // and all, so a forge can offer it for editing.
+  bool include_merged = 4;
 }
 
 message ListConflictsResponse {
@@ -67,6 +70,11 @@ message Conflict {
   bytes message = 6;
   // hunks are the conflicting regions of a content conflict, at most 100.
   repeated ConflictHunk hunks = 7;
+  // merged is the file as the merge leaves it, with git's conflict markers ("<<<<<<< ",
+  // "=======", ">>>>>>> "): only when include_merged asks, for a content or add/add
+  // conflict, and empty with merged_too_large over 1 MiB.
+  bytes merged = 8;
+  bool merged_too_large = 9;
 }
 
 message ConflictSide {

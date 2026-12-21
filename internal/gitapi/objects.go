@@ -95,6 +95,12 @@ func (s *Server) readObjects(ctx context.Context, r *repo, ids []string, limit i
 
 // readCommits reads commits by id, in order; a missing or non-commit id is left out.
 func (s *Server) readCommits(ctx context.Context, r *repo, ids []string) ([]*gitv1.Commit, error) {
+	return s.readCommitsSigned(ctx, r, ids, false)
+}
+
+// readCommitsSigned is readCommits, with each signed commit's signature and signed payload
+// when sig is set.
+func (s *Server) readCommitsSigned(ctx context.Context, r *repo, ids []string, sig bool) ([]*gitv1.Commit, error) {
 	objs, err := s.readObjects(ctx, r, ids, 0)
 	if err != nil {
 		return nil, err
@@ -102,10 +108,53 @@ func (s *Server) readCommits(ctx context.Context, r *repo, ids []string) ([]*git
 	out := make([]*gitv1.Commit, 0, len(objs))
 	for _, o := range objs {
 		if o.typ == "commit" {
-			out = append(out, parseCommit(o.id, o.data))
+			c := parseCommit(o.id, o.data)
+			if sig && c.Signed {
+				c.Signature, c.SignedPayload = commitSignature(o.data, r.format == "sha256")
+			}
+			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// commitSignature cuts a commit's signature out of its headers: the armored signature, its
+// continuation lines unfolded, and the object without that header, which is what the
+// signature signs (as git verify-commit takes it). sha256 prefers gpgsig-sha256, else gpgsig.
+func commitSignature(data []byte, sha256 bool) (sig, payload []byte) {
+	hdr, msg, found := bytes.Cut(data, []byte("\n\n"))
+	lines := bytes.Split(hdr, []byte("\n"))
+	want := []string{"gpgsig", "gpgsig-sha256"}
+	if sha256 {
+		want[0], want[1] = want[1], want[0]
+	}
+	for _, key := range want {
+		prefix := []byte(key + " ")
+		var p bytes.Buffer
+		in, got := false, false
+		for _, line := range lines {
+			switch {
+			case !got && bytes.HasPrefix(line, prefix):
+				sig, in, got = append([]byte(nil), line[len(prefix):]...), true, true
+				continue
+			case in && len(line) > 0 && line[0] == ' ':
+				sig = append(append(sig, '\n'), line[1:]...)
+				continue
+			}
+			in = false
+			p.Write(line)
+			p.WriteByte('\n')
+		}
+		if !got {
+			continue
+		}
+		if found {
+			p.WriteByte('\n')
+			p.Write(msg)
+		}
+		return append(sig, '\n'), p.Bytes()
+	}
+	return nil, nil
 }
 
 // maxBody caps Commit.body.
