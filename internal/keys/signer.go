@@ -31,6 +31,13 @@ type Signer interface {
 	Orgs(ctx context.Context) ([]int64, error)
 }
 
+// KeyAdmin rotates signing keys (M6.G1): RotateKey adds a version to org's key, creating the
+// key when org has none (org 0: the instance key), and returns the new version. Signers pick
+// it up within a minute.
+type KeyAdmin interface {
+	RotateKey(ctx context.Context, org int64) (SigningKey, error)
+}
+
 // SigningKey is one version of a signing key.
 type SigningKey struct {
 	// Name is the key's name: gitdb-signing, or gitdb-signing-org-<id>.
@@ -391,4 +398,42 @@ func (s *TransitSigner) Orgs(ctx context.Context) ([]int64, error) {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids, nil
+}
+
+// RotateKey implements KeyAdmin.
+func (f *FileSigner) RotateKey(_ context.Context, org int64) (SigningKey, error) {
+	name := SigningKeyName(org)
+	v, err := f.add(name)
+	if err != nil {
+		return SigningKey{}, err
+	}
+	_, k, err := f.load(name, org, v)
+	return k, err
+}
+
+// RotateKey implements KeyAdmin: Transit's rotate, or a new ed25519 key.
+func (s *TransitSigner) RotateKey(ctx context.Context, org int64) (SigningKey, error) {
+	name := SigningKeyName(org)
+	ks, err := s.Keys(ctx, org)
+	if err != nil {
+		return SigningKey{}, err
+	}
+	if len(ks) == 0 {
+		err = s.t.call(ctx, http.MethodPost, "keys/"+name, map[string]any{"type": "ed25519"}, nil)
+	} else {
+		err = s.t.call(ctx, http.MethodPost, "keys/"+name+"/rotate", map[string]any{}, nil)
+	}
+	if err != nil {
+		return SigningKey{}, fmt.Errorf("keys: rotating %s: %w", name, err)
+	}
+	s.mu.Lock()
+	delete(s.missing, org)
+	s.mu.Unlock()
+	if ks, err = s.Keys(ctx, org); err != nil {
+		return SigningKey{}, err
+	}
+	if len(ks) == 0 {
+		return SigningKey{}, fmt.Errorf("%w: %s after rotating it", ErrNoCommitKey, name)
+	}
+	return ks[len(ks)-1], nil
 }

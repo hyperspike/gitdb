@@ -11,11 +11,13 @@ SELECT id FROM orgs WHERE name = @name AND erased_at IS NULL;
 SELECT coalesce(gitdb.repo_org(@id::bigint), 0)::bigint AS org_id;
 
 -- name: GetRepoByID :one
-SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum, pool_id
+SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum, pool_id,
+       coalesce(gitdb.org_signing_mode(org_id), '')::text AS signing_mode
   FROM repos
  WHERE id = @id AND deleted_at IS NULL;
 
 -- name: GetRepoByPath :one
-SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum, pool_id
+SELECT id, org_id, path, object_format, generation, head, read_only, public_read, tier, protection_level, write_quorum, pool_id,
+       coalesce(gitdb.org_signing_mode(org_id), '')::text AS signing_mode
   FROM repos
  WHERE path = @path AND deleted_at IS NULL;

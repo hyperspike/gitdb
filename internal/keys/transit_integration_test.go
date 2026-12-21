@@ -105,4 +105,20 @@ func testTransitSigner(t *testing.T, tr *Transit) {
 			t.Fatalf("an org signature doesn't verify against the listed keys: %v", err)
 		}
 	}
+	// KeyAdmin: org 6 has no key; RotateKey creates it, then rotates it, and signing uses it
+	// at once (the miss cache is dropped).
+	s.now = time.Now
+	if _, k, err := SSHSign(ctx, s, 6, msg); err != nil || k.Org != 0 {
+		t.Fatalf("org 6 before a key: %+v, %v", k, err)
+	}
+	r1, err := s.RotateKey(ctx, 6)
+	if err != nil || r1.Name != "gitdb-signing-org-6" || r1.Version != 1 {
+		t.Fatalf("RotateKey(6) creating: %+v, %v", r1, err)
+	}
+	if _, k, err := SSHSign(ctx, s, 6, msg); err != nil || k.Org != 6 || k.Version != 1 {
+		t.Fatalf("org 6 after its key: %+v, %v", k, err)
+	}
+	if r2, err := s.RotateKey(ctx, 6); err != nil || r2.Version != 2 {
+		t.Fatalf("RotateKey(6) rotating: %+v, %v", r2, err)
+	}
 }

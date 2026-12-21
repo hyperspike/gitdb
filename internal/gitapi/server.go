@@ -175,8 +175,10 @@ type repo struct {
 	gen    transport.Generation
 	head   string
 	format string
-	// org is the repo's org, for writes' signatures (M6.G1).
-	org int64
+	// org is the repo's org, for writes' signatures (M6.G1), and signingMode its mode
+	// (required, best_effort, off; empty: the node's).
+	org         int64
+	signingMode string
 }
 
 func (r *repo) header() *gitv1.ResponseHeader {

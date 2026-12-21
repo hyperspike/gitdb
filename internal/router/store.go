@@ -27,6 +27,8 @@ type Repo struct {
 	WriteQuorum int
 	// Pool is the repo's fork network's pool (M3.M2); 0 is none.
 	Pool int64
+	// SigningMode is the repo's org's signing_mode (M6.G1); empty keeps the nodes'.
+	SigningMode string
 }
 
 // Ref is one ref in PostgreSQL.

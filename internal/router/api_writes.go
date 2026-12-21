@@ -102,6 +102,7 @@ type write struct {
 func (w *write) run(ctx context.Context, hdr *nodev1.ComputeHeader) (*nodev1.ComputeResult, *gitv1.WriteResponseHeader, error) {
 	r := w.r
 	hdr.RepoId, hdr.ObjectFormat, hdr.Head, hdr.OrgId = int64(w.repo.ID), w.repo.ObjectFormat, w.repo.Head, w.repo.Org
+	hdr.SigningMode = w.repo.SigningMode
 	if err := w.source(ctx, hdr); err != nil {
 		return nil, nil, err
 	}

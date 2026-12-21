@@ -62,7 +62,7 @@ func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest
 		return err
 	}
 	defer done()
-	r := &repo{id: transport.RepoID(h.GetRepoId()), format: "sha1", head: "refs/heads/main", org: h.GetOrgId()}
+	r := &repo{id: transport.RepoID(h.GetRepoId()), format: "sha1", head: "refs/heads/main", org: h.GetOrgId(), signingMode: h.GetSigningMode()}
 	if h.GetObjectFormat() == "sha256" {
 		r.format = "sha256"
 	}

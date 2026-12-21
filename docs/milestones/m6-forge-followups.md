@@ -147,7 +147,11 @@ Each one goes through M5.W1's path: computed on one current node, fetched to the
 - **Where**: every commit and tag a write makes goes through `work.commit` or `createTag`, so merges, squashes, rebases, cherry-picks, reverts, `CommitFiles`, conflict resolutions, speculative candidates, `ApplyPatch` and `CreateTag` are all signed. `ComputeHeader.org_id`, set by the router from the repo, picks the key at signing time, so a transferred repo signs with its new org's key from then on.
 - **Failure**: `signing_mode` is a node setting (`required` by default, or `best_effort`) rather than a per-org one for now. Under `required` a signing failure is `UNAVAILABLE`. Under `best_effort` the write goes on unsigned and `gitdb_commits_unsigned_total` counts it.
 - **Public keys**: `AdminService.ListSigningKeys` (gRPC only) returns every version of the instance key and of every org's key, or of one org's. Each entry has the authorized-keys form, the OpenSSH fingerprint and the creation time. Routers need `signing_keys` too, read-only. `gitdbtest.Options.SigningKeyDir` turns signing on for a forge's tests.
-- **Not yet**: OpenPGP signatures; the per-org `signing_mode`; managing org keys through gitdb (operators create the `gitdb-signing-org-<id>` Transit key); a test of a real transfer switching keys (covered by construction, since the org comes with each write).
+- **Org keys and modes (2026-12-21)**:
+  - `AdminService.RotateSigningKey(org)` creates the org's key, or adds a version (`keys.KeyAdmin`: Transit `keys/<name>` and `rotate`, or a new file). Org admins may rotate their org's key; only site admins may rotate the instance key. `gitdb.admin_authorize_signing_key` checks this and audits it.
+  - `SetOrgSigningMode` stores `orgs.signing_mode` (migration 0039; `required`, `best_effort` or `off`). The router reads it with the repo, and `ComputeHeader.signing_mode` carries it to the node, overriding the node's setting.
+  - Tests: `TestServerSigningCluster` and `TestTransit`.
+- **Not yet**: a test of a real transfer switching keys (covered by construction, since the org comes with each write).
 
 #### M6.D1 Restoring deleted repos
 

@@ -120,6 +120,8 @@ type ComputeHeader struct {
 	// org_id is the repo's org, whose key signs the commits and tags the write makes (M6.G1);
 	// 0 signs with the instance key.
 	OrgId int64 `protobuf:"varint,7,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// signing_mode is the org's (required, best_effort or off); empty keeps the node's.
+	SigningMode string `protobuf:"bytes,8,opt,name=signing_mode,json=signingMode,proto3" json:"signing_mode,omitempty"`
 	// Types that are valid to be assigned to Op:
 	//
 	//	*ComputeHeader_UpdateRefs
@@ -216,6 +218,13 @@ func (x *ComputeHeader) GetOrgId() int64 {
 		return x.OrgId
 	}
 	return 0
+}
+
+func (x *ComputeHeader) GetSigningMode() string {
+	if x != nil {
+		return x.SigningMode
+	}
+	return ""
 }
 
 func (x *ComputeHeader) GetOp() isComputeHeader_Op {
@@ -617,7 +626,7 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\x0eComputeRequest\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeHeaderH\x00R\x06header\x125\n" +
 	"\acontent\x18\x02 \x01(\v2\x19.gitdb.git.v1.FileContentH\x00R\acontentB\x05\n" +
-	"\x03msg\"\xcb\b\n" +
+	"\x03msg\"\xee\b\n" +
 	"\rComputeHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1e\n" +
 	"\n" +
@@ -627,7 +636,8 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\x04head\x18\x04 \x01(\tR\x04head\x12$\n" +
 	"\x0esource_repo_id\x18\x05 \x01(\x03R\fsourceRepoId\x12+\n" +
 	"\x11source_generation\x18\x06 \x01(\x03R\x10sourceGeneration\x12\x15\n" +
-	"\x06org_id\x18\a \x01(\x03R\x05orgId\x12B\n" +
+	"\x06org_id\x18\a \x01(\x03R\x05orgId\x12!\n" +
+	"\fsigning_mode\x18\b \x01(\tR\vsigningMode\x12B\n" +
 	"\vupdate_refs\x18\n" +
 	" \x01(\v2\x1f.gitdb.git.v1.UpdateRefsRequestH\x00R\n" +
 	"updateRefs\x12E\n" +

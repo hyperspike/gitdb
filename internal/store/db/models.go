@@ -107,6 +107,7 @@ type Org struct {
 	ErasedAt               pgtype.Timestamptz
 	CreatedAt              pgtype.Timestamptz
 	PersonalPrincipalID    *int64
+	SigningMode            *string
 }
 
 type OrgErasure struct {

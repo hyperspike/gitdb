@@ -159,12 +159,16 @@ func (w *work) commit(ctx context.Context, tree string, parents []string, author
 // UNAVAILABLE, or with SigningBestEffort goes on unsigned.
 func (w *work) signed(ctx context.Context, typ string, obj []byte) ([]byte, error) {
 	s := w.s.cfg.Signer
-	if s == nil {
+	mode := w.r.signingMode
+	if mode == "" && w.s.cfg.SigningBestEffort {
+		mode = "best_effort"
+	}
+	if s == nil || mode == "off" {
 		return obj, nil
 	}
 	armored, _, err := keys.SSHSign(ctx, s, w.r.org, obj)
 	if err != nil {
-		if w.s.cfg.SigningBestEffort {
+		if mode == "best_effort" {
 			w.s.cfg.Log.WarnContext(ctx, "gitapi: writing unsigned", "repo", w.r.id, "org", w.r.org, "err", err)
 			if w.s.cfg.OnUnsigned != nil {
 				w.s.cfg.OnUnsigned()

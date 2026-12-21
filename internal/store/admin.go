@@ -672,3 +672,15 @@ func (s AdminStore) DisableTrustPolicy(ctx context.Context, actor *auth.Principa
 	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_disable_trust_policy($1, $2, $3)`, actor.ID, cred(actor), id)
 	return adminErr(err)
 }
+
+// SetOrgSigningMode implements adminapi.Store.
+func (s AdminStore) SetOrgSigningMode(ctx context.Context, actor *auth.Principal, org int64, mode string) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_set_org_signing_mode($1, $2, $3, $4)`, actor.ID, cred(actor), org, mode)
+	return adminErr(err)
+}
+
+// AuthorizeSigningKey implements adminapi.Store.
+func (s AdminStore) AuthorizeSigningKey(ctx context.Context, actor *auth.Principal, org int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_authorize_signing_key($1, $2, $3)`, actor.ID, cred(actor), org)
+	return adminErr(err)
+}

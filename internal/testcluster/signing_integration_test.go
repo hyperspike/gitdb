@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+
 	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/keys"
@@ -80,8 +82,17 @@ func TestServerSigningCluster(t *testing.T) {
 	}
 
 	one := edit(first, "one.txt")
-	if err := keys.RotateFileSigningKey(dir, org); err != nil { // acme gets a key of its own
-		t.Fatal(err)
+	// acme gets a key of its own through AdminService: its admins may, its writers and the
+	// instance key's non-site-admins may not.
+	admin := adminv1.NewAdminServiceClient(c.APIConn(0))
+	olga := bearer(tctx(t), c.Token("olga", "acme", "admin"))
+	_, err := admin.RotateSigningKey(ctx, &adminv1.RotateSigningKeyRequest{Org: "acme"})
+	code(t, err, codes.PermissionDenied)
+	_, err = admin.RotateSigningKey(olga, &adminv1.RotateSigningKeyRequest{})
+	code(t, err, codes.PermissionDenied)
+	rk, err := admin.RotateSigningKey(olga, &adminv1.RotateSigningKeyRequest{Org: "acme"})
+	if err != nil || rk.GetKey().GetOrgId() != org || rk.GetKey().GetVersion() != 1 {
+		t.Fatalf("RotateSigningKey(acme) = %v, %v", rk, err)
 	}
 	two := edit(one, "two.txt")
 	clone := t.TempDir()
@@ -100,7 +111,7 @@ func TestServerSigningCluster(t *testing.T) {
 	}
 
 	// What a forge sees: the keys over AdminService, which verify both commits.
-	lk, err := adminv1.NewAdminServiceClient(c.APIConn(0)).ListSigningKeys(ctx, &adminv1.ListSigningKeysRequest{})
+	lk, err := admin.ListSigningKeys(ctx, &adminv1.ListSigningKeysRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +132,30 @@ func TestServerSigningCluster(t *testing.T) {
 			t.Fatalf("%s doesn't verify with the listed keys: %v\n%s", id, err, out)
 		}
 	}
-	only, err := adminv1.NewAdminServiceClient(c.APIConn(0)).ListSigningKeys(ctx, &adminv1.ListSigningKeysRequest{Org: "acme"})
+	only, err := admin.ListSigningKeys(ctx, &adminv1.ListSigningKeysRequest{Org: "acme"})
 	if err != nil || len(only.GetKeys()) != 2 {
 		t.Fatalf("ListSigningKeys(acme) = %v, %v", only, err)
+	}
+
+	// The org's signing_mode: off writes unsigned; empty goes back to the nodes' (required).
+	_, err = admin.SetOrgSigningMode(ctx, &adminv1.SetOrgSigningModeRequest{Org: "acme", Mode: "off"})
+	code(t, err, codes.PermissionDenied)
+	_, err = admin.SetOrgSigningMode(olga, &adminv1.SetOrgSigningModeRequest{Org: "acme", Mode: "sometimes"})
+	code(t, err, codes.InvalidArgument)
+	if _, err := admin.SetOrgSigningMode(olga, &adminv1.SetOrgSigningModeRequest{Org: "acme", Mode: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	three := edit(two, "three.txt")
+	if _, err := admin.SetOrgSigningMode(olga, &adminv1.SetOrgSigningModeRequest{Org: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	four := edit(three, "four.txt")
+	g.run(clone, "fetch", "-q", "origin")
+	if out := g.run(clone, "cat-file", "-p", three); strings.Contains(out, "gpgsig") {
+		t.Fatal("a commit under signing_mode off is signed")
+	}
+	if err := verify(clone, four, org); err != nil {
+		t.Fatalf("signing didn't come back: %v", err)
 	}
 	c.Check(t)
 }

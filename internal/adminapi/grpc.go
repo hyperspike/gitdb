@@ -464,10 +464,68 @@ func (g *GRPC) ListSigningKeys(ctx context.Context, req *adminv1.ListSigningKeys
 			if err != nil {
 				return nil, g.grpcErr(ctx, "ListSigningKeys", err)
 			}
-			ak, _ := keys.SSHAuthorizedKey(k)
-			out.Keys = append(out.Keys, &adminv1.SigningKey{Name: k.Name, OrgId: k.Org, Org: names[k.Org], Version: int32(k.Version), // #nosec G115 -- key versions
-				PublicKey: ak, Fingerprint: ssh.FingerprintSHA256(pub), Created: timestamppb.New(k.Created)})
+			out.Keys = append(out.Keys, signingKeyPB(k, pub, names[k.Org]))
 		}
 	}
 	return out, nil
+}
+
+func signingKeyPB(k keys.SigningKey, pub ssh.PublicKey, org string) *adminv1.SigningKey {
+	ak, _ := keys.SSHAuthorizedKey(k)
+	return &adminv1.SigningKey{Name: k.Name, OrgId: k.Org, Org: org, Version: int32(k.Version), // #nosec G115 -- key versions
+		PublicKey: ak, Fingerprint: ssh.FingerprintSHA256(pub), Created: timestamppb.New(k.Created)}
+}
+
+// RotateSigningKey implements adminv1.AdminServiceServer (M6.G1).
+func (g *GRPC) RotateSigningKey(ctx context.Context, req *adminv1.RotateSigningKeyRequest) (*adminv1.RotateSigningKeyResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ka, ok := g.API.cfg.Signer.(keys.KeyAdmin)
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "this router has no signing_keys to rotate")
+	}
+	var org int64
+	if req.GetOrg() != "" {
+		o, err := g.API.cfg.Store.OrgByName(ctx, req.GetOrg())
+		if err != nil {
+			return nil, g.grpcErr(ctx, "RotateSigningKey", err)
+		}
+		org = o.ID
+	}
+	if err := g.API.cfg.Store.AuthorizeSigningKey(ctx, p, org); err != nil {
+		return nil, g.grpcErr(ctx, "RotateSigningKey", err)
+	}
+	k, err := ka.RotateKey(ctx, org)
+	if err != nil {
+		g.API.cfg.Log.WarnContext(ctx, "admin: rotate signing key", "org", org, "err", err)
+		return nil, status.Error(codes.Unavailable, "the signing key can't be rotated; check the routers' signing token may create and rotate keys, and retry")
+	}
+	pub, err := ssh.NewPublicKey(k.Public)
+	if err != nil {
+		return nil, g.grpcErr(ctx, "RotateSigningKey", err)
+	}
+	return &adminv1.RotateSigningKeyResponse{Key: signingKeyPB(k, pub, req.GetOrg())}, nil
+}
+
+// SetOrgSigningMode implements adminv1.AdminServiceServer (M6.G1).
+func (g *GRPC) SetOrgSigningMode(ctx context.Context, req *adminv1.SetOrgSigningModeRequest) (*adminv1.SetOrgSigningModeResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch req.GetMode() {
+	case "", "required", "best_effort", "off":
+	default:
+		return nil, status.Errorf(codes.InvalidArgument, "mode %q: want required, best_effort, off or empty", req.GetMode())
+	}
+	o, err := g.API.cfg.Store.OrgByName(ctx, req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "SetOrgSigningMode", err)
+	}
+	if err := g.API.cfg.Store.SetOrgSigningMode(ctx, p, o.ID, req.GetMode()); err != nil {
+		return nil, g.grpcErr(ctx, "SetOrgSigningMode", err)
+	}
+	return &adminv1.SetOrgSigningModeResponse{}, nil
 }

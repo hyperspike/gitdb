@@ -56,6 +56,15 @@ service AdminService {
   // instance key and the orgs' own, every version, so a forge can verify gitdb's signatures
   // and publish the keys. Any authenticated caller: the keys are public. gRPC only.
   rpc ListSigningKeys(ListSigningKeysRequest) returns (ListSigningKeysResponse);
+  // RotateSigningKey adds a version to org's signing key, creating the key when the org has
+  // none, so the org's commits are signed with a key of its own from then on (within a
+  // minute). Every version stays listed, so what older versions signed keeps verifying. org
+  // empty is the instance key, for site admins; an org's, for its admins. The routers'
+  // signing_token_file must then be allowed to create and rotate the keys. gRPC only.
+  rpc RotateSigningKey(RotateSigningKeyRequest) returns (RotateSigningKeyResponse);
+  // SetOrgSigningMode sets what an org's API writes do about signing, overriding the nodes'
+  // signing_mode: required, best_effort or off; empty goes back to the nodes'. Org admins.
+  rpc SetOrgSigningMode(SetOrgSigningModeRequest) returns (SetOrgSigningModeResponse);
 
   // ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
   // The fork shares the source's object pool, created on the first fork, and is placed on the
@@ -404,3 +413,21 @@ message SigningKey {
   string fingerprint = 6;
   google.protobuf.Timestamp created = 7;
 }
+
+message RotateSigningKeyRequest {
+  // org is the org's name; empty is the instance key.
+  string org = 1;
+}
+
+message RotateSigningKeyResponse {
+  // key is the new version.
+  SigningKey key = 1;
+}
+
+message SetOrgSigningModeRequest {
+  string org = 1;
+  // mode is "required", "best_effort", "off", or empty for the nodes' signing_mode.
+  string mode = 2;
+}
+
+message SetOrgSigningModeResponse {}

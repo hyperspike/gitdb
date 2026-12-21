@@ -42,6 +42,8 @@ message ComputeHeader {
   // org_id is the repo's org, whose key signs the commits and tags the write makes (M6.G1);
   // 0 signs with the instance key.
   int64 org_id = 7;
+  // signing_mode is the org's (required, best_effort or off); empty keeps the node's.
+  string signing_mode = 8;
   oneof op {
     gitdb.git.v1.UpdateRefsRequest update_refs = 10;
     gitdb.git.v1.MergeBranchRequest merge_branch = 11;

@@ -123,6 +123,11 @@ type Store interface {
 	DeleteGrant(ctx context.Context, actor *auth.Principal, org, grant int64) error
 	ListNodes(ctx context.Context) ([]Node, error)
 	CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public, wiki bool, nodes []transport.NodeID) (int64, int64, error)
+	// SetOrgSigningMode sets org's signing_mode ("" for the nodes'); org admins (M6.G1).
+	SetOrgSigningMode(ctx context.Context, actor *auth.Principal, org int64, mode string) error
+	// AuthorizeSigningKey checks, and audits, that actor may rotate org's signing key (0:
+	// the instance key, site admins).
+	AuthorizeSigningKey(ctx context.Context, actor *auth.Principal, org int64) error
 	// DeleteRepo soft-deletes repo; its replicas are purged after delete_grace, or at once
 	// with now. RestoreRepo brings a deleted repo back at path (empty: its old one) and
 	// returns the path; ListDeletedRepos lists org's deleted repos (M6.D1).
