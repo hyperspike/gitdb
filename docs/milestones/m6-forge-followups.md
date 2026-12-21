@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 built 2026-12-21 (SSH and OpenPGP signing, org keys and modes); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 built 2026-12-21 (SSH and OpenPGP signing, org keys and modes); X1 mirrors built 2026-12-21, SSH remotes included · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -215,7 +215,11 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
   - The secret is sent as an HTTP Basic `http.extraHeader` through environment config (`gitexec.Cmd.Config`), never in argv, URLs or errors (`TestCmdConfig`).
 - **Admission**: `mirror_concurrency` (4; 0 turns mirrors off) is refused rather than queued, apart from the reads' admission. `mirror_timeout` is 1h.
   - Deviation: this runs through Compute on the read listener, not the bulk listener. Its own semaphore and the `Bulk` git class give the separation the plan asked for.
-- **Not yet**: SSH remotes; pushing a pack bigger than the push path's limits in one call, for very large imports; scheduling (the forge calls the RPCs on its own schedule).
+- **SSH remotes (2026-12-21)**: `ssh://` and scp-like URLs; `MirrorRemote.known_hosts` is required.
+  - `egress.SSHBridge`: git's `core.sshCommand` is the running binary as a pipe. An `init` hook on `PipeArg` covers the node binary and test binaries, `gitdbtest` users included.
+  - The bridge checks git's destination and command against the URL, dials through the `Dialer`, checks the host key with `knownhosts` and authenticates with the credential's private key.
+  - Tests: `TestMirrorSSH` (fetch and push against an SSH git server; a wrong host key; a missing host key; bad URLs; the port and address policy) and `TestSSHBridgeRefuses`.
+- **Not yet**: pushing a pack bigger than the push path's limits in one call, for very large imports; scheduling (the forge calls the RPCs on its own schedule).
 
 ---
 

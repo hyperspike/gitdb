@@ -10,9 +10,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -101,75 +105,135 @@ func (rs refspec) git() string {
 	return s
 }
 
+// remote is a checked mirror remote: the URL git gets, and for SSH the one target the
+// bridge may reach.
+type remote struct {
+	url string
+	ssh *egress.SSHTarget
+}
+
+// scpLike is git's [user@]host:path SSH syntax.
+var scpLike = regexp.MustCompile(`^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9.-]+):([^/][^:]*|/[^:]*)$`)
+
+// sshPath is what an SSH path may hold: no quotes, spaces or shell characters.
+var sshPath = regexp.MustCompile(`^/?[A-Za-z0-9._~/-]+$`)
+
 // mirrorRemote checks a remote's URL against the policy's schemes.
-func (s *Server) mirrorRemote(rem *gitv1.MirrorRemote) (*url.URL, error) {
+func (s *Server) mirrorRemote(rem *gitv1.MirrorRemote) (remote, error) {
 	if rem == nil || rem.GetUrl() == "" {
-		return nil, invalid("remote.url is required")
+		return remote{}, invalid("remote.url is required")
 	}
-	u, err := url.Parse(rem.GetUrl())
+	raw := rem.GetUrl()
+	if strings.ContainsAny(raw, " \n\t\r'\"\\") {
+		return remote{}, invalid("remote.url is not a plain URL")
+	}
+	if !strings.Contains(raw, "://") {
+		m := scpLike.FindStringSubmatch(raw)
+		if m == nil {
+			return remote{}, invalid("remote.url must be https:// or ssh://")
+		}
+		return s.sshRemote(raw, m[1], m[2], 22, m[3])
+	}
+	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
-		return nil, invalid("remote.url: %v", err)
+		return remote{}, invalid("remote.url: %v", err)
+	case u.Host == "" || u.Opaque != "" || u.Fragment != "" || u.RawQuery != "" && u.Scheme == "ssh":
+		return remote{}, invalid("remote.url has no host, or more than a URL")
+	case u.Scheme == "ssh":
+		if _, hasPass := u.User.Password(); hasPass {
+			return remote{}, invalid("remote.url can't carry a password: pass a credential")
+		}
+		port := 22
+		if ps := u.Port(); ps != "" {
+			if port, err = strconv.Atoi(ps); err != nil {
+				return remote{}, invalid("remote.url: bad port")
+			}
+		}
+		return s.sshRemote(raw, u.User.Username(), u.Hostname(), port, u.Path)
 	case u.User != nil:
-		return nil, invalid("remote.url can't carry a user or password: pass a credential")
-	case u.Host == "" || u.Opaque != "":
-		return nil, invalid("remote.url has no host")
+		return remote{}, invalid("remote.url can't carry a user or password: pass a credential")
 	case u.Scheme == "https":
 	case u.Scheme == "http" && s.cfg.Egress.AllowHTTP:
 	case u.Scheme == "http":
-		return nil, status.Error(codes.PermissionDenied, "plain http:// remotes are not allowed here")
+		return remote{}, status.Error(codes.PermissionDenied, "plain http:// remotes are not allowed here")
 	default:
-		return nil, invalid("remote.url must be https://")
+		return remote{}, invalid("remote.url must be https:// or ssh://")
 	}
-	if u.Fragment != "" || strings.ContainsAny(rem.GetUrl(), " \n\t") {
-		return nil, invalid("remote.url is not a plain URL")
-	}
-	return u, nil
+	return remote{url: raw}, nil
 }
 
-// mirrorGit is one mirror call's way out: the proxy and the git config that uses it.
+func (s *Server) sshRemote(raw, user, host string, port int, path string) (remote, error) {
+	if !sshPath.MatchString(path) || strings.Contains(path, "..") {
+		return remote{}, invalid("remote.url's path has characters an SSH remote can't take")
+	}
+	if strings.HasPrefix(host, "-") || strings.HasPrefix(user, "-") {
+		return remote{}, invalid("remote.url's host or user starts with -")
+	}
+	if user == "" {
+		user = "git"
+	}
+	return remote{url: raw, ssh: &egress.SSHTarget{Host: host, Port: port, User: user, Path: path}}, nil
+}
+
+// mirrorGit is one mirror call's way out: the proxy (https) or the bridge (ssh), and the git
+// config that uses it.
 type mirrorGit struct {
 	s      *Server
+	url    string
 	proxy  *egress.Proxy
+	bridge *egress.SSHBridge
 	config [][2]string
 }
 
+// credential reads a mirror credential's secret, checking the reference.
+func (s *Server) credential(ctx context.Context, c *gitv1.MirrorCredential) (string, error) {
+	if s.cfg.Secrets == nil {
+		return "", precondition("this node has no mirror_secrets to read credentials from")
+	}
+	if _, _, err := keys.SplitSecretRef(c.GetSecretRef()); err != nil {
+		return "", invalid("credential.secret_ref is not <path>#<field>")
+	}
+	if p := s.cfg.SecretPrefix; p != "" && !strings.HasPrefix(c.GetSecretRef(), strings.TrimSuffix(p, "/")+"/") {
+		return "", status.Errorf(codes.PermissionDenied, "credential.secret_ref must be under %s/", strings.TrimSuffix(p, "/"))
+	}
+	secret, err := s.cfg.Secrets.Read(ctx, c.GetSecretRef())
+	switch {
+	case errors.Is(err, keys.ErrNoSecret):
+		return "", precondition("credential.secret_ref names no secret")
+	case err != nil:
+		s.cfg.Log.WarnContext(ctx, "mirror: reading a credential", "err", err)
+		return "", status.Error(codes.Unavailable, "the mirror credential can't be read; retry")
+	}
+	return secret, nil
+}
+
 func (s *Server) mirrorGit(ctx context.Context, rem *gitv1.MirrorRemote) (*mirrorGit, error) {
-	if _, err := s.mirrorRemote(rem); err != nil {
+	r, err := s.mirrorRemote(rem)
+	if err != nil {
 		return nil, err
 	}
-	m := &mirrorGit{s: s}
+	m := &mirrorGit{s: s, url: r.url}
 	cfg := [][2]string{
 		{"protocol.allow", "never"},
-		{"protocol.https.allow", "always"},
 		{"http.followRedirects", "false"},
 		{"credential.helper", ""},
 		{"core.askPass", ""},
-		{"http.proxyAuthMethod", "basic"},
 		{"submodule.recurse", "false"},
 		{"fetch.recurseSubmodules", "false"},
 		{"gc.auto", "0"},
 	}
+	if r.ssh != nil {
+		return m.startSSH(ctx, rem, *r.ssh, cfg)
+	}
+	cfg = append(cfg, [2]string{"protocol.https.allow", "always"}, [2]string{"http.proxyAuthMethod", "basic"})
 	if s.cfg.Egress.AllowHTTP {
 		cfg = append(cfg, [2]string{"protocol.http.allow", "always"})
 	}
 	if c := rem.GetCredential(); c != nil {
-		if s.cfg.Secrets == nil {
-			return nil, precondition("this node has no mirror_secrets to read credentials from")
-		}
-		if _, _, err := keys.SplitSecretRef(c.GetSecretRef()); err != nil {
-			return nil, invalid("credential.secret_ref is not <path>#<field>")
-		}
-		if p := s.cfg.SecretPrefix; p != "" && !strings.HasPrefix(c.GetSecretRef(), strings.TrimSuffix(p, "/")+"/") {
-			return nil, status.Errorf(codes.PermissionDenied, "credential.secret_ref must be under %s/", strings.TrimSuffix(p, "/"))
-		}
-		secret, err := s.cfg.Secrets.Read(ctx, c.GetSecretRef())
-		switch {
-		case errors.Is(err, keys.ErrNoSecret):
-			return nil, precondition("credential.secret_ref names no secret")
-		case err != nil:
-			s.cfg.Log.WarnContext(ctx, "mirror: reading a credential", "err", err)
-			return nil, status.Error(codes.Unavailable, "the mirror credential can't be read; retry")
+		secret, err := s.credential(ctx, c)
+		if err != nil {
+			return nil, err
 		}
 		user := c.GetUsername()
 		if user == "" {
@@ -189,7 +253,91 @@ func (s *Server) mirrorGit(ctx context.Context, rem *gitv1.MirrorRemote) (*mirro
 	return m, nil
 }
 
-func (m *mirrorGit) close() { _ = m.proxy.Close() }
+// startSSH sets m up for an SSH remote: the key from the credential (a private key in
+// OpenSSH or PEM form), the host keys from the request, and the bridge.
+func (m *mirrorGit) startSSH(ctx context.Context, rem *gitv1.MirrorRemote, t egress.SSHTarget, cfg [][2]string) (*mirrorGit, error) {
+	s := m.s
+	if len(rem.GetKnownHosts()) == 0 {
+		return nil, invalid("an ssh remote needs known_hosts: its host keys")
+	}
+	hostKey, err := knownHosts(rem.GetKnownHosts())
+	if err != nil {
+		return nil, err
+	}
+	var signer ssh.Signer
+	if c := rem.GetCredential(); c != nil {
+		if c.GetUsername() != "" && c.GetUsername() != t.User {
+			if strings.Contains(m.url, "@") {
+				return nil, invalid("credential.username and remote.url's user differ")
+			}
+			t.User = c.GetUsername()
+		}
+		secret, err := s.credential(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		if signer, err = ssh.ParsePrivateKey([]byte(secret)); err != nil {
+			return nil, precondition("credential.secret_ref isn't an unencrypted SSH private key")
+		}
+	}
+	b, err := egress.StartSSHBridge(egress.Dialer{Policy: s.cfg.Egress}, t, signer, hostKey)
+	if err != nil {
+		return nil, err
+	}
+	m.bridge = b
+	m.config = append(cfg, [2]string{"protocol.ssh.allow", "always"}, [2]string{"core.sshCommand", b.Command}, [2]string{"ssh.variant", "ssh"})
+	if t.User != "git" && !strings.Contains(m.url, "@") {
+		// The username came from the credential: put it in the URL git uses.
+		if strings.HasPrefix(m.url, "ssh://") {
+			m.url = "ssh://" + t.User + "@" + strings.TrimPrefix(m.url, "ssh://")
+		} else {
+			m.url = t.User + "@" + m.url
+		}
+	}
+	return m, nil
+}
+
+// knownHosts checks host keys against lines in known_hosts form ("host key-type base64",
+// "[host]:port ..." off port 22, hashed entries too).
+func knownHosts(lines []string) (ssh.HostKeyCallback, error) {
+	f, err := os.CreateTemp("", "gitdb-known-hosts-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	for _, l := range lines {
+		if strings.ContainsAny(l, "\n\r") {
+			return nil, invalid("a known_hosts entry is one line")
+		}
+		if _, _, _, _, _, err := ssh.ParseKnownHosts([]byte(l)); err != nil {
+			return nil, invalid("known_hosts entry %q: %v", l, err)
+		}
+		if _, err := f.WriteString(l + "\n"); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return knownhosts.New(f.Name())
+}
+
+func (m *mirrorGit) close() {
+	if m.proxy != nil {
+		_ = m.proxy.Close()
+	}
+	if m.bridge != nil {
+		_ = m.bridge.Close()
+	}
+}
+
+func (m *mirrorGit) denied() []string {
+	if m.proxy != nil {
+		return m.proxy.Denied()
+	}
+	return m.bridge.Denied()
+}
 
 // run runs a networked git command in dir and maps its failure.
 func (m *mirrorGit) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -198,7 +346,7 @@ func (m *mirrorGit) run(ctx context.Context, dir string, args ...string) ([]byte
 	if err == nil {
 		return out.Bytes(), nil
 	}
-	if d := m.proxy.Denied(); len(d) > 0 {
+	if d := m.denied(); len(d) > 0 {
 		return out.Bytes(), status.Errorf(codes.PermissionDenied, "the egress policy refused the remote: %s", d[0])
 	}
 	if ctx.Err() != nil {
@@ -306,7 +454,7 @@ func (o *op) mirrorFetch(ctx context.Context, gen transport.Generation, req *git
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", "--no-recurse-submodules", "--quiet", "--", req.GetRemote().GetUrl()}
+	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", "--no-recurse-submodules", "--quiet", "--", m.url}
 	for _, rs := range specs {
 		args = append(args, rs.git())
 	}
@@ -441,7 +589,7 @@ func (o *op) mirrorPush(ctx context.Context, gen transport.Generation, req *gitv
 	if req.GetPrune() {
 		args = append(args, "--prune")
 	}
-	args = append(args, "--", req.GetRemote().GetUrl())
+	args = append(args, "--", m.url)
 	for _, rs := range specs {
 		args = append(args, rs.git())
 	}

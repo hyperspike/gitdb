@@ -85,10 +85,15 @@ func (MirrorRefStatus_Status) EnumDescriptor() ([]byte, []int) {
 // MirrorRemote is where to fetch from or push to.
 type MirrorRemote struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// url is an https:// (or, if allowed, http://) URL, with no user or password in it.
+	// url is an https:// URL (http:// where allowed) with no user or password in it, or an SSH
+	// remote: ssh://[user@]host[:port]/path or [user@]host:path (the user defaults to git).
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// credential, when set, authenticates to the remote.
-	Credential    *MirrorCredential `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
+	Credential *MirrorCredential `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
+	// known_hosts are the host keys an ssh remote must present, as OpenSSH's known_hosts lines
+	// ("github.com ssh-ed25519 AAAA...", "[host]:2222 ..." off port 22); required for ssh,
+	// which never trusts a key on first use.
+	KnownHosts    []string `protobuf:"bytes,3,rep,name=known_hosts,json=knownHosts,proto3" json:"known_hosts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -137,15 +142,24 @@ func (x *MirrorRemote) GetCredential() *MirrorCredential {
 	return nil
 }
 
+func (x *MirrorRemote) GetKnownHosts() []string {
+	if x != nil {
+		return x.KnownHosts
+	}
+	return nil
+}
+
 // MirrorCredential names a secret the forge keeps; gitdb reads it when it dials, so the
-// secret itself never crosses this API. It is sent as HTTP Basic authentication.
+// secret itself never crosses this API. For https it is sent as HTTP Basic authentication;
+// for ssh it is an unencrypted private key (OpenSSH or PEM form).
 type MirrorCredential struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// secret_ref is "<path>#<field>" in the node's mirror secret store (mirror_secrets), e.g.
 	// "kv/gitdb-mirrors/42#token" for field token of OpenBao KV v2 mount kv, path
 	// gitdb-mirrors/42. The store only serves paths under its configured prefix.
 	SecretRef string `protobuf:"bytes,1,opt,name=secret_ref,json=secretRef,proto3" json:"secret_ref,omitempty"`
-	// username is Basic's user; empty is "git". GitHub takes "x-access-token" with a token.
+	// username is Basic's user, or the SSH user when the URL has none; empty is "git". GitHub
+	// takes "x-access-token" with a token.
 	Username      string `protobuf:"bytes,2,opt,name=username,proto3" json:"username,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -522,12 +536,14 @@ var File_gitdb_git_v1_mirror_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_mirror_proto_rawDesc = "" +
 	"\n" +
-	"\x19gitdb/git/v1/mirror.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x18gitdb/git/v1/write.proto\"`\n" +
+	"\x19gitdb/git/v1/mirror.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x18gitdb/git/v1/write.proto\"\x81\x01\n" +
 	"\fMirrorRemote\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12>\n" +
 	"\n" +
 	"credential\x18\x02 \x01(\v2\x1e.gitdb.git.v1.MirrorCredentialR\n" +
-	"credential\"M\n" +
+	"credential\x12\x1f\n" +
+	"\vknown_hosts\x18\x03 \x03(\tR\n" +
+	"knownHosts\"M\n" +
 	"\x10MirrorCredential\x12\x1d\n" +
 	"\n" +
 	"secret_ref\x18\x01 \x01(\tR\tsecretRef\x12\x1a\n" +

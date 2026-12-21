@@ -17,7 +17,12 @@ git on the node never dials out itself. Each transfer gets a proxy on the loopba
 - **Ports:** 443 only, plus `mirror_ports`. Plain `http://` is refused unless `mirror_allow_http` is set (port 80, or `mirror_ports`).
 - **Protocols:** git is held to `https` (and `http` when allowed) with `protocol.allow`. `file://`, `ssh://` and `ext::` URLs are refused before git starts, and git doesn't follow redirects.
 
-SSH remotes aren't supported yet.
+### SSH remotes
+
+`ssh://[user@]host[:port]/path` and `[user@]host:path` (the user defaults to `git`) work on port 22, or a port in `mirror_ports`, under the same address policy.
+- **Host keys:** the forge must send them in `MirrorRemote.known_hosts`, as `known_hosts` lines (`[host]:port ...` off port 22). A key is never trusted on first use.
+- **Key:** the credential's secret is an unencrypted private key, in OpenSSH or PEM form.
+- **How it runs:** git's `core.sshCommand` is the node binary itself, in a pipe mode (`__gitdb-ssh-pipe`) that connects back to the node over the loopback with a one-call token. The node does the SSH: it checks that git asks for exactly the URL's host, port, user and repo; it dials through the policy; then it checks the host key and authenticates. No key or host key is ever written where git or another process could read it, and the node never runs `ssh`.
 
 ## Credentials
 

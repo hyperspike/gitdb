@@ -8,7 +8,7 @@ import "gitdb/git/v1/write.proto";
 // MirrorService fetches from and pushes to git servers outside gitdb (M6.X1): pull and push
 // mirrors, and imports from other forges. The node that runs the transfer dials out only
 // through its egress policy, checked on each resolved address, so a mirror can't reach the
-// network gitdb runs in. Only https:// remotes are taken (http:// only where the operator
+// network gitdb runs in. https:// and SSH remotes are taken (http:// only where the operator
 // allows it).
 service MirrorService {
   // FetchMirror fetches refspecs from a remote into the repository. The fetched objects and ref
@@ -22,20 +22,27 @@ service MirrorService {
 
 // MirrorRemote is where to fetch from or push to.
 message MirrorRemote {
-  // url is an https:// (or, if allowed, http://) URL, with no user or password in it.
+  // url is an https:// URL (http:// where allowed) with no user or password in it, or an SSH
+  // remote: ssh://[user@]host[:port]/path or [user@]host:path (the user defaults to git).
   string url = 1;
   // credential, when set, authenticates to the remote.
   MirrorCredential credential = 2;
+  // known_hosts are the host keys an ssh remote must present, as OpenSSH's known_hosts lines
+  // ("github.com ssh-ed25519 AAAA...", "[host]:2222 ..." off port 22); required for ssh,
+  // which never trusts a key on first use.
+  repeated string known_hosts = 3;
 }
 
 // MirrorCredential names a secret the forge keeps; gitdb reads it when it dials, so the
-// secret itself never crosses this API. It is sent as HTTP Basic authentication.
+// secret itself never crosses this API. For https it is sent as HTTP Basic authentication;
+// for ssh it is an unencrypted private key (OpenSSH or PEM form).
 message MirrorCredential {
   // secret_ref is "<path>#<field>" in the node's mirror secret store (mirror_secrets), e.g.
   // "kv/gitdb-mirrors/42#token" for field token of OpenBao KV v2 mount kv, path
   // gitdb-mirrors/42. The store only serves paths under its configured prefix.
   string secret_ref = 1;
-  // username is Basic's user; empty is "git". GitHub takes "x-access-token" with a token.
+  // username is Basic's user, or the SSH user when the URL has none; empty is "git". GitHub
+  // takes "x-access-token" with a token.
   string username = 2;
 }
 

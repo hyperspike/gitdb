@@ -30,7 +30,7 @@ const (
 // MirrorService fetches from and pushes to git servers outside gitdb (M6.X1): pull and push
 // mirrors, and imports from other forges. The node that runs the transfer dials out only
 // through its egress policy, checked on each resolved address, so a mirror can't reach the
-// network gitdb runs in. Only https:// remotes are taken (http:// only where the operator
+// network gitdb runs in. https:// and SSH remotes are taken (http:// only where the operator
 // allows it).
 type MirrorServiceClient interface {
 	// FetchMirror fetches refspecs from a remote into the repository. The fetched objects and ref
@@ -77,7 +77,7 @@ func (c *mirrorServiceClient) PushMirror(ctx context.Context, in *PushMirrorRequ
 // MirrorService fetches from and pushes to git servers outside gitdb (M6.X1): pull and push
 // mirrors, and imports from other forges. The node that runs the transfer dials out only
 // through its egress policy, checked on each resolved address, so a mirror can't reach the
-// network gitdb runs in. Only https:// remotes are taken (http:// only where the operator
+// network gitdb runs in. https:// and SSH remotes are taken (http:// only where the operator
 // allows it).
 type MirrorServiceServer interface {
 	// FetchMirror fetches refspecs from a remote into the repository. The fetched objects and ref
