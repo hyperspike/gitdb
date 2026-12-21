@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	ArchiveService_GetArchive_FullMethodName = "/gitdb.git.v1.ArchiveService/GetArchive"
+	ArchiveService_GetBundle_FullMethodName  = "/gitdb.git.v1.ArchiveService/GetBundle"
 )
 
 // ArchiveServiceClient is the client API for ArchiveService service.
@@ -30,6 +31,10 @@ const (
 // format, prefix and path, so a release download is built once.
 type ArchiveServiceClient interface {
 	GetArchive(ctx context.Context, in *GetArchiveRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetArchiveResponse], error)
+	// GetBundle streams a git bundle of the repo's branches and tags, or of the refs under
+	// prefixes (M6.R1): a whole-repo download or a seed for a mirror. Bundles are cached on the
+	// node by the refs and their targets.
+	GetBundle(ctx context.Context, in *GetBundleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetBundleResponse], error)
 }
 
 type archiveServiceClient struct {
@@ -59,6 +64,25 @@ func (c *archiveServiceClient) GetArchive(ctx context.Context, in *GetArchiveReq
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ArchiveService_GetArchiveClient = grpc.ServerStreamingClient[GetArchiveResponse]
 
+func (c *archiveServiceClient) GetBundle(ctx context.Context, in *GetBundleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetBundleResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ArchiveService_ServiceDesc.Streams[1], ArchiveService_GetBundle_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GetBundleRequest, GetBundleResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ArchiveService_GetBundleClient = grpc.ServerStreamingClient[GetBundleResponse]
+
 // ArchiveServiceServer is the server API for ArchiveService service.
 // All implementations must embed UnimplementedArchiveServiceServer
 // for forward compatibility.
@@ -67,6 +91,10 @@ type ArchiveService_GetArchiveClient = grpc.ServerStreamingClient[GetArchiveResp
 // format, prefix and path, so a release download is built once.
 type ArchiveServiceServer interface {
 	GetArchive(*GetArchiveRequest, grpc.ServerStreamingServer[GetArchiveResponse]) error
+	// GetBundle streams a git bundle of the repo's branches and tags, or of the refs under
+	// prefixes (M6.R1): a whole-repo download or a seed for a mirror. Bundles are cached on the
+	// node by the refs and their targets.
+	GetBundle(*GetBundleRequest, grpc.ServerStreamingServer[GetBundleResponse]) error
 	mustEmbedUnimplementedArchiveServiceServer()
 }
 
@@ -79,6 +107,9 @@ type UnimplementedArchiveServiceServer struct{}
 
 func (UnimplementedArchiveServiceServer) GetArchive(*GetArchiveRequest, grpc.ServerStreamingServer[GetArchiveResponse]) error {
 	return status.Error(codes.Unimplemented, "method GetArchive not implemented")
+}
+func (UnimplementedArchiveServiceServer) GetBundle(*GetBundleRequest, grpc.ServerStreamingServer[GetBundleResponse]) error {
+	return status.Error(codes.Unimplemented, "method GetBundle not implemented")
 }
 func (UnimplementedArchiveServiceServer) mustEmbedUnimplementedArchiveServiceServer() {}
 func (UnimplementedArchiveServiceServer) testEmbeddedByValue()                        {}
@@ -112,6 +143,17 @@ func _ArchiveService_GetArchive_Handler(srv interface{}, stream grpc.ServerStrea
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ArchiveService_GetArchiveServer = grpc.ServerStreamingServer[GetArchiveResponse]
 
+func _ArchiveService_GetBundle_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GetBundleRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(ArchiveServiceServer).GetBundle(m, &grpc.GenericServerStream[GetBundleRequest, GetBundleResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ArchiveService_GetBundleServer = grpc.ServerStreamingServer[GetBundleResponse]
+
 // ArchiveService_ServiceDesc is the grpc.ServiceDesc for ArchiveService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -123,6 +165,11 @@ var ArchiveService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "GetArchive",
 			Handler:       _ArchiveService_GetArchive_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "GetBundle",
+			Handler:       _ArchiveService_GetBundle_Handler,
 			ServerStreams: true,
 		},
 	},

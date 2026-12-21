@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane; R1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -85,6 +85,11 @@ From Hagane's `pull-requests.md` deep dive:
 - **`Grep`** at a revision: `git grep` with a pattern, path filters and caps on matches and time, streamed.
 - **`CheckAttributes`**, batched: `.gitattributes` values for many paths at one revision (`git check-attr --stdin -z`). Used for linguist overrides, LFS pointers and `linguist-generated` in diffs.
 - **Bundles from `GetArchive`**: `git bundle create`, streamed. Archives already stream and cache by tree id; a bundle is cached by the set of ref values.
+
+*As built (2026-12-21):*
+- **`TreeService.Grep`** runs `git grep -z -n --column -I` at a commit, with ERE patterns, or fixed strings with `fixed_strings`, `ignore_case` and literal path filters. Matches stream in batches of 100. The search stops at `max_matches` (default 1000, at most 10000) or after 10 seconds, and marks the last message `truncated`. Lines are cut at 1 KiB (`line_truncated`), and binary files are skipped. A pattern git can't compile is `INVALID_ARGUMENT`. git names the pattern in its error ("-e option"), whatever the regex library says, and that is what the check matches.
+- **`TreeService.CheckAttributes`** pipes up to 1000 paths through `git check-attr --source=<commit> -z --stdin`, for named attributes (up to 100) or with `-a` for all. Unspecified attributes are left out. `--source` works only in a bare repo, which every replica is. The unit fixture serves a bare mirror for this reason.
+- **`ArchiveService.GetBundle`** bundles refs under `prefixes` (default `refs/heads/` and `refs/tags/`) with `git bundle create - --stdin`. The bundle is cached in the archive cache under a hash of the object format and the `for-each-ref` output read under the pin. The built bundle's own header is checked against those refs, so a ref that moved during the build can't leave a bundle under the wrong key: that case is `UNAVAILABLE`, retry. The first message carries the refs. It needs the archive cache, which every node has.
 
 #### M6.W1 Other writes
 

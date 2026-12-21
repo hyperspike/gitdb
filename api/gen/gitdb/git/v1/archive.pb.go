@@ -220,11 +220,126 @@ func (x *GetArchiveResponse) GetData() []byte {
 	return nil
 }
 
+type GetBundleRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Header *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	// prefixes limit the bundle to refs under any of them; empty means refs/heads/ and
+	// refs/tags/.
+	Prefixes      []string `protobuf:"bytes,2,rep,name=prefixes,proto3" json:"prefixes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBundleRequest) Reset() {
+	*x = GetBundleRequest{}
+	mi := &file_gitdb_git_v1_archive_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBundleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBundleRequest) ProtoMessage() {}
+
+func (x *GetBundleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_archive_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBundleRequest.ProtoReflect.Descriptor instead.
+func (*GetBundleRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_archive_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetBundleRequest) GetHeader() *ReadHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *GetBundleRequest) GetPrefixes() []string {
+	if x != nil {
+		return x.Prefixes
+	}
+	return nil
+}
+
+type GetBundleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// header and refs are on the first message only: the refs the bundle holds.
+	Header        *ResponseHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Refs          []*Ref          `protobuf:"bytes,2,rep,name=refs,proto3" json:"refs,omitempty"`
+	Data          []byte          `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBundleResponse) Reset() {
+	*x = GetBundleResponse{}
+	mi := &file_gitdb_git_v1_archive_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBundleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBundleResponse) ProtoMessage() {}
+
+func (x *GetBundleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_archive_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBundleResponse.ProtoReflect.Descriptor instead.
+func (*GetBundleResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_archive_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetBundleResponse) GetHeader() *ResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *GetBundleResponse) GetRefs() []*Ref {
+	if x != nil {
+		return x.Refs
+	}
+	return nil
+}
+
+func (x *GetBundleResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 var File_gitdb_git_v1_archive_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_archive_proto_rawDesc = "" +
 	"\n" +
-	"\x1agitdb/git/v1/archive.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\"\xc2\x01\n" +
+	"\x1agitdb/git/v1/archive.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x16gitdb/git/v1/ref.proto\"\xc2\x01\n" +
 	"\x11GetArchiveRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\tR\brevision\x123\n" +
@@ -235,15 +350,23 @@ const file_gitdb_git_v1_archive_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x1b\n" +
 	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x12\x17\n" +
 	"\atree_id\x18\x03 \x01(\tR\x06treeId\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data*z\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"`\n" +
+	"\x10GetBundleRequest\x120\n" +
+	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1a\n" +
+	"\bprefixes\x18\x02 \x03(\tR\bprefixes\"\x84\x01\n" +
+	"\x11GetBundleResponse\x124\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12%\n" +
+	"\x04refs\x18\x02 \x03(\v2\x11.gitdb.git.v1.RefR\x04refs\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data*z\n" +
 	"\rArchiveFormat\x12\x1e\n" +
 	"\x1aARCHIVE_FORMAT_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ARCHIVE_FORMAT_TAR\x10\x01\x12\x19\n" +
 	"\x15ARCHIVE_FORMAT_TAR_GZ\x10\x02\x12\x16\n" +
-	"\x12ARCHIVE_FORMAT_ZIP\x10\x032c\n" +
+	"\x12ARCHIVE_FORMAT_ZIP\x10\x032\xb3\x01\n" +
 	"\x0eArchiveService\x12Q\n" +
 	"\n" +
-	"GetArchive\x12\x1f.gitdb.git.v1.GetArchiveRequest\x1a .gitdb.git.v1.GetArchiveResponse0\x01B\xaa\x01\n" +
+	"GetArchive\x12\x1f.gitdb.git.v1.GetArchiveRequest\x1a .gitdb.git.v1.GetArchiveResponse0\x01\x12N\n" +
+	"\tGetBundle\x12\x1e.gitdb.git.v1.GetBundleRequest\x1a\x1f.gitdb.git.v1.GetBundleResponse0\x01B\xaa\x01\n" +
 	"\x10com.gitdb.git.v1B\fArchiveProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
@@ -259,25 +382,33 @@ func file_gitdb_git_v1_archive_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_git_v1_archive_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gitdb_git_v1_archive_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_gitdb_git_v1_archive_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_gitdb_git_v1_archive_proto_goTypes = []any{
 	(ArchiveFormat)(0),         // 0: gitdb.git.v1.ArchiveFormat
 	(*GetArchiveRequest)(nil),  // 1: gitdb.git.v1.GetArchiveRequest
 	(*GetArchiveResponse)(nil), // 2: gitdb.git.v1.GetArchiveResponse
-	(*ReadHeader)(nil),         // 3: gitdb.git.v1.ReadHeader
-	(*ResponseHeader)(nil),     // 4: gitdb.git.v1.ResponseHeader
+	(*GetBundleRequest)(nil),   // 3: gitdb.git.v1.GetBundleRequest
+	(*GetBundleResponse)(nil),  // 4: gitdb.git.v1.GetBundleResponse
+	(*ReadHeader)(nil),         // 5: gitdb.git.v1.ReadHeader
+	(*ResponseHeader)(nil),     // 6: gitdb.git.v1.ResponseHeader
+	(*Ref)(nil),                // 7: gitdb.git.v1.Ref
 }
 var file_gitdb_git_v1_archive_proto_depIdxs = []int32{
-	3, // 0: gitdb.git.v1.GetArchiveRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	5, // 0: gitdb.git.v1.GetArchiveRequest.header:type_name -> gitdb.git.v1.ReadHeader
 	0, // 1: gitdb.git.v1.GetArchiveRequest.format:type_name -> gitdb.git.v1.ArchiveFormat
-	4, // 2: gitdb.git.v1.GetArchiveResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	1, // 3: gitdb.git.v1.ArchiveService.GetArchive:input_type -> gitdb.git.v1.GetArchiveRequest
-	2, // 4: gitdb.git.v1.ArchiveService.GetArchive:output_type -> gitdb.git.v1.GetArchiveResponse
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	6, // 2: gitdb.git.v1.GetArchiveResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	5, // 3: gitdb.git.v1.GetBundleRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	6, // 4: gitdb.git.v1.GetBundleResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	7, // 5: gitdb.git.v1.GetBundleResponse.refs:type_name -> gitdb.git.v1.Ref
+	1, // 6: gitdb.git.v1.ArchiveService.GetArchive:input_type -> gitdb.git.v1.GetArchiveRequest
+	3, // 7: gitdb.git.v1.ArchiveService.GetBundle:input_type -> gitdb.git.v1.GetBundleRequest
+	2, // 8: gitdb.git.v1.ArchiveService.GetArchive:output_type -> gitdb.git.v1.GetArchiveResponse
+	4, // 9: gitdb.git.v1.ArchiveService.GetBundle:output_type -> gitdb.git.v1.GetBundleResponse
+	8, // [8:10] is the sub-list for method output_type
+	6, // [6:8] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_archive_proto_init() }
@@ -286,13 +417,14 @@ func file_gitdb_git_v1_archive_proto_init() {
 		return
 	}
 	file_gitdb_git_v1_common_proto_init()
+	file_gitdb_git_v1_ref_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_archive_proto_rawDesc), len(file_gitdb_git_v1_archive_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

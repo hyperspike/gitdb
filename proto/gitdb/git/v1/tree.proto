@@ -11,6 +11,13 @@ service TreeService {
   rpc GetTreeEntries(GetTreeEntriesRequest) returns (GetTreeEntriesResponse);
   // GetPathInfo is a path at a revision: what it is, without its content.
   rpc GetPathInfo(GetPathInfoRequest) returns (GetPathInfoResponse);
+  // Grep searches the files at a revision (git grep, M6.R1), streaming matches in path
+  // order. Binary files are skipped. It stops at max_matches or after 10 seconds, and says
+  // so in truncated.
+  rpc Grep(GrepRequest) returns (stream GrepResponse);
+  // CheckAttributes reads .gitattributes at a revision for many paths at once (git
+  // check-attr --source, M6.R1): linguist overrides, LFS, -diff and the like.
+  rpc CheckAttributes(CheckAttributesRequest) returns (CheckAttributesResponse);
 }
 
 service BlobService {
@@ -123,4 +130,60 @@ message Blob {
   BlobInfo info = 2;
   bytes data = 3;
   bool truncated = 4;
+}
+
+message GrepRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  // pattern is a POSIX extended regular expression, or a fixed string with fixed_strings.
+  bytes pattern = 3;
+  bool fixed_strings = 4;
+  bool ignore_case = 5;
+  // paths limit the search to these paths and what is under them.
+  repeated bytes paths = 6;
+  // max_matches caps the matches; 0 means 1000, at most 10000.
+  int32 max_matches = 7;
+}
+
+message GrepResponse {
+  // header is on the first message only.
+  ResponseHeader header = 1;
+  string commit_id = 2;
+  repeated GrepMatch matches = 3;
+  // truncated, on the last message, says the search stopped at max_matches or its time cap.
+  bool truncated = 4;
+}
+
+message GrepMatch {
+  bytes path = 1;
+  // line_number and column count from 1; column is the first match's, in bytes.
+  int32 line_number = 2;
+  int32 column = 3;
+  // line is the matching line without its newline, cut at 1024 bytes (line_truncated).
+  bytes line = 4;
+  bool line_truncated = 5;
+}
+
+message CheckAttributesRequest {
+  ReadHeader header = 1;
+  string revision = 2;
+  // paths: at most 1000.
+  repeated bytes paths = 3;
+  // attributes to read, at most 100; empty means every attribute set on each path.
+  repeated string attributes = 4;
+}
+
+message CheckAttributesResponse {
+  ResponseHeader header = 1;
+  string commit_id = 2;
+  // attributes lists, path by path in request order, each attribute that applies. Named
+  // attributes that don't apply to a path (git's "unspecified") are left out.
+  repeated PathAttribute attributes = 3;
+}
+
+message PathAttribute {
+  bytes path = 1;
+  string name = 2;
+  // value is "set", "unset" or the attribute's value.
+  string value = 3;
 }

@@ -48,6 +48,8 @@ type fixture struct {
 	ids  map[string]string // commit ids by label
 	// scratchDir is the server's ScratchDir.
 	scratchDir string
+	// bare, when set, is served instead of work's .git: a bare repo, as a replica is.
+	bare string
 }
 
 // clientGit is git as a client, for building the fixture.
@@ -127,7 +129,11 @@ func (f *fixture) serve() {
 	if err != nil {
 		t.Skip("git too old for the node:", err)
 	}
-	s, err := New(Config{Repos: &fakeRepos{dir: filepath.Join(work, ".git"), gen: 5}, Git: runner, ArchiveDir: t.TempDir(),
+	dir := filepath.Join(work, ".git")
+	if f.bare != "" {
+		dir = f.bare
+	}
+	s, err := New(Config{Repos: &fakeRepos{dir: dir, gen: 5}, Git: runner, ArchiveDir: t.TempDir(),
 		ScratchDir: f.scratchDir})
 	if err != nil {
 		t.Fatal(err)

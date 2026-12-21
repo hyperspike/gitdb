@@ -3,6 +3,7 @@
 package testcluster
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"os"
@@ -150,6 +151,23 @@ func TestPublicAPIReads(t *testing.T) {
 	am, err := commits.ListAncestryMerges(ctx, &gitv1.ListAncestryMergesRequest{Header: byPath("acme/api", now), Commit: first})
 	if err != nil || !am.GetMerged() || len(am.GetMerges()) != 0 {
 		t.Fatalf("ListAncestryMerges = %v, %v", am, err)
+	}
+	// And the other reads (M6.R1).
+	gs, err := trees.Grep(ctx, &gitv1.GrepRequest{Header: byPath("acme/api", now), Revision: "main", Pattern: []byte("package")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gm, err := gs.Recv()
+	if err != nil || len(gm.GetMatches()) != 1 || string(gm.GetMatches()[0].GetPath()) != "src/main.go" {
+		t.Fatalf("Grep = %v, %v", gm, err)
+	}
+	bs, err := gitv1.NewArchiveServiceClient(conn).GetBundle(ctx, &gitv1.GetBundleRequest{Header: byPath("acme/api", now)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm, err := bs.Recv()
+	if err != nil || len(bm.GetRefs()) != 1 || bm.GetRefs()[0].GetTarget() != second || !bytes.HasPrefix(bm.GetData(), []byte("# v2 git bundle\n")) {
+		t.Fatalf("GetBundle = refs %v, %v", bm.GetRefs(), err)
 	}
 
 	// Reads move past dead replicas before answering.

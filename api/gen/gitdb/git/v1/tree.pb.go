@@ -860,6 +860,442 @@ func (x *Blob) GetTruncated() bool {
 	return false
 }
 
+type GrepRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Header   *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Revision string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// pattern is a POSIX extended regular expression, or a fixed string with fixed_strings.
+	Pattern      []byte `protobuf:"bytes,3,opt,name=pattern,proto3" json:"pattern,omitempty"`
+	FixedStrings bool   `protobuf:"varint,4,opt,name=fixed_strings,json=fixedStrings,proto3" json:"fixed_strings,omitempty"`
+	IgnoreCase   bool   `protobuf:"varint,5,opt,name=ignore_case,json=ignoreCase,proto3" json:"ignore_case,omitempty"`
+	// paths limit the search to these paths and what is under them.
+	Paths [][]byte `protobuf:"bytes,6,rep,name=paths,proto3" json:"paths,omitempty"`
+	// max_matches caps the matches; 0 means 1000, at most 10000.
+	MaxMatches    int32 `protobuf:"varint,7,opt,name=max_matches,json=maxMatches,proto3" json:"max_matches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrepRequest) Reset() {
+	*x = GrepRequest{}
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrepRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrepRequest) ProtoMessage() {}
+
+func (x *GrepRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrepRequest.ProtoReflect.Descriptor instead.
+func (*GrepRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_tree_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *GrepRequest) GetHeader() *ReadHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *GrepRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *GrepRequest) GetPattern() []byte {
+	if x != nil {
+		return x.Pattern
+	}
+	return nil
+}
+
+func (x *GrepRequest) GetFixedStrings() bool {
+	if x != nil {
+		return x.FixedStrings
+	}
+	return false
+}
+
+func (x *GrepRequest) GetIgnoreCase() bool {
+	if x != nil {
+		return x.IgnoreCase
+	}
+	return false
+}
+
+func (x *GrepRequest) GetPaths() [][]byte {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *GrepRequest) GetMaxMatches() int32 {
+	if x != nil {
+		return x.MaxMatches
+	}
+	return 0
+}
+
+type GrepResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// header is on the first message only.
+	Header   *ResponseHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	CommitId string          `protobuf:"bytes,2,opt,name=commit_id,json=commitId,proto3" json:"commit_id,omitempty"`
+	Matches  []*GrepMatch    `protobuf:"bytes,3,rep,name=matches,proto3" json:"matches,omitempty"`
+	// truncated, on the last message, says the search stopped at max_matches or its time cap.
+	Truncated     bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrepResponse) Reset() {
+	*x = GrepResponse{}
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrepResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrepResponse) ProtoMessage() {}
+
+func (x *GrepResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrepResponse.ProtoReflect.Descriptor instead.
+func (*GrepResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_tree_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *GrepResponse) GetHeader() *ResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *GrepResponse) GetCommitId() string {
+	if x != nil {
+		return x.CommitId
+	}
+	return ""
+}
+
+func (x *GrepResponse) GetMatches() []*GrepMatch {
+	if x != nil {
+		return x.Matches
+	}
+	return nil
+}
+
+func (x *GrepResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type GrepMatch struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  []byte                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// line_number and column count from 1; column is the first match's, in bytes.
+	LineNumber int32 `protobuf:"varint,2,opt,name=line_number,json=lineNumber,proto3" json:"line_number,omitempty"`
+	Column     int32 `protobuf:"varint,3,opt,name=column,proto3" json:"column,omitempty"`
+	// line is the matching line without its newline, cut at 1024 bytes (line_truncated).
+	Line          []byte `protobuf:"bytes,4,opt,name=line,proto3" json:"line,omitempty"`
+	LineTruncated bool   `protobuf:"varint,5,opt,name=line_truncated,json=lineTruncated,proto3" json:"line_truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrepMatch) Reset() {
+	*x = GrepMatch{}
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrepMatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrepMatch) ProtoMessage() {}
+
+func (x *GrepMatch) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrepMatch.ProtoReflect.Descriptor instead.
+func (*GrepMatch) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_tree_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *GrepMatch) GetPath() []byte {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
+func (x *GrepMatch) GetLineNumber() int32 {
+	if x != nil {
+		return x.LineNumber
+	}
+	return 0
+}
+
+func (x *GrepMatch) GetColumn() int32 {
+	if x != nil {
+		return x.Column
+	}
+	return 0
+}
+
+func (x *GrepMatch) GetLine() []byte {
+	if x != nil {
+		return x.Line
+	}
+	return nil
+}
+
+func (x *GrepMatch) GetLineTruncated() bool {
+	if x != nil {
+		return x.LineTruncated
+	}
+	return false
+}
+
+type CheckAttributesRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Header   *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Revision string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// paths: at most 1000.
+	Paths [][]byte `protobuf:"bytes,3,rep,name=paths,proto3" json:"paths,omitempty"`
+	// attributes to read, at most 100; empty means every attribute set on each path.
+	Attributes    []string `protobuf:"bytes,4,rep,name=attributes,proto3" json:"attributes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckAttributesRequest) Reset() {
+	*x = CheckAttributesRequest{}
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckAttributesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckAttributesRequest) ProtoMessage() {}
+
+func (x *CheckAttributesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckAttributesRequest.ProtoReflect.Descriptor instead.
+func (*CheckAttributesRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_tree_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *CheckAttributesRequest) GetHeader() *ReadHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *CheckAttributesRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *CheckAttributesRequest) GetPaths() [][]byte {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *CheckAttributesRequest) GetAttributes() []string {
+	if x != nil {
+		return x.Attributes
+	}
+	return nil
+}
+
+type CheckAttributesResponse struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Header   *ResponseHeader        `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	CommitId string                 `protobuf:"bytes,2,opt,name=commit_id,json=commitId,proto3" json:"commit_id,omitempty"`
+	// attributes lists, path by path in request order, each attribute that applies. Named
+	// attributes that don't apply to a path (git's "unspecified") are left out.
+	Attributes    []*PathAttribute `protobuf:"bytes,3,rep,name=attributes,proto3" json:"attributes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckAttributesResponse) Reset() {
+	*x = CheckAttributesResponse{}
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckAttributesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckAttributesResponse) ProtoMessage() {}
+
+func (x *CheckAttributesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckAttributesResponse.ProtoReflect.Descriptor instead.
+func (*CheckAttributesResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_tree_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CheckAttributesResponse) GetHeader() *ResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *CheckAttributesResponse) GetCommitId() string {
+	if x != nil {
+		return x.CommitId
+	}
+	return ""
+}
+
+func (x *CheckAttributesResponse) GetAttributes() []*PathAttribute {
+	if x != nil {
+		return x.Attributes
+	}
+	return nil
+}
+
+type PathAttribute struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  []byte                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// value is "set", "unset" or the attribute's value.
+	Value         string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PathAttribute) Reset() {
+	*x = PathAttribute{}
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PathAttribute) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PathAttribute) ProtoMessage() {}
+
+func (x *PathAttribute) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_tree_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PathAttribute.ProtoReflect.Descriptor instead.
+func (*PathAttribute) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_tree_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *PathAttribute) GetPath() []byte {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
+func (x *PathAttribute) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PathAttribute) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
 var File_gitdb_git_v1_tree_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_tree_proto_rawDesc = "" +
@@ -922,17 +1358,58 @@ const file_gitdb_git_v1_tree_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\fR\x04path\x12*\n" +
 	"\x04info\x18\x02 \x01(\v2\x16.gitdb.git.v1.BlobInfoR\x04info\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated*\x9e\x01\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"\xf2\x01\n" +
+	"\vGrepRequest\x120\n" +
+	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x18\n" +
+	"\apattern\x18\x03 \x01(\fR\apattern\x12#\n" +
+	"\rfixed_strings\x18\x04 \x01(\bR\ffixedStrings\x12\x1f\n" +
+	"\vignore_case\x18\x05 \x01(\bR\n" +
+	"ignoreCase\x12\x14\n" +
+	"\x05paths\x18\x06 \x03(\fR\x05paths\x12\x1f\n" +
+	"\vmax_matches\x18\a \x01(\x05R\n" +
+	"maxMatches\"\xb2\x01\n" +
+	"\fGrepResponse\x124\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x1b\n" +
+	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x121\n" +
+	"\amatches\x18\x03 \x03(\v2\x17.gitdb.git.v1.GrepMatchR\amatches\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"\x93\x01\n" +
+	"\tGrepMatch\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\fR\x04path\x12\x1f\n" +
+	"\vline_number\x18\x02 \x01(\x05R\n" +
+	"lineNumber\x12\x16\n" +
+	"\x06column\x18\x03 \x01(\x05R\x06column\x12\x12\n" +
+	"\x04line\x18\x04 \x01(\fR\x04line\x12%\n" +
+	"\x0eline_truncated\x18\x05 \x01(\bR\rlineTruncated\"\x9c\x01\n" +
+	"\x16CheckAttributesRequest\x120\n" +
+	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x14\n" +
+	"\x05paths\x18\x03 \x03(\fR\x05paths\x12\x1e\n" +
+	"\n" +
+	"attributes\x18\x04 \x03(\tR\n" +
+	"attributes\"\xa9\x01\n" +
+	"\x17CheckAttributesResponse\x124\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x12\x1b\n" +
+	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x12;\n" +
+	"\n" +
+	"attributes\x18\x03 \x03(\v2\x1b.gitdb.git.v1.PathAttributeR\n" +
+	"attributes\"M\n" +
+	"\rPathAttribute\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\fR\x04path\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05value\x18\x03 \x01(\tR\x05value*\x9e\x01\n" +
 	"\tEntryMode\x12\x1a\n" +
 	"\x16ENTRY_MODE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fENTRY_MODE_FILE\x10\x01\x12\x19\n" +
 	"\x15ENTRY_MODE_EXECUTABLE\x10\x02\x12\x16\n" +
 	"\x12ENTRY_MODE_SYMLINK\x10\x03\x12\x13\n" +
 	"\x0fENTRY_MODE_TREE\x10\x04\x12\x18\n" +
-	"\x14ENTRY_MODE_SUBMODULE\x10\x052\xbe\x01\n" +
+	"\x14ENTRY_MODE_SUBMODULE\x10\x052\xdf\x02\n" +
 	"\vTreeService\x12[\n" +
 	"\x0eGetTreeEntries\x12#.gitdb.git.v1.GetTreeEntriesRequest\x1a$.gitdb.git.v1.GetTreeEntriesResponse\x12R\n" +
-	"\vGetPathInfo\x12 .gitdb.git.v1.GetPathInfoRequest\x1a!.gitdb.git.v1.GetPathInfoResponse2\xa2\x01\n" +
+	"\vGetPathInfo\x12 .gitdb.git.v1.GetPathInfoRequest\x1a!.gitdb.git.v1.GetPathInfoResponse\x12?\n" +
+	"\x04Grep\x12\x19.gitdb.git.v1.GrepRequest\x1a\x1a.gitdb.git.v1.GrepResponse0\x01\x12^\n" +
+	"\x0fCheckAttributes\x12$.gitdb.git.v1.CheckAttributesRequest\x1a%.gitdb.git.v1.CheckAttributesResponse2\xa2\x01\n" +
 	"\vBlobService\x12H\n" +
 	"\aGetBlob\x12\x1c.gitdb.git.v1.GetBlobRequest\x1a\x1d.gitdb.git.v1.GetBlobResponse0\x01\x12I\n" +
 	"\bGetBlobs\x12\x1d.gitdb.git.v1.GetBlobsRequest\x1a\x1e.gitdb.git.v1.GetBlobsResponseB\xa7\x01\n" +
@@ -951,56 +1428,72 @@ func file_gitdb_git_v1_tree_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_git_v1_tree_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gitdb_git_v1_tree_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_gitdb_git_v1_tree_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_gitdb_git_v1_tree_proto_goTypes = []any{
-	(EntryMode)(0),                 // 0: gitdb.git.v1.EntryMode
-	(*TreeEntry)(nil),              // 1: gitdb.git.v1.TreeEntry
-	(*GetTreeEntriesRequest)(nil),  // 2: gitdb.git.v1.GetTreeEntriesRequest
-	(*GetTreeEntriesResponse)(nil), // 3: gitdb.git.v1.GetTreeEntriesResponse
-	(*GetPathInfoRequest)(nil),     // 4: gitdb.git.v1.GetPathInfoRequest
-	(*GetPathInfoResponse)(nil),    // 5: gitdb.git.v1.GetPathInfoResponse
-	(*GetBlobRequest)(nil),         // 6: gitdb.git.v1.GetBlobRequest
-	(*GetBlobResponse)(nil),        // 7: gitdb.git.v1.GetBlobResponse
-	(*BlobInfo)(nil),               // 8: gitdb.git.v1.BlobInfo
-	(*GetBlobsRequest)(nil),        // 9: gitdb.git.v1.GetBlobsRequest
-	(*GetBlobsResponse)(nil),       // 10: gitdb.git.v1.GetBlobsResponse
-	(*Blob)(nil),                   // 11: gitdb.git.v1.Blob
-	(ObjectType)(0),                // 12: gitdb.git.v1.ObjectType
-	(*ReadHeader)(nil),             // 13: gitdb.git.v1.ReadHeader
-	(*Page)(nil),                   // 14: gitdb.git.v1.Page
-	(*ResponseHeader)(nil),         // 15: gitdb.git.v1.ResponseHeader
+	(EntryMode)(0),                  // 0: gitdb.git.v1.EntryMode
+	(*TreeEntry)(nil),               // 1: gitdb.git.v1.TreeEntry
+	(*GetTreeEntriesRequest)(nil),   // 2: gitdb.git.v1.GetTreeEntriesRequest
+	(*GetTreeEntriesResponse)(nil),  // 3: gitdb.git.v1.GetTreeEntriesResponse
+	(*GetPathInfoRequest)(nil),      // 4: gitdb.git.v1.GetPathInfoRequest
+	(*GetPathInfoResponse)(nil),     // 5: gitdb.git.v1.GetPathInfoResponse
+	(*GetBlobRequest)(nil),          // 6: gitdb.git.v1.GetBlobRequest
+	(*GetBlobResponse)(nil),         // 7: gitdb.git.v1.GetBlobResponse
+	(*BlobInfo)(nil),                // 8: gitdb.git.v1.BlobInfo
+	(*GetBlobsRequest)(nil),         // 9: gitdb.git.v1.GetBlobsRequest
+	(*GetBlobsResponse)(nil),        // 10: gitdb.git.v1.GetBlobsResponse
+	(*Blob)(nil),                    // 11: gitdb.git.v1.Blob
+	(*GrepRequest)(nil),             // 12: gitdb.git.v1.GrepRequest
+	(*GrepResponse)(nil),            // 13: gitdb.git.v1.GrepResponse
+	(*GrepMatch)(nil),               // 14: gitdb.git.v1.GrepMatch
+	(*CheckAttributesRequest)(nil),  // 15: gitdb.git.v1.CheckAttributesRequest
+	(*CheckAttributesResponse)(nil), // 16: gitdb.git.v1.CheckAttributesResponse
+	(*PathAttribute)(nil),           // 17: gitdb.git.v1.PathAttribute
+	(ObjectType)(0),                 // 18: gitdb.git.v1.ObjectType
+	(*ReadHeader)(nil),              // 19: gitdb.git.v1.ReadHeader
+	(*Page)(nil),                    // 20: gitdb.git.v1.Page
+	(*ResponseHeader)(nil),          // 21: gitdb.git.v1.ResponseHeader
 }
 var file_gitdb_git_v1_tree_proto_depIdxs = []int32{
 	0,  // 0: gitdb.git.v1.TreeEntry.mode:type_name -> gitdb.git.v1.EntryMode
-	12, // 1: gitdb.git.v1.TreeEntry.type:type_name -> gitdb.git.v1.ObjectType
-	13, // 2: gitdb.git.v1.GetTreeEntriesRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	14, // 3: gitdb.git.v1.GetTreeEntriesRequest.page:type_name -> gitdb.git.v1.Page
-	15, // 4: gitdb.git.v1.GetTreeEntriesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	18, // 1: gitdb.git.v1.TreeEntry.type:type_name -> gitdb.git.v1.ObjectType
+	19, // 2: gitdb.git.v1.GetTreeEntriesRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	20, // 3: gitdb.git.v1.GetTreeEntriesRequest.page:type_name -> gitdb.git.v1.Page
+	21, // 4: gitdb.git.v1.GetTreeEntriesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	1,  // 5: gitdb.git.v1.GetTreeEntriesResponse.entries:type_name -> gitdb.git.v1.TreeEntry
-	13, // 6: gitdb.git.v1.GetPathInfoRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	15, // 7: gitdb.git.v1.GetPathInfoResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	19, // 6: gitdb.git.v1.GetPathInfoRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	21, // 7: gitdb.git.v1.GetPathInfoResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	1,  // 8: gitdb.git.v1.GetPathInfoResponse.entry:type_name -> gitdb.git.v1.TreeEntry
-	13, // 9: gitdb.git.v1.GetBlobRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	15, // 10: gitdb.git.v1.GetBlobResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	19, // 9: gitdb.git.v1.GetBlobRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	21, // 10: gitdb.git.v1.GetBlobResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	8,  // 11: gitdb.git.v1.GetBlobResponse.info:type_name -> gitdb.git.v1.BlobInfo
 	0,  // 12: gitdb.git.v1.BlobInfo.mode:type_name -> gitdb.git.v1.EntryMode
-	13, // 13: gitdb.git.v1.GetBlobsRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	15, // 14: gitdb.git.v1.GetBlobsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	19, // 13: gitdb.git.v1.GetBlobsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	21, // 14: gitdb.git.v1.GetBlobsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
 	11, // 15: gitdb.git.v1.GetBlobsResponse.blobs:type_name -> gitdb.git.v1.Blob
 	8,  // 16: gitdb.git.v1.Blob.info:type_name -> gitdb.git.v1.BlobInfo
-	2,  // 17: gitdb.git.v1.TreeService.GetTreeEntries:input_type -> gitdb.git.v1.GetTreeEntriesRequest
-	4,  // 18: gitdb.git.v1.TreeService.GetPathInfo:input_type -> gitdb.git.v1.GetPathInfoRequest
-	6,  // 19: gitdb.git.v1.BlobService.GetBlob:input_type -> gitdb.git.v1.GetBlobRequest
-	9,  // 20: gitdb.git.v1.BlobService.GetBlobs:input_type -> gitdb.git.v1.GetBlobsRequest
-	3,  // 21: gitdb.git.v1.TreeService.GetTreeEntries:output_type -> gitdb.git.v1.GetTreeEntriesResponse
-	5,  // 22: gitdb.git.v1.TreeService.GetPathInfo:output_type -> gitdb.git.v1.GetPathInfoResponse
-	7,  // 23: gitdb.git.v1.BlobService.GetBlob:output_type -> gitdb.git.v1.GetBlobResponse
-	10, // 24: gitdb.git.v1.BlobService.GetBlobs:output_type -> gitdb.git.v1.GetBlobsResponse
-	21, // [21:25] is the sub-list for method output_type
-	17, // [17:21] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	19, // 17: gitdb.git.v1.GrepRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	21, // 18: gitdb.git.v1.GrepResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	14, // 19: gitdb.git.v1.GrepResponse.matches:type_name -> gitdb.git.v1.GrepMatch
+	19, // 20: gitdb.git.v1.CheckAttributesRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	21, // 21: gitdb.git.v1.CheckAttributesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	17, // 22: gitdb.git.v1.CheckAttributesResponse.attributes:type_name -> gitdb.git.v1.PathAttribute
+	2,  // 23: gitdb.git.v1.TreeService.GetTreeEntries:input_type -> gitdb.git.v1.GetTreeEntriesRequest
+	4,  // 24: gitdb.git.v1.TreeService.GetPathInfo:input_type -> gitdb.git.v1.GetPathInfoRequest
+	12, // 25: gitdb.git.v1.TreeService.Grep:input_type -> gitdb.git.v1.GrepRequest
+	15, // 26: gitdb.git.v1.TreeService.CheckAttributes:input_type -> gitdb.git.v1.CheckAttributesRequest
+	6,  // 27: gitdb.git.v1.BlobService.GetBlob:input_type -> gitdb.git.v1.GetBlobRequest
+	9,  // 28: gitdb.git.v1.BlobService.GetBlobs:input_type -> gitdb.git.v1.GetBlobsRequest
+	3,  // 29: gitdb.git.v1.TreeService.GetTreeEntries:output_type -> gitdb.git.v1.GetTreeEntriesResponse
+	5,  // 30: gitdb.git.v1.TreeService.GetPathInfo:output_type -> gitdb.git.v1.GetPathInfoResponse
+	13, // 31: gitdb.git.v1.TreeService.Grep:output_type -> gitdb.git.v1.GrepResponse
+	16, // 32: gitdb.git.v1.TreeService.CheckAttributes:output_type -> gitdb.git.v1.CheckAttributesResponse
+	7,  // 33: gitdb.git.v1.BlobService.GetBlob:output_type -> gitdb.git.v1.GetBlobResponse
+	10, // 34: gitdb.git.v1.BlobService.GetBlobs:output_type -> gitdb.git.v1.GetBlobsResponse
+	29, // [29:35] is the sub-list for method output_type
+	23, // [23:29] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_tree_proto_init() }
@@ -1015,7 +1508,7 @@ func file_gitdb_git_v1_tree_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_tree_proto_rawDesc), len(file_gitdb_git_v1_tree_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   11,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

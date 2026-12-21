@@ -19,8 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TreeService_GetTreeEntries_FullMethodName = "/gitdb.git.v1.TreeService/GetTreeEntries"
-	TreeService_GetPathInfo_FullMethodName    = "/gitdb.git.v1.TreeService/GetPathInfo"
+	TreeService_GetTreeEntries_FullMethodName  = "/gitdb.git.v1.TreeService/GetTreeEntries"
+	TreeService_GetPathInfo_FullMethodName     = "/gitdb.git.v1.TreeService/GetPathInfo"
+	TreeService_Grep_FullMethodName            = "/gitdb.git.v1.TreeService/Grep"
+	TreeService_CheckAttributes_FullMethodName = "/gitdb.git.v1.TreeService/CheckAttributes"
 )
 
 // TreeServiceClient is the client API for TreeService service.
@@ -34,6 +36,13 @@ type TreeServiceClient interface {
 	GetTreeEntries(ctx context.Context, in *GetTreeEntriesRequest, opts ...grpc.CallOption) (*GetTreeEntriesResponse, error)
 	// GetPathInfo is a path at a revision: what it is, without its content.
 	GetPathInfo(ctx context.Context, in *GetPathInfoRequest, opts ...grpc.CallOption) (*GetPathInfoResponse, error)
+	// Grep searches the files at a revision (git grep, M6.R1), streaming matches in path
+	// order. Binary files are skipped. It stops at max_matches or after 10 seconds, and says
+	// so in truncated.
+	Grep(ctx context.Context, in *GrepRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GrepResponse], error)
+	// CheckAttributes reads .gitattributes at a revision for many paths at once (git
+	// check-attr --source, M6.R1): linguist overrides, LFS, -diff and the like.
+	CheckAttributes(ctx context.Context, in *CheckAttributesRequest, opts ...grpc.CallOption) (*CheckAttributesResponse, error)
 }
 
 type treeServiceClient struct {
@@ -64,6 +73,35 @@ func (c *treeServiceClient) GetPathInfo(ctx context.Context, in *GetPathInfoRequ
 	return out, nil
 }
 
+func (c *treeServiceClient) Grep(ctx context.Context, in *GrepRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GrepResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &TreeService_ServiceDesc.Streams[0], TreeService_Grep_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GrepRequest, GrepResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type TreeService_GrepClient = grpc.ServerStreamingClient[GrepResponse]
+
+func (c *treeServiceClient) CheckAttributes(ctx context.Context, in *CheckAttributesRequest, opts ...grpc.CallOption) (*CheckAttributesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckAttributesResponse)
+	err := c.cc.Invoke(ctx, TreeService_CheckAttributes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TreeServiceServer is the server API for TreeService service.
 // All implementations must embed UnimplementedTreeServiceServer
 // for forward compatibility.
@@ -75,6 +113,13 @@ type TreeServiceServer interface {
 	GetTreeEntries(context.Context, *GetTreeEntriesRequest) (*GetTreeEntriesResponse, error)
 	// GetPathInfo is a path at a revision: what it is, without its content.
 	GetPathInfo(context.Context, *GetPathInfoRequest) (*GetPathInfoResponse, error)
+	// Grep searches the files at a revision (git grep, M6.R1), streaming matches in path
+	// order. Binary files are skipped. It stops at max_matches or after 10 seconds, and says
+	// so in truncated.
+	Grep(*GrepRequest, grpc.ServerStreamingServer[GrepResponse]) error
+	// CheckAttributes reads .gitattributes at a revision for many paths at once (git
+	// check-attr --source, M6.R1): linguist overrides, LFS, -diff and the like.
+	CheckAttributes(context.Context, *CheckAttributesRequest) (*CheckAttributesResponse, error)
 	mustEmbedUnimplementedTreeServiceServer()
 }
 
@@ -90,6 +135,12 @@ func (UnimplementedTreeServiceServer) GetTreeEntries(context.Context, *GetTreeEn
 }
 func (UnimplementedTreeServiceServer) GetPathInfo(context.Context, *GetPathInfoRequest) (*GetPathInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPathInfo not implemented")
+}
+func (UnimplementedTreeServiceServer) Grep(*GrepRequest, grpc.ServerStreamingServer[GrepResponse]) error {
+	return status.Error(codes.Unimplemented, "method Grep not implemented")
+}
+func (UnimplementedTreeServiceServer) CheckAttributes(context.Context, *CheckAttributesRequest) (*CheckAttributesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckAttributes not implemented")
 }
 func (UnimplementedTreeServiceServer) mustEmbedUnimplementedTreeServiceServer() {}
 func (UnimplementedTreeServiceServer) testEmbeddedByValue()                     {}
@@ -148,6 +199,35 @@ func _TreeService_GetPathInfo_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TreeService_Grep_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GrepRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(TreeServiceServer).Grep(m, &grpc.GenericServerStream[GrepRequest, GrepResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type TreeService_GrepServer = grpc.ServerStreamingServer[GrepResponse]
+
+func _TreeService_CheckAttributes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckAttributesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TreeServiceServer).CheckAttributes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TreeService_CheckAttributes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TreeServiceServer).CheckAttributes(ctx, req.(*CheckAttributesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TreeService_ServiceDesc is the grpc.ServiceDesc for TreeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -163,8 +243,18 @@ var TreeService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "GetPathInfo",
 			Handler:    _TreeService_GetPathInfo_Handler,
 		},
+		{
+			MethodName: "CheckAttributes",
+			Handler:    _TreeService_CheckAttributes_Handler,
+		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Grep",
+			Handler:       _TreeService_Grep_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "gitdb/git/v1/tree.proto",
 }
 
