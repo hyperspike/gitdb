@@ -68,6 +68,19 @@ type HookRequest struct {
 	RepoPath        string   // "org/name", for custom hooks
 	Via             string   // "git" or "api" (M5.W1)
 	AuthMethod      string   // the pusher's: token, ssh_key, ssh_cert, oidc_session, federated
+	ActingFor       int64    // the user a service acted for (M5.A3), 0 when none
+	CredentialID    int64    // the pusher's credential, 0 when none
+	DeployKey       bool     // that credential is an SSH key scoped to repos
+	PullRequest     *PullRequest
+}
+
+// PullRequest is the forge pull request an API write merges (M6.H1), as the forge checked
+// it; nil on pushes.
+type PullRequest struct {
+	Number           int64  `json:"number"`
+	HeadOID          string `json:"head_oid,omitempty"`
+	BaseOID          string `json:"base_oid,omitempty"`
+	HeadRepositoryID int64  `json:"head_repository_id,omitempty"`
 }
 
 // HookResult is the hook runner's verdict. No rejections means every command passed.

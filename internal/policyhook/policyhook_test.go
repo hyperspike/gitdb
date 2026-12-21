@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -76,7 +77,9 @@ func TestCheckProtocol(t *testing.T) {
 		return []Rejection{{Ref: "refs/heads/main", Message: "no"}}, nil
 	}))
 	push := Push{RepoID: 7, RepoPath: "acme/api", Updates: []Update{{Ref: "refs/heads/main", New: "aa"}},
-		PushOptions: []string{"ci.skip"}, PusherID: 3, ObjectFormat: "sha1"}
+		PushOptions: []string{"ci.skip"}, PusherID: 3, ObjectFormat: "sha1", Via: "api", AuthMethod: "token",
+		ActingFor: 9, CredentialID: 11, DeployKey: true,
+		PullRequest: &PullRequest{Number: 7, HeadOID: "aa", BaseOID: "bb", HeadRepositoryID: 4}}
 	rej, err := c.Check(context.Background(), push, src)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +87,8 @@ func TestCheckProtocol(t *testing.T) {
 	if len(rej) != 1 || rej[0].Ref != "refs/heads/main" || rej[0].Message != "no" {
 		t.Fatalf("rejections %+v", rej)
 	}
-	if seen.RepoPath != "acme/api" || seen.PusherID != 3 || len(seen.Updates) != 1 || seen.PushOptions[0] != "ci.skip" {
-		t.Fatalf("hook saw %+v", seen)
+	if !reflect.DeepEqual(seen, push) { // every field crosses: one the server drops fails here
+		t.Fatalf("hook saw %+v (pull request %+v), sent %+v", seen, seen.PullRequest, push)
 	}
 }
 

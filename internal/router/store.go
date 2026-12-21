@@ -73,6 +73,8 @@ type CommitRequest struct {
 	// Via is "git" (the default) or "api"; IdempotencyKey is an API write's key.
 	Via            string
 	IdempotencyKey string
+	// PullRequest is recorded in ref_log.pull_request (M6.H1).
+	PullRequest *transport.PullRequest
 	// Authorized: the AuthzProvider re-checked access just now (M5.A1), so PostgreSQL's
 	// grants, which the forge doesn't keep, aren't consulted.
 	Authorized bool

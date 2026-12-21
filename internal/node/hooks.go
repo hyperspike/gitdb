@@ -109,7 +109,8 @@ func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transpo
 		via = "git"
 	}
 	push := policyhook.Push{RepoID: int64(req.Repo), RepoPath: req.RepoPath, PushOptions: req.PushOptions, PusherID: req.Pusher,
-		Via: via, AuthMethod: req.AuthMethod}
+		Via: via, AuthMethod: req.AuthMethod, ActingFor: req.ActingFor, CredentialID: req.CredentialID, DeployKey: req.DeployKey,
+		PullRequest: hookPullRequest(req.PullRequest)}
 	var tips []string
 	for _, c := range req.Commands {
 		if rejected[c.Name] {
@@ -286,4 +287,11 @@ func (s *scanSource) close() {
 	if s.or != nil {
 		_ = s.or.Close()
 	}
+}
+
+func hookPullRequest(pr *transport.PullRequest) *policyhook.PullRequest {
+	if pr == nil {
+		return nil
+	}
+	return &policyhook.PullRequest{Number: pr.Number, HeadOID: pr.HeadOID, BaseOID: pr.BaseOID, HeadRepositoryID: pr.HeadRepositoryID}
 }

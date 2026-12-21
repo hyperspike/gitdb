@@ -108,7 +108,11 @@ func (s *Server) Check(st grpc.BidiStreamingServer[hookv1.CheckRequest, hookv1.C
 		return errors.New("policyhook: the first message must be a push")
 	}
 	req := &Request{st: st, Push: Push{RepoID: p.GetRepoId(), RepoPath: p.GetRepoPath(), PushOptions: p.GetPushOptions(),
-		PusherID: p.GetPusherId(), ObjectFormat: p.GetObjectFormat(), Via: p.GetVia(), AuthMethod: p.GetAuthMethod()}}
+		PusherID: p.GetPusherId(), ObjectFormat: p.GetObjectFormat(), Via: p.GetVia(), AuthMethod: p.GetAuthMethod(),
+		ActingFor: p.GetActingForId(), CredentialID: p.GetCredentialId(), DeployKey: p.GetDeployKey()}}
+	if pr := p.GetPullRequest(); pr != nil {
+		req.PullRequest = &PullRequest{Number: pr.GetNumber(), HeadOID: pr.GetHeadOid(), BaseOID: pr.GetBaseOid(), HeadRepositoryID: pr.GetHeadRepositoryId()}
+	}
 	for _, u := range p.GetUpdates() {
 		req.Updates = append(req.Updates, Update{Ref: u.GetRefName(), Old: u.GetOldOid(), New: u.GetNewOid()})
 	}

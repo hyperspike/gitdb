@@ -359,10 +359,10 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 			key = &req.IdempotencyKey
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO ref_log (repo_id, org_id, generation, txid, updates, principal_id, credential_id, auth_method,
-				via, idempotency_key, acting_for_principal_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+				via, idempotency_key, acting_for_principal_id, pull_request)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 			int64(req.Repo.ID), req.Repo.Org, gen, uuidString(req.Tx), updates, req.Principal.ID, cred, req.Principal.Method,
-			via, key, actingFor(req.Principal)); err != nil {
+			via, key, actingFor(req.Principal), req.PullRequest); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE txns SET state = 'committed', commit_generation = $2, finished_at = now()

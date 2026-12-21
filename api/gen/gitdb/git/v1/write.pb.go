@@ -30,8 +30,12 @@ type WriteHeader struct {
 	// with that write's generation and already_applied set, instead of ABORTED. At most 128
 	// bytes.
 	IdempotencyKey string `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// pull_request says this write merges a forge pull request (M6.H1): PolicyHook gets it, and
+	// ref_log records it with the commit. Only a service acting for a user (gitdb-acting-for,
+	// with act_as) may set it; anyone else is PERMISSION_DENIED. SetHead ignores it.
+	PullRequest   *PullRequestMerge `protobuf:"bytes,3,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WriteHeader) Reset() {
@@ -78,6 +82,86 @@ func (x *WriteHeader) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *WriteHeader) GetPullRequest() *PullRequestMerge {
+	if x != nil {
+		return x.PullRequest
+	}
+	return nil
+}
+
+// PullRequestMerge is the forge's pull request a write merges, as the forge checked it.
+type PullRequestMerge struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// number is the pull request's number in the base repo; required.
+	Number int64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	// head_oid is the head commit the forge approved; empty when it doesn't say.
+	HeadOid string `protobuf:"bytes,2,opt,name=head_oid,json=headOid,proto3" json:"head_oid,omitempty"`
+	// base_oid is the base branch's target the forge checked against; empty when it doesn't say.
+	BaseOid string `protobuf:"bytes,3,opt,name=base_oid,json=baseOid,proto3" json:"base_oid,omitempty"`
+	// head_repository_id is the fork the head comes from; 0 for the base repo itself.
+	HeadRepositoryId int64 `protobuf:"varint,4,opt,name=head_repository_id,json=headRepositoryId,proto3" json:"head_repository_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *PullRequestMerge) Reset() {
+	*x = PullRequestMerge{}
+	mi := &file_gitdb_git_v1_write_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestMerge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestMerge) ProtoMessage() {}
+
+func (x *PullRequestMerge) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_write_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestMerge.ProtoReflect.Descriptor instead.
+func (*PullRequestMerge) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_write_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PullRequestMerge) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *PullRequestMerge) GetHeadOid() string {
+	if x != nil {
+		return x.HeadOid
+	}
+	return ""
+}
+
+func (x *PullRequestMerge) GetBaseOid() string {
+	if x != nil {
+		return x.BaseOid
+	}
+	return ""
+}
+
+func (x *PullRequestMerge) GetHeadRepositoryId() int64 {
+	if x != nil {
+		return x.HeadRepositoryId
+	}
+	return 0
+}
+
 // WriteResponseHeader is field 1 of every write response.
 type WriteResponseHeader struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
@@ -93,7 +177,7 @@ type WriteResponseHeader struct {
 
 func (x *WriteResponseHeader) Reset() {
 	*x = WriteResponseHeader{}
-	mi := &file_gitdb_git_v1_write_proto_msgTypes[1]
+	mi := &file_gitdb_git_v1_write_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -105,7 +189,7 @@ func (x *WriteResponseHeader) String() string {
 func (*WriteResponseHeader) ProtoMessage() {}
 
 func (x *WriteResponseHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_write_proto_msgTypes[1]
+	mi := &file_gitdb_git_v1_write_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -118,7 +202,7 @@ func (x *WriteResponseHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteResponseHeader.ProtoReflect.Descriptor instead.
 func (*WriteResponseHeader) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_write_proto_rawDescGZIP(), []int{1}
+	return file_gitdb_git_v1_write_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *WriteResponseHeader) GetRepositoryId() int64 {
@@ -164,7 +248,7 @@ type RefChange struct {
 
 func (x *RefChange) Reset() {
 	*x = RefChange{}
-	mi := &file_gitdb_git_v1_write_proto_msgTypes[2]
+	mi := &file_gitdb_git_v1_write_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -176,7 +260,7 @@ func (x *RefChange) String() string {
 func (*RefChange) ProtoMessage() {}
 
 func (x *RefChange) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_write_proto_msgTypes[2]
+	mi := &file_gitdb_git_v1_write_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -189,7 +273,7 @@ func (x *RefChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefChange.ProtoReflect.Descriptor instead.
 func (*RefChange) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_write_proto_rawDescGZIP(), []int{2}
+	return file_gitdb_git_v1_write_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *RefChange) GetName() string {
@@ -217,12 +301,18 @@ var File_gitdb_git_v1_write_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_write_proto_rawDesc = "" +
 	"\n" +
-	"\x18gitdb/git/v1/write.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\"p\n" +
+	"\x18gitdb/git/v1/write.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\"\xb3\x01\n" +
 	"\vWriteHeader\x128\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2\x18.gitdb.git.v1.RepositoryR\n" +
 	"repository\x12'\n" +
-	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"\xac\x01\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\x12A\n" +
+	"\fpull_request\x18\x03 \x01(\v2\x1e.gitdb.git.v1.PullRequestMergeR\vpullRequest\"\x8e\x01\n" +
+	"\x10PullRequestMerge\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x19\n" +
+	"\bhead_oid\x18\x02 \x01(\tR\aheadOid\x12\x19\n" +
+	"\bbase_oid\x18\x03 \x01(\tR\abaseOid\x12,\n" +
+	"\x12head_repository_id\x18\x04 \x01(\x03R\x10headRepositoryId\"\xac\x01\n" +
 	"\x13WriteResponseHeader\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\x03R\frepositoryId\x12\x1e\n" +
 	"\n" +
@@ -251,20 +341,22 @@ func file_gitdb_git_v1_write_proto_rawDescGZIP() []byte {
 	return file_gitdb_git_v1_write_proto_rawDescData
 }
 
-var file_gitdb_git_v1_write_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_gitdb_git_v1_write_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_gitdb_git_v1_write_proto_goTypes = []any{
 	(*WriteHeader)(nil),         // 0: gitdb.git.v1.WriteHeader
-	(*WriteResponseHeader)(nil), // 1: gitdb.git.v1.WriteResponseHeader
-	(*RefChange)(nil),           // 2: gitdb.git.v1.RefChange
-	(*Repository)(nil),          // 3: gitdb.git.v1.Repository
+	(*PullRequestMerge)(nil),    // 1: gitdb.git.v1.PullRequestMerge
+	(*WriteResponseHeader)(nil), // 2: gitdb.git.v1.WriteResponseHeader
+	(*RefChange)(nil),           // 3: gitdb.git.v1.RefChange
+	(*Repository)(nil),          // 4: gitdb.git.v1.Repository
 }
 var file_gitdb_git_v1_write_proto_depIdxs = []int32{
-	3, // 0: gitdb.git.v1.WriteHeader.repository:type_name -> gitdb.git.v1.Repository
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	4, // 0: gitdb.git.v1.WriteHeader.repository:type_name -> gitdb.git.v1.Repository
+	1, // 1: gitdb.git.v1.WriteHeader.pull_request:type_name -> gitdb.git.v1.PullRequestMerge
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_write_proto_init() }
@@ -279,7 +371,7 @@ func file_gitdb_git_v1_write_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_write_proto_rawDesc), len(file_gitdb_git_v1_write_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

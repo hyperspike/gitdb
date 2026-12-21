@@ -184,6 +184,7 @@ type RefLog struct {
 	Via                  string
 	IdempotencyKey       *string
 	ActingForPrincipalID *int64
+	PullRequest          []byte
 }
 
 type RefRule struct {

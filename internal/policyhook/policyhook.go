@@ -32,6 +32,18 @@ type Push struct {
 	ObjectFormat string
 	// Via is "git" or "api" (M5.W1); AuthMethod is how the pusher authenticated.
 	Via, AuthMethod string
+	// ActingFor is the user a service acted for (M5.A3); CredentialID and DeployKey the
+	// pusher's credential; PullRequest the forge pull request an API write merges (M6.H1).
+	ActingFor, CredentialID int64
+	DeployKey               bool
+	PullRequest             *PullRequest
+}
+
+// PullRequest is the forge pull request an API write merges.
+type PullRequest struct {
+	Number           int64
+	HeadOID, BaseOID string
+	HeadRepositoryID int64
 }
 
 // Update is one ref update, with hex object ids; Old is empty for a create, New for a delete.
@@ -105,7 +117,11 @@ func (c *Client) Check(ctx context.Context, push Push, src Source) ([]Rejection,
 		return nil, fmt.Errorf("policyhook: %w", err)
 	}
 	p := &hookv1.Push{RepoId: push.RepoID, RepoPath: push.RepoPath, PushOptions: push.PushOptions,
-		PusherId: push.PusherID, ObjectFormat: push.ObjectFormat, Via: push.Via, AuthMethod: push.AuthMethod}
+		PusherId: push.PusherID, ObjectFormat: push.ObjectFormat, Via: push.Via, AuthMethod: push.AuthMethod,
+		ActingForId: push.ActingFor, CredentialId: push.CredentialID, DeployKey: push.DeployKey}
+	if pr := push.PullRequest; pr != nil {
+		p.PullRequest = &hookv1.PullRequestMerge{Number: pr.Number, HeadOid: pr.HeadOID, BaseOid: pr.BaseOID, HeadRepositoryId: pr.HeadRepositoryID}
+	}
 	for _, u := range push.Updates {
 		p.Updates = append(p.Updates, &hookv1.RefUpdate{RefName: u.Ref, OldOid: u.Old, NewOid: u.New})
 	}

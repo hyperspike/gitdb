@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hyperspike/gitdb/internal/pktline"
+	"github.com/hyperspike/gitdb/internal/transport"
 )
 
 // receivePackCaps are the capabilities the router advertises for receive-pack (M1.R3).
@@ -75,6 +76,8 @@ type pushRequest struct {
 	// carry an idempotency key.
 	Via            string
 	IdempotencyKey string
+	// PullRequest is the forge pull request an API write merges (M6.H1).
+	PullRequest *transport.PullRequest
 }
 
 var errProtocol = errors.New("protocol error")

@@ -242,7 +242,18 @@ type Push struct {
 	Via string `protobuf:"bytes,7,opt,name=via,proto3" json:"via,omitempty"`
 	// auth_method is how the pusher authenticated: token, ssh_key, ssh_cert, oidc_session or
 	// federated.
-	AuthMethod    string `protobuf:"bytes,8,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
+	AuthMethod string `protobuf:"bytes,8,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
+	// acting_for_id is the user a service acted for on a public API write (M5.A3), 0 when none:
+	// the forge's service is pusher_id, the user who clicked merge is acting_for_id.
+	ActingForId int64 `protobuf:"varint,9,opt,name=acting_for_id,json=actingForId,proto3" json:"acting_for_id,omitempty"`
+	// credential_id is the credential the pusher used (a token or SSH key id), 0 for a session,
+	// certificate or federated token. deploy_key: it was an SSH key scoped to repos.
+	CredentialId int64 `protobuf:"varint,10,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	DeployKey    bool  `protobuf:"varint,11,opt,name=deploy_key,json=deployKey,proto3" json:"deploy_key,omitempty"`
+	// pull_request is set when the forge says this API write merges one of its pull requests
+	// (M6.H1). Only a service acting for a user can set it, so a hook may trust it as the
+	// forge's word. Pushes never carry it.
+	PullRequest   *PullRequestMerge `protobuf:"bytes,12,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -333,6 +344,107 @@ func (x *Push) GetAuthMethod() string {
 	return ""
 }
 
+func (x *Push) GetActingForId() int64 {
+	if x != nil {
+		return x.ActingForId
+	}
+	return 0
+}
+
+func (x *Push) GetCredentialId() int64 {
+	if x != nil {
+		return x.CredentialId
+	}
+	return 0
+}
+
+func (x *Push) GetDeployKey() bool {
+	if x != nil {
+		return x.DeployKey
+	}
+	return false
+}
+
+func (x *Push) GetPullRequest() *PullRequestMerge {
+	if x != nil {
+		return x.PullRequest
+	}
+	return nil
+}
+
+// PullRequestMerge is the forge pull request an API write merges.
+type PullRequestMerge struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// number is the pull request's number in the base repo.
+	Number int64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	// head_oid is the head commit the forge approved; empty when it didn't say.
+	HeadOid string `protobuf:"bytes,2,opt,name=head_oid,json=headOid,proto3" json:"head_oid,omitempty"`
+	// base_oid is the base branch's target the forge checked against; empty when it didn't say.
+	BaseOid string `protobuf:"bytes,3,opt,name=base_oid,json=baseOid,proto3" json:"base_oid,omitempty"`
+	// head_repository_id is the fork the head comes from; 0 for this repo.
+	HeadRepositoryId int64 `protobuf:"varint,4,opt,name=head_repository_id,json=headRepositoryId,proto3" json:"head_repository_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *PullRequestMerge) Reset() {
+	*x = PullRequestMerge{}
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestMerge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestMerge) ProtoMessage() {}
+
+func (x *PullRequestMerge) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestMerge.ProtoReflect.Descriptor instead.
+func (*PullRequestMerge) Descriptor() ([]byte, []int) {
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PullRequestMerge) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *PullRequestMerge) GetHeadOid() string {
+	if x != nil {
+		return x.HeadOid
+	}
+	return ""
+}
+
+func (x *PullRequestMerge) GetBaseOid() string {
+	if x != nil {
+		return x.BaseOid
+	}
+	return ""
+}
+
+func (x *PullRequestMerge) GetHeadRepositoryId() int64 {
+	if x != nil {
+		return x.HeadRepositoryId
+	}
+	return 0
+}
+
 // RefUpdate is one ref update; old_oid is empty for a create, new_oid for a delete.
 type RefUpdate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -345,7 +457,7 @@ type RefUpdate struct {
 
 func (x *RefUpdate) Reset() {
 	*x = RefUpdate{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[3]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -357,7 +469,7 @@ func (x *RefUpdate) String() string {
 func (*RefUpdate) ProtoMessage() {}
 
 func (x *RefUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[3]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -370,7 +482,7 @@ func (x *RefUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefUpdate.ProtoReflect.Descriptor instead.
 func (*RefUpdate) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{3}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RefUpdate) GetRefName() string {
@@ -408,7 +520,7 @@ type ReadObject struct {
 
 func (x *ReadObject) Reset() {
 	*x = ReadObject{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[4]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -420,7 +532,7 @@ func (x *ReadObject) String() string {
 func (*ReadObject) ProtoMessage() {}
 
 func (x *ReadObject) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[4]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -433,7 +545,7 @@ func (x *ReadObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadObject.ProtoReflect.Descriptor instead.
 func (*ReadObject) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{4}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ReadObject) GetOid() string {
@@ -467,7 +579,7 @@ type ObjectChunk struct {
 
 func (x *ObjectChunk) Reset() {
 	*x = ObjectChunk{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[5]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -479,7 +591,7 @@ func (x *ObjectChunk) String() string {
 func (*ObjectChunk) ProtoMessage() {}
 
 func (x *ObjectChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[5]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -492,7 +604,7 @@ func (x *ObjectChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObjectChunk.ProtoReflect.Descriptor instead.
 func (*ObjectChunk) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{5}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ObjectChunk) GetOid() string {
@@ -547,7 +659,7 @@ type ListNewObjects struct {
 
 func (x *ListNewObjects) Reset() {
 	*x = ListNewObjects{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[6]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +671,7 @@ func (x *ListNewObjects) String() string {
 func (*ListNewObjects) ProtoMessage() {}
 
 func (x *ListNewObjects) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[6]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +684,7 @@ func (x *ListNewObjects) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNewObjects.ProtoReflect.Descriptor instead.
 func (*ListNewObjects) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{6}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{7}
 }
 
 // NewObjects is a page of new objects.
@@ -586,7 +698,7 @@ type NewObjects struct {
 
 func (x *NewObjects) Reset() {
 	*x = NewObjects{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[7]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -598,7 +710,7 @@ func (x *NewObjects) String() string {
 func (*NewObjects) ProtoMessage() {}
 
 func (x *NewObjects) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[7]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -611,7 +723,7 @@ func (x *NewObjects) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewObjects.ProtoReflect.Descriptor instead.
 func (*NewObjects) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{7}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *NewObjects) GetObjects() []*NewObject {
@@ -642,7 +754,7 @@ type NewObject struct {
 
 func (x *NewObject) Reset() {
 	*x = NewObject{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[8]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -654,7 +766,7 @@ func (x *NewObject) String() string {
 func (*NewObject) ProtoMessage() {}
 
 func (x *NewObject) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[8]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -667,7 +779,7 @@ func (x *NewObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewObject.ProtoReflect.Descriptor instead.
 func (*NewObject) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{8}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *NewObject) GetOid() string {
@@ -708,7 +820,7 @@ type Verdict struct {
 
 func (x *Verdict) Reset() {
 	*x = Verdict{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[9]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -720,7 +832,7 @@ func (x *Verdict) String() string {
 func (*Verdict) ProtoMessage() {}
 
 func (x *Verdict) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[9]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -733,7 +845,7 @@ func (x *Verdict) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Verdict.ProtoReflect.Descriptor instead.
 func (*Verdict) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{9}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Verdict) GetRejections() []*Rejection {
@@ -755,7 +867,7 @@ type Rejection struct {
 
 func (x *Rejection) Reset() {
 	*x = Rejection{}
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[10]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -767,7 +879,7 @@ func (x *Rejection) String() string {
 func (*Rejection) ProtoMessage() {}
 
 func (x *Rejection) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[10]
+	mi := &file_gitdb_hook_v1_policy_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -780,7 +892,7 @@ func (x *Rejection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rejection.ProtoReflect.Descriptor instead.
 func (*Rejection) Descriptor() ([]byte, []int) {
-	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{10}
+	return file_gitdb_hook_v1_policy_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Rejection) GetRefName() string {
@@ -813,7 +925,7 @@ const file_gitdb_hook_v1_policy_proto_rawDesc = "" +
 	"readObject\x12I\n" +
 	"\x10list_new_objects\x18\x02 \x01(\v2\x1d.gitdb.hook.v1.ListNewObjectsH\x00R\x0elistNewObjects\x122\n" +
 	"\averdict\x18\x03 \x01(\v2\x16.gitdb.hook.v1.VerdictH\x00R\averdictB\x05\n" +
-	"\x03msg\"\x88\x02\n" +
+	"\x03msg\"\xb4\x03\n" +
 	"\x04Push\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1b\n" +
 	"\trepo_path\x18\x02 \x01(\tR\brepoPath\x122\n" +
@@ -823,7 +935,18 @@ const file_gitdb_hook_v1_policy_proto_rawDesc = "" +
 	"\robject_format\x18\x06 \x01(\tR\fobjectFormat\x12\x10\n" +
 	"\x03via\x18\a \x01(\tR\x03via\x12\x1f\n" +
 	"\vauth_method\x18\b \x01(\tR\n" +
-	"authMethod\"X\n" +
+	"authMethod\x12\"\n" +
+	"\racting_for_id\x18\t \x01(\x03R\vactingForId\x12#\n" +
+	"\rcredential_id\x18\n" +
+	" \x01(\x03R\fcredentialId\x12\x1d\n" +
+	"\n" +
+	"deploy_key\x18\v \x01(\bR\tdeployKey\x12B\n" +
+	"\fpull_request\x18\f \x01(\v2\x1f.gitdb.hook.v1.PullRequestMergeR\vpullRequest\"\x8e\x01\n" +
+	"\x10PullRequestMerge\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x19\n" +
+	"\bhead_oid\x18\x02 \x01(\tR\aheadOid\x12\x19\n" +
+	"\bbase_oid\x18\x03 \x01(\tR\abaseOid\x12,\n" +
+	"\x12head_repository_id\x18\x04 \x01(\x03R\x10headRepositoryId\"X\n" +
 	"\tRefUpdate\x12\x19\n" +
 	"\bref_name\x18\x01 \x01(\tR\arefName\x12\x17\n" +
 	"\aold_oid\x18\x02 \x01(\tR\x06oldOid\x12\x17\n" +
@@ -872,37 +995,39 @@ func file_gitdb_hook_v1_policy_proto_rawDescGZIP() []byte {
 	return file_gitdb_hook_v1_policy_proto_rawDescData
 }
 
-var file_gitdb_hook_v1_policy_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_gitdb_hook_v1_policy_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_gitdb_hook_v1_policy_proto_goTypes = []any{
-	(*CheckRequest)(nil),   // 0: gitdb.hook.v1.CheckRequest
-	(*CheckResponse)(nil),  // 1: gitdb.hook.v1.CheckResponse
-	(*Push)(nil),           // 2: gitdb.hook.v1.Push
-	(*RefUpdate)(nil),      // 3: gitdb.hook.v1.RefUpdate
-	(*ReadObject)(nil),     // 4: gitdb.hook.v1.ReadObject
-	(*ObjectChunk)(nil),    // 5: gitdb.hook.v1.ObjectChunk
-	(*ListNewObjects)(nil), // 6: gitdb.hook.v1.ListNewObjects
-	(*NewObjects)(nil),     // 7: gitdb.hook.v1.NewObjects
-	(*NewObject)(nil),      // 8: gitdb.hook.v1.NewObject
-	(*Verdict)(nil),        // 9: gitdb.hook.v1.Verdict
-	(*Rejection)(nil),      // 10: gitdb.hook.v1.Rejection
+	(*CheckRequest)(nil),     // 0: gitdb.hook.v1.CheckRequest
+	(*CheckResponse)(nil),    // 1: gitdb.hook.v1.CheckResponse
+	(*Push)(nil),             // 2: gitdb.hook.v1.Push
+	(*PullRequestMerge)(nil), // 3: gitdb.hook.v1.PullRequestMerge
+	(*RefUpdate)(nil),        // 4: gitdb.hook.v1.RefUpdate
+	(*ReadObject)(nil),       // 5: gitdb.hook.v1.ReadObject
+	(*ObjectChunk)(nil),      // 6: gitdb.hook.v1.ObjectChunk
+	(*ListNewObjects)(nil),   // 7: gitdb.hook.v1.ListNewObjects
+	(*NewObjects)(nil),       // 8: gitdb.hook.v1.NewObjects
+	(*NewObject)(nil),        // 9: gitdb.hook.v1.NewObject
+	(*Verdict)(nil),          // 10: gitdb.hook.v1.Verdict
+	(*Rejection)(nil),        // 11: gitdb.hook.v1.Rejection
 }
 var file_gitdb_hook_v1_policy_proto_depIdxs = []int32{
 	2,  // 0: gitdb.hook.v1.CheckRequest.push:type_name -> gitdb.hook.v1.Push
-	5,  // 1: gitdb.hook.v1.CheckRequest.object:type_name -> gitdb.hook.v1.ObjectChunk
-	7,  // 2: gitdb.hook.v1.CheckRequest.new_objects:type_name -> gitdb.hook.v1.NewObjects
-	4,  // 3: gitdb.hook.v1.CheckResponse.read_object:type_name -> gitdb.hook.v1.ReadObject
-	6,  // 4: gitdb.hook.v1.CheckResponse.list_new_objects:type_name -> gitdb.hook.v1.ListNewObjects
-	9,  // 5: gitdb.hook.v1.CheckResponse.verdict:type_name -> gitdb.hook.v1.Verdict
-	3,  // 6: gitdb.hook.v1.Push.updates:type_name -> gitdb.hook.v1.RefUpdate
-	8,  // 7: gitdb.hook.v1.NewObjects.objects:type_name -> gitdb.hook.v1.NewObject
-	10, // 8: gitdb.hook.v1.Verdict.rejections:type_name -> gitdb.hook.v1.Rejection
-	0,  // 9: gitdb.hook.v1.PolicyHookService.Check:input_type -> gitdb.hook.v1.CheckRequest
-	1,  // 10: gitdb.hook.v1.PolicyHookService.Check:output_type -> gitdb.hook.v1.CheckResponse
-	10, // [10:11] is the sub-list for method output_type
-	9,  // [9:10] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	6,  // 1: gitdb.hook.v1.CheckRequest.object:type_name -> gitdb.hook.v1.ObjectChunk
+	8,  // 2: gitdb.hook.v1.CheckRequest.new_objects:type_name -> gitdb.hook.v1.NewObjects
+	5,  // 3: gitdb.hook.v1.CheckResponse.read_object:type_name -> gitdb.hook.v1.ReadObject
+	7,  // 4: gitdb.hook.v1.CheckResponse.list_new_objects:type_name -> gitdb.hook.v1.ListNewObjects
+	10, // 5: gitdb.hook.v1.CheckResponse.verdict:type_name -> gitdb.hook.v1.Verdict
+	4,  // 6: gitdb.hook.v1.Push.updates:type_name -> gitdb.hook.v1.RefUpdate
+	3,  // 7: gitdb.hook.v1.Push.pull_request:type_name -> gitdb.hook.v1.PullRequestMerge
+	9,  // 8: gitdb.hook.v1.NewObjects.objects:type_name -> gitdb.hook.v1.NewObject
+	11, // 9: gitdb.hook.v1.Verdict.rejections:type_name -> gitdb.hook.v1.Rejection
+	0,  // 10: gitdb.hook.v1.PolicyHookService.Check:input_type -> gitdb.hook.v1.CheckRequest
+	1,  // 11: gitdb.hook.v1.PolicyHookService.Check:output_type -> gitdb.hook.v1.CheckResponse
+	11, // [11:12] is the sub-list for method output_type
+	10, // [10:11] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_hook_v1_policy_proto_init() }
@@ -926,7 +1051,7 @@ func file_gitdb_hook_v1_policy_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_hook_v1_policy_proto_rawDesc), len(file_gitdb_hook_v1_policy_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

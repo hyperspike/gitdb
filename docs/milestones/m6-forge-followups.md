@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21 · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -52,6 +52,12 @@ The phases are ordered by when Hagane needs each item. Phase 1 blocks S3. Phase 
 - New optional fields in `gitdb.hook.v1`'s check request, filled from new optional fields on `OperationService` requests (`MergeBranch`, `SpeculativeMerge` publish, `UpdateRefs`). Only callers with `act_as` may set them, so a user can't claim a PR merge.
 - Pushes leave them empty. A PolicyHook can then tell "merged through PR 12" from "pushed straight to main".
 - The context goes into `audit_log`, not `ref_log`, so the event stream's schema doesn't change.
+
+*As built (2026-12-21):*
+- **Where the context goes in.** `WriteHeader.pull_request` (`PullRequestMerge`: `number`, `head_oid`, `base_oid`, `head_repository_id`), so every write that goes through the push path carries it: `MergeBranch`, `SpeculativeMerge`, `CherryPick`, `Revert`, `CommitFiles`, `ResolveConflicts`, `CreateBranchFromCommit` and `UpdateRefs`. `SetHead` ignores it. The router refuses it with PERMISSION_DENIED unless the call acts for a user (`gitdb-acting-for`, which already needs `act_as`), so a user can't claim a PR merge, and the forge can't claim one without naming who merged. `number` is required; the oids, when given, must be hex object ids (INVALID_ARGUMENT).
+- **What PolicyHook sees.** `gitdb.hook.v1.Push` gains `acting_for_id`, `credential_id`, `deploy_key` and `pull_request`. The first three are on every check, pushes included: a deploy key is an SSH key scoped to repos. Pushes never carry `pull_request`. The node protocol's `RunHooksRequest` carries all four.
+- **Recorded in `ref_log`, not `audit_log`** (a change from the plan above). Migration 0037 adds `ref_log.pull_request jsonb`, written by the CAS in the commit's own transaction, so the record can't disagree with what landed. A separate `audit_log` row would have been a second write that could fail after the commit. The ref event stream doesn't return the column, so its schema is unchanged.
+- **Tests.** `TestPRMergeContext` (testcluster) runs a hook that lets `main` change only through a PR merge. The forge's merge of PR 7 for alice lands, and the hook saw the forge as pusher, alice as acting-for, the forge's credential and PR 7. The same merge without the context is refused with the hook's message, and so is a `git push` to `main`. A caller not acting for anyone, a missing number and a bad oid are refused before anything is computed. `ref_log` holds PR 7 on the merge's generation only. Over SSH, a key scoped to the repo arrives as a deploy key and a user's own key doesn't. `TestCheckProtocol` (policyhook) and `TestHookRequestRoundTrip` (transport) now compare whole structs across the wire. That caught the hook server dropping the new fields.
 
 #### M6.P1 Reads for pull requests
 

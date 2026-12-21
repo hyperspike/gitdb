@@ -181,11 +181,7 @@ func (s *controlServer) RunHooks(ctx context.Context, r *nodev1.RunHooksRequest)
 	if !ok {
 		return nil, badTxID()
 	}
-	res, err := s.h.RunHooks(ctx, transport.HookRequest{
-		Repo: transport.RepoID(r.GetRepoId()), Tx: tx, Commands: commandsFromPB(r.GetCommands()),
-		BlockForce: r.GetBlockForce(), ProtectionLevel: protectionFromPB(r.GetProtectionLevel()), KnownTips: r.GetKnownTips(),
-		PushOptions: r.GetPushOptions(), Pusher: r.GetPusher(), RepoPath: r.GetRepoPath(), Via: r.GetVia(), AuthMethod: r.GetAuthMethod(),
-	})
+	res, err := s.h.RunHooks(ctx, hookRequestFromPB(r, tx))
 	if err != nil {
 		return nil, toStatus(err)
 	}

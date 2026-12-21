@@ -57,6 +57,29 @@ message Push {
   // auth_method is how the pusher authenticated: token, ssh_key, ssh_cert, oidc_session or
   // federated.
   string auth_method = 8;
+  // acting_for_id is the user a service acted for on a public API write (M5.A3), 0 when none:
+  // the forge's service is pusher_id, the user who clicked merge is acting_for_id.
+  int64 acting_for_id = 9;
+  // credential_id is the credential the pusher used (a token or SSH key id), 0 for a session,
+  // certificate or federated token. deploy_key: it was an SSH key scoped to repos.
+  int64 credential_id = 10;
+  bool deploy_key = 11;
+  // pull_request is set when the forge says this API write merges one of its pull requests
+  // (M6.H1). Only a service acting for a user can set it, so a hook may trust it as the
+  // forge's word. Pushes never carry it.
+  PullRequestMerge pull_request = 12;
+}
+
+// PullRequestMerge is the forge pull request an API write merges.
+message PullRequestMerge {
+  // number is the pull request's number in the base repo.
+  int64 number = 1;
+  // head_oid is the head commit the forge approved; empty when it didn't say.
+  string head_oid = 2;
+  // base_oid is the base branch's target the forge checked against; empty when it didn't say.
+  string base_oid = 3;
+  // head_repository_id is the fork the head comes from; 0 for this repo.
+  int64 head_repository_id = 4;
 }
 
 // RefUpdate is one ref update; old_oid is empty for a create, new_oid for a delete.

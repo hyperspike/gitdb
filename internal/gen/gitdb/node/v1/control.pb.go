@@ -549,8 +549,15 @@ type RunHooksRequest struct {
 	// "org/name", for custom hooks.
 	RepoPath string `protobuf:"bytes,9,opt,name=repo_path,json=repoPath,proto3" json:"repo_path,omitempty"`
 	// "git" or "api" (M5.W1), and how the pusher authenticated, for custom hooks.
-	Via           string `protobuf:"bytes,10,opt,name=via,proto3" json:"via,omitempty"`
-	AuthMethod    string `protobuf:"bytes,11,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
+	Via        string `protobuf:"bytes,10,opt,name=via,proto3" json:"via,omitempty"`
+	AuthMethod string `protobuf:"bytes,11,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
+	// The user a service acted for (M5.A3), and the credential the pusher used, 0 when none;
+	// deploy_key when that was a repo-scoped SSH key (M6.H1).
+	ActingFor    int64 `protobuf:"varint,12,opt,name=acting_for,json=actingFor,proto3" json:"acting_for,omitempty"`
+	CredentialId int64 `protobuf:"varint,13,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	DeployKey    bool  `protobuf:"varint,14,opt,name=deploy_key,json=deployKey,proto3" json:"deploy_key,omitempty"`
+	// The forge pull request an API write merges (M6.H1); unset otherwise.
+	PullRequest   *PullRequestMerge `protobuf:"bytes,15,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -662,6 +669,103 @@ func (x *RunHooksRequest) GetAuthMethod() string {
 	return ""
 }
 
+func (x *RunHooksRequest) GetActingFor() int64 {
+	if x != nil {
+		return x.ActingFor
+	}
+	return 0
+}
+
+func (x *RunHooksRequest) GetCredentialId() int64 {
+	if x != nil {
+		return x.CredentialId
+	}
+	return 0
+}
+
+func (x *RunHooksRequest) GetDeployKey() bool {
+	if x != nil {
+		return x.DeployKey
+	}
+	return false
+}
+
+func (x *RunHooksRequest) GetPullRequest() *PullRequestMerge {
+	if x != nil {
+		return x.PullRequest
+	}
+	return nil
+}
+
+// PullRequestMerge mirrors gitdb.git.v1.PullRequestMerge.
+type PullRequestMerge struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Number           int64                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	HeadOid          string                 `protobuf:"bytes,2,opt,name=head_oid,json=headOid,proto3" json:"head_oid,omitempty"`
+	BaseOid          string                 `protobuf:"bytes,3,opt,name=base_oid,json=baseOid,proto3" json:"base_oid,omitempty"`
+	HeadRepositoryId int64                  `protobuf:"varint,4,opt,name=head_repository_id,json=headRepositoryId,proto3" json:"head_repository_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *PullRequestMerge) Reset() {
+	*x = PullRequestMerge{}
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestMerge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestMerge) ProtoMessage() {}
+
+func (x *PullRequestMerge) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestMerge.ProtoReflect.Descriptor instead.
+func (*PullRequestMerge) Descriptor() ([]byte, []int) {
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *PullRequestMerge) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *PullRequestMerge) GetHeadOid() string {
+	if x != nil {
+		return x.HeadOid
+	}
+	return ""
+}
+
+func (x *PullRequestMerge) GetBaseOid() string {
+	if x != nil {
+		return x.BaseOid
+	}
+	return ""
+}
+
+func (x *PullRequestMerge) GetHeadRepositoryId() int64 {
+	if x != nil {
+		return x.HeadRepositoryId
+	}
+	return 0
+}
+
 type RunHooksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty when every command passed. A rejection is final (design §5.1 step 5).
@@ -678,7 +782,7 @@ type RunHooksResponse struct {
 
 func (x *RunHooksResponse) Reset() {
 	*x = RunHooksResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[9]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -690,7 +794,7 @@ func (x *RunHooksResponse) String() string {
 func (*RunHooksResponse) ProtoMessage() {}
 
 func (x *RunHooksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[9]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -703,7 +807,7 @@ func (x *RunHooksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunHooksResponse.ProtoReflect.Descriptor instead.
 func (*RunHooksResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{9}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RunHooksResponse) GetRejections() []*HookRejection {
@@ -748,7 +852,7 @@ type HookRejection struct {
 
 func (x *HookRejection) Reset() {
 	*x = HookRejection{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[10]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -760,7 +864,7 @@ func (x *HookRejection) String() string {
 func (*HookRejection) ProtoMessage() {}
 
 func (x *HookRejection) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[10]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -773,7 +877,7 @@ func (x *HookRejection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HookRejection.ProtoReflect.Descriptor instead.
 func (*HookRejection) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{10}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *HookRejection) GetRefName() string {
@@ -817,7 +921,7 @@ type SecretFinding struct {
 
 func (x *SecretFinding) Reset() {
 	*x = SecretFinding{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[11]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -829,7 +933,7 @@ func (x *SecretFinding) String() string {
 func (*SecretFinding) ProtoMessage() {}
 
 func (x *SecretFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[11]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -842,7 +946,7 @@ func (x *SecretFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretFinding.ProtoReflect.Descriptor instead.
 func (*SecretFinding) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{11}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SecretFinding) GetRuleId() string {
@@ -918,7 +1022,7 @@ type ScanRepoRequest struct {
 
 func (x *ScanRepoRequest) Reset() {
 	*x = ScanRepoRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[12]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -930,7 +1034,7 @@ func (x *ScanRepoRequest) String() string {
 func (*ScanRepoRequest) ProtoMessage() {}
 
 func (x *ScanRepoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[12]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -943,7 +1047,7 @@ func (x *ScanRepoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanRepoRequest.ProtoReflect.Descriptor instead.
 func (*ScanRepoRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{12}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ScanRepoRequest) GetRepoId() int64 {
@@ -993,7 +1097,7 @@ type ScanRepoResponse struct {
 
 func (x *ScanRepoResponse) Reset() {
 	*x = ScanRepoResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[13]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1005,7 +1109,7 @@ func (x *ScanRepoResponse) String() string {
 func (*ScanRepoResponse) ProtoMessage() {}
 
 func (x *ScanRepoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[13]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1018,7 +1122,7 @@ func (x *ScanRepoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanRepoResponse.ProtoReflect.Descriptor instead.
 func (*ScanRepoResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{13}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ScanRepoResponse) GetFindings() []*SecretFinding {
@@ -1054,7 +1158,7 @@ type CreateRepoRequest struct {
 
 func (x *CreateRepoRequest) Reset() {
 	*x = CreateRepoRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[14]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1066,7 +1170,7 @@ func (x *CreateRepoRequest) String() string {
 func (*CreateRepoRequest) ProtoMessage() {}
 
 func (x *CreateRepoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[14]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1079,7 +1183,7 @@ func (x *CreateRepoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRepoRequest.ProtoReflect.Descriptor instead.
 func (*CreateRepoRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{14}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CreateRepoRequest) GetRepoId() int64 {
@@ -1112,7 +1216,7 @@ type CreateRepoResponse struct {
 
 func (x *CreateRepoResponse) Reset() {
 	*x = CreateRepoResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[15]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1124,7 +1228,7 @@ func (x *CreateRepoResponse) String() string {
 func (*CreateRepoResponse) ProtoMessage() {}
 
 func (x *CreateRepoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[15]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1137,7 +1241,7 @@ func (x *CreateRepoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRepoResponse.ProtoReflect.Descriptor instead.
 func (*CreateRepoResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{15}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CreateRepoResponse) GetAppliedGeneration() int64 {
@@ -1159,7 +1263,7 @@ type RunMaintenanceRequest struct {
 
 func (x *RunMaintenanceRequest) Reset() {
 	*x = RunMaintenanceRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[16]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1171,7 +1275,7 @@ func (x *RunMaintenanceRequest) String() string {
 func (*RunMaintenanceRequest) ProtoMessage() {}
 
 func (x *RunMaintenanceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[16]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1184,7 +1288,7 @@ func (x *RunMaintenanceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMaintenanceRequest.ProtoReflect.Descriptor instead.
 func (*RunMaintenanceRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{16}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RunMaintenanceRequest) GetRepoId() int64 {
@@ -1217,7 +1321,7 @@ type RunMaintenanceResponse struct {
 
 func (x *RunMaintenanceResponse) Reset() {
 	*x = RunMaintenanceResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[17]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1229,7 +1333,7 @@ func (x *RunMaintenanceResponse) String() string {
 func (*RunMaintenanceResponse) ProtoMessage() {}
 
 func (x *RunMaintenanceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[17]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1242,7 +1346,7 @@ func (x *RunMaintenanceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMaintenanceResponse.ProtoReflect.Descriptor instead.
 func (*RunMaintenanceResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{17}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RunMaintenanceResponse) GetAppliedGeneration() int64 {
@@ -1267,7 +1371,7 @@ type SyncPoolRequest struct {
 
 func (x *SyncPoolRequest) Reset() {
 	*x = SyncPoolRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[18]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1279,7 +1383,7 @@ func (x *SyncPoolRequest) String() string {
 func (*SyncPoolRequest) ProtoMessage() {}
 
 func (x *SyncPoolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[18]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1292,7 +1396,7 @@ func (x *SyncPoolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncPoolRequest.ProtoReflect.Descriptor instead.
 func (*SyncPoolRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{18}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SyncPoolRequest) GetPoolId() int64 {
@@ -1340,7 +1444,7 @@ type SyncPoolResponse struct {
 
 func (x *SyncPoolResponse) Reset() {
 	*x = SyncPoolResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[19]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1352,7 +1456,7 @@ func (x *SyncPoolResponse) String() string {
 func (*SyncPoolResponse) ProtoMessage() {}
 
 func (x *SyncPoolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[19]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1365,7 +1469,7 @@ func (x *SyncPoolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncPoolResponse.ProtoReflect.Descriptor instead.
 func (*SyncPoolResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{19}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SyncPoolResponse) GetSynced() int32 {
@@ -1384,7 +1488,7 @@ type LeavePoolRequest struct {
 
 func (x *LeavePoolRequest) Reset() {
 	*x = LeavePoolRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[20]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1396,7 +1500,7 @@ func (x *LeavePoolRequest) String() string {
 func (*LeavePoolRequest) ProtoMessage() {}
 
 func (x *LeavePoolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[20]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1409,7 +1513,7 @@ func (x *LeavePoolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeavePoolRequest.ProtoReflect.Descriptor instead.
 func (*LeavePoolRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{20}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LeavePoolRequest) GetRepoId() int64 {
@@ -1427,7 +1531,7 @@ type LeavePoolResponse struct {
 
 func (x *LeavePoolResponse) Reset() {
 	*x = LeavePoolResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[21]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1439,7 +1543,7 @@ func (x *LeavePoolResponse) String() string {
 func (*LeavePoolResponse) ProtoMessage() {}
 
 func (x *LeavePoolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[21]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1452,7 +1556,7 @@ func (x *LeavePoolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeavePoolResponse.ProtoReflect.Descriptor instead.
 func (*LeavePoolResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{21}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{22}
 }
 
 type DeleteRepoRequest struct {
@@ -1464,7 +1568,7 @@ type DeleteRepoRequest struct {
 
 func (x *DeleteRepoRequest) Reset() {
 	*x = DeleteRepoRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[22]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1476,7 +1580,7 @@ func (x *DeleteRepoRequest) String() string {
 func (*DeleteRepoRequest) ProtoMessage() {}
 
 func (x *DeleteRepoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[22]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1489,7 +1593,7 @@ func (x *DeleteRepoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRepoRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRepoRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{22}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *DeleteRepoRequest) GetRepoId() int64 {
@@ -1507,7 +1611,7 @@ type DeleteRepoResponse struct {
 
 func (x *DeleteRepoResponse) Reset() {
 	*x = DeleteRepoResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[23]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1623,7 @@ func (x *DeleteRepoResponse) String() string {
 func (*DeleteRepoResponse) ProtoMessage() {}
 
 func (x *DeleteRepoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[23]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1636,7 @@ func (x *DeleteRepoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRepoResponse.ProtoReflect.Descriptor instead.
 func (*DeleteRepoResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{23}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{24}
 }
 
 type DeletePoolRequest struct {
@@ -1544,7 +1648,7 @@ type DeletePoolRequest struct {
 
 func (x *DeletePoolRequest) Reset() {
 	*x = DeletePoolRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[24]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1556,7 +1660,7 @@ func (x *DeletePoolRequest) String() string {
 func (*DeletePoolRequest) ProtoMessage() {}
 
 func (x *DeletePoolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[24]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1569,7 +1673,7 @@ func (x *DeletePoolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePoolRequest.ProtoReflect.Descriptor instead.
 func (*DeletePoolRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{24}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *DeletePoolRequest) GetPoolId() int64 {
@@ -1587,7 +1691,7 @@ type DeletePoolResponse struct {
 
 func (x *DeletePoolResponse) Reset() {
 	*x = DeletePoolResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[25]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1599,7 +1703,7 @@ func (x *DeletePoolResponse) String() string {
 func (*DeletePoolResponse) ProtoMessage() {}
 
 func (x *DeletePoolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[25]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1612,7 +1716,7 @@ func (x *DeletePoolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePoolResponse.ProtoReflect.Descriptor instead.
 func (*DeletePoolResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{25}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{26}
 }
 
 type BackupRequest struct {
@@ -1634,7 +1738,7 @@ type BackupRequest struct {
 
 func (x *BackupRequest) Reset() {
 	*x = BackupRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[26]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1646,7 +1750,7 @@ func (x *BackupRequest) String() string {
 func (*BackupRequest) ProtoMessage() {}
 
 func (x *BackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[26]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1659,7 +1763,7 @@ func (x *BackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupRequest.ProtoReflect.Descriptor instead.
 func (*BackupRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{26}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *BackupRequest) GetRepoId() int64 {
@@ -1738,7 +1842,7 @@ type BackupResponse struct {
 
 func (x *BackupResponse) Reset() {
 	*x = BackupResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[27]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1750,7 +1854,7 @@ func (x *BackupResponse) String() string {
 func (*BackupResponse) ProtoMessage() {}
 
 func (x *BackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[27]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1763,7 +1867,7 @@ func (x *BackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupResponse.ProtoReflect.Descriptor instead.
 func (*BackupResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{27}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BackupResponse) GetKey() string {
@@ -1813,7 +1917,7 @@ type RestoreBundle struct {
 
 func (x *RestoreBundle) Reset() {
 	*x = RestoreBundle{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[28]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1825,7 +1929,7 @@ func (x *RestoreBundle) String() string {
 func (*RestoreBundle) ProtoMessage() {}
 
 func (x *RestoreBundle) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[28]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1838,7 +1942,7 @@ func (x *RestoreBundle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreBundle.ProtoReflect.Descriptor instead.
 func (*RestoreBundle) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{28}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RestoreBundle) GetUrl() string {
@@ -1878,7 +1982,7 @@ type RestoreRequest struct {
 
 func (x *RestoreRequest) Reset() {
 	*x = RestoreRequest{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[29]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1890,7 +1994,7 @@ func (x *RestoreRequest) String() string {
 func (*RestoreRequest) ProtoMessage() {}
 
 func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[29]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1903,7 +2007,7 @@ func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{29}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RestoreRequest) GetRepoId() int64 {
@@ -1958,7 +2062,7 @@ type BundleRef struct {
 
 func (x *BundleRef) Reset() {
 	*x = BundleRef{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[30]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1970,7 +2074,7 @@ func (x *BundleRef) String() string {
 func (*BundleRef) ProtoMessage() {}
 
 func (x *BundleRef) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[30]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1983,7 +2087,7 @@ func (x *BundleRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BundleRef.ProtoReflect.Descriptor instead.
 func (*BundleRef) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{30}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *BundleRef) GetName() string {
@@ -2009,7 +2113,7 @@ type RestoreResponse struct {
 
 func (x *RestoreResponse) Reset() {
 	*x = RestoreResponse{}
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[31]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2021,7 +2125,7 @@ func (x *RestoreResponse) String() string {
 func (*RestoreResponse) ProtoMessage() {}
 
 func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_node_v1_control_proto_msgTypes[31]
+	mi := &file_gitdb_node_v1_control_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2034,7 +2138,7 @@ func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreResponse.ProtoReflect.Descriptor instead.
 func (*RestoreResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{31}
+	return file_gitdb_node_v1_control_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RestoreResponse) GetRefs() []*BundleRef {
@@ -2071,7 +2175,7 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\x11target_generation\x18\x02 \x01(\x03R\x10targetGeneration\x12!\n" +
 	"\fsibling_hint\x18\x03 \x01(\tR\vsiblingHint\"=\n" +
 	"\fHealResponse\x12-\n" +
-	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\x8b\x03\n" +
+	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\xb2\x04\n" +
 	"\x0fRunHooksRequest\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x12\n" +
 	"\x04txid\x18\x02 \x01(\fR\x04txid\x125\n" +
@@ -2087,7 +2191,18 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\x03via\x18\n" +
 	" \x01(\tR\x03via\x12\x1f\n" +
 	"\vauth_method\x18\v \x01(\tR\n" +
-	"authMethod\"\xce\x01\n" +
+	"authMethod\x12\x1d\n" +
+	"\n" +
+	"acting_for\x18\f \x01(\x03R\tactingFor\x12#\n" +
+	"\rcredential_id\x18\r \x01(\x03R\fcredentialId\x12\x1d\n" +
+	"\n" +
+	"deploy_key\x18\x0e \x01(\bR\tdeployKey\x12B\n" +
+	"\fpull_request\x18\x0f \x01(\v2\x1f.gitdb.node.v1.PullRequestMergeR\vpullRequest\"\x8e\x01\n" +
+	"\x10PullRequestMerge\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x19\n" +
+	"\bhead_oid\x18\x02 \x01(\tR\aheadOid\x12\x19\n" +
+	"\bbase_oid\x18\x03 \x01(\tR\abaseOid\x12,\n" +
+	"\x12head_repository_id\x18\x04 \x01(\x03R\x10headRepositoryId\"\xce\x01\n" +
 	"\x10RunHooksResponse\x12<\n" +
 	"\n" +
 	"rejections\x18\x01 \x03(\v2\x1c.gitdb.node.v1.HookRejectionR\n" +
@@ -2232,7 +2347,7 @@ func file_gitdb_node_v1_control_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_node_v1_control_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_gitdb_node_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_gitdb_node_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_gitdb_node_v1_control_proto_goTypes = []any{
 	(ProtectionLevel)(0),           // 0: gitdb.node.v1.ProtectionLevel
 	(MaintenanceTask)(0),           // 1: gitdb.node.v1.MaintenanceTask
@@ -2245,81 +2360,83 @@ var file_gitdb_node_v1_control_proto_goTypes = []any{
 	(*HealRequest)(nil),            // 8: gitdb.node.v1.HealRequest
 	(*HealResponse)(nil),           // 9: gitdb.node.v1.HealResponse
 	(*RunHooksRequest)(nil),        // 10: gitdb.node.v1.RunHooksRequest
-	(*RunHooksResponse)(nil),       // 11: gitdb.node.v1.RunHooksResponse
-	(*HookRejection)(nil),          // 12: gitdb.node.v1.HookRejection
-	(*SecretFinding)(nil),          // 13: gitdb.node.v1.SecretFinding
-	(*ScanRepoRequest)(nil),        // 14: gitdb.node.v1.ScanRepoRequest
-	(*ScanRepoResponse)(nil),       // 15: gitdb.node.v1.ScanRepoResponse
-	(*CreateRepoRequest)(nil),      // 16: gitdb.node.v1.CreateRepoRequest
-	(*CreateRepoResponse)(nil),     // 17: gitdb.node.v1.CreateRepoResponse
-	(*RunMaintenanceRequest)(nil),  // 18: gitdb.node.v1.RunMaintenanceRequest
-	(*RunMaintenanceResponse)(nil), // 19: gitdb.node.v1.RunMaintenanceResponse
-	(*SyncPoolRequest)(nil),        // 20: gitdb.node.v1.SyncPoolRequest
-	(*SyncPoolResponse)(nil),       // 21: gitdb.node.v1.SyncPoolResponse
-	(*LeavePoolRequest)(nil),       // 22: gitdb.node.v1.LeavePoolRequest
-	(*LeavePoolResponse)(nil),      // 23: gitdb.node.v1.LeavePoolResponse
-	(*DeleteRepoRequest)(nil),      // 24: gitdb.node.v1.DeleteRepoRequest
-	(*DeleteRepoResponse)(nil),     // 25: gitdb.node.v1.DeleteRepoResponse
-	(*DeletePoolRequest)(nil),      // 26: gitdb.node.v1.DeletePoolRequest
-	(*DeletePoolResponse)(nil),     // 27: gitdb.node.v1.DeletePoolResponse
-	(*BackupRequest)(nil),          // 28: gitdb.node.v1.BackupRequest
-	(*BackupResponse)(nil),         // 29: gitdb.node.v1.BackupResponse
-	(*RestoreBundle)(nil),          // 30: gitdb.node.v1.RestoreBundle
-	(*RestoreRequest)(nil),         // 31: gitdb.node.v1.RestoreRequest
-	(*BundleRef)(nil),              // 32: gitdb.node.v1.BundleRef
-	(*RestoreResponse)(nil),        // 33: gitdb.node.v1.RestoreResponse
-	(TxnState)(0),                  // 34: gitdb.node.v1.TxnState
-	(*RefCommand)(nil),             // 35: gitdb.node.v1.RefCommand
-	(ObjectFormat)(0),              // 36: gitdb.node.v1.ObjectFormat
+	(*PullRequestMerge)(nil),       // 11: gitdb.node.v1.PullRequestMerge
+	(*RunHooksResponse)(nil),       // 12: gitdb.node.v1.RunHooksResponse
+	(*HookRejection)(nil),          // 13: gitdb.node.v1.HookRejection
+	(*SecretFinding)(nil),          // 14: gitdb.node.v1.SecretFinding
+	(*ScanRepoRequest)(nil),        // 15: gitdb.node.v1.ScanRepoRequest
+	(*ScanRepoResponse)(nil),       // 16: gitdb.node.v1.ScanRepoResponse
+	(*CreateRepoRequest)(nil),      // 17: gitdb.node.v1.CreateRepoRequest
+	(*CreateRepoResponse)(nil),     // 18: gitdb.node.v1.CreateRepoResponse
+	(*RunMaintenanceRequest)(nil),  // 19: gitdb.node.v1.RunMaintenanceRequest
+	(*RunMaintenanceResponse)(nil), // 20: gitdb.node.v1.RunMaintenanceResponse
+	(*SyncPoolRequest)(nil),        // 21: gitdb.node.v1.SyncPoolRequest
+	(*SyncPoolResponse)(nil),       // 22: gitdb.node.v1.SyncPoolResponse
+	(*LeavePoolRequest)(nil),       // 23: gitdb.node.v1.LeavePoolRequest
+	(*LeavePoolResponse)(nil),      // 24: gitdb.node.v1.LeavePoolResponse
+	(*DeleteRepoRequest)(nil),      // 25: gitdb.node.v1.DeleteRepoRequest
+	(*DeleteRepoResponse)(nil),     // 26: gitdb.node.v1.DeleteRepoResponse
+	(*DeletePoolRequest)(nil),      // 27: gitdb.node.v1.DeletePoolRequest
+	(*DeletePoolResponse)(nil),     // 28: gitdb.node.v1.DeletePoolResponse
+	(*BackupRequest)(nil),          // 29: gitdb.node.v1.BackupRequest
+	(*BackupResponse)(nil),         // 30: gitdb.node.v1.BackupResponse
+	(*RestoreBundle)(nil),          // 31: gitdb.node.v1.RestoreBundle
+	(*RestoreRequest)(nil),         // 32: gitdb.node.v1.RestoreRequest
+	(*BundleRef)(nil),              // 33: gitdb.node.v1.BundleRef
+	(*RestoreResponse)(nil),        // 34: gitdb.node.v1.RestoreResponse
+	(TxnState)(0),                  // 35: gitdb.node.v1.TxnState
+	(*RefCommand)(nil),             // 36: gitdb.node.v1.RefCommand
+	(ObjectFormat)(0),              // 37: gitdb.node.v1.ObjectFormat
 }
 var file_gitdb_node_v1_control_proto_depIdxs = []int32{
-	34, // 0: gitdb.node.v1.PromoteResponse.state:type_name -> gitdb.node.v1.TxnState
-	34, // 1: gitdb.node.v1.AbortResponse.state:type_name -> gitdb.node.v1.TxnState
-	35, // 2: gitdb.node.v1.RunHooksRequest.commands:type_name -> gitdb.node.v1.RefCommand
+	35, // 0: gitdb.node.v1.PromoteResponse.state:type_name -> gitdb.node.v1.TxnState
+	35, // 1: gitdb.node.v1.AbortResponse.state:type_name -> gitdb.node.v1.TxnState
+	36, // 2: gitdb.node.v1.RunHooksRequest.commands:type_name -> gitdb.node.v1.RefCommand
 	0,  // 3: gitdb.node.v1.RunHooksRequest.protection_level:type_name -> gitdb.node.v1.ProtectionLevel
-	12, // 4: gitdb.node.v1.RunHooksResponse.rejections:type_name -> gitdb.node.v1.HookRejection
-	13, // 5: gitdb.node.v1.RunHooksResponse.findings:type_name -> gitdb.node.v1.SecretFinding
-	13, // 6: gitdb.node.v1.ScanRepoResponse.findings:type_name -> gitdb.node.v1.SecretFinding
-	36, // 7: gitdb.node.v1.CreateRepoRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
-	1,  // 8: gitdb.node.v1.RunMaintenanceRequest.task:type_name -> gitdb.node.v1.MaintenanceTask
-	36, // 9: gitdb.node.v1.SyncPoolRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
-	36, // 10: gitdb.node.v1.BackupRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
-	36, // 11: gitdb.node.v1.RestoreRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
-	30, // 12: gitdb.node.v1.RestoreRequest.bundles:type_name -> gitdb.node.v1.RestoreBundle
-	32, // 13: gitdb.node.v1.RestoreResponse.refs:type_name -> gitdb.node.v1.BundleRef
-	2,  // 14: gitdb.node.v1.ControlService.Promote:input_type -> gitdb.node.v1.PromoteRequest
-	4,  // 15: gitdb.node.v1.ControlService.Abort:input_type -> gitdb.node.v1.AbortRequest
-	6,  // 16: gitdb.node.v1.ControlService.Apply:input_type -> gitdb.node.v1.ApplyRequest
-	8,  // 17: gitdb.node.v1.ControlService.Heal:input_type -> gitdb.node.v1.HealRequest
-	10, // 18: gitdb.node.v1.ControlService.RunHooks:input_type -> gitdb.node.v1.RunHooksRequest
-	16, // 19: gitdb.node.v1.ControlService.CreateRepo:input_type -> gitdb.node.v1.CreateRepoRequest
-	18, // 20: gitdb.node.v1.ControlService.RunMaintenance:input_type -> gitdb.node.v1.RunMaintenanceRequest
-	14, // 21: gitdb.node.v1.ControlService.ScanRepo:input_type -> gitdb.node.v1.ScanRepoRequest
-	20, // 22: gitdb.node.v1.ControlService.SyncPool:input_type -> gitdb.node.v1.SyncPoolRequest
-	22, // 23: gitdb.node.v1.ControlService.LeavePool:input_type -> gitdb.node.v1.LeavePoolRequest
-	24, // 24: gitdb.node.v1.ControlService.DeleteRepo:input_type -> gitdb.node.v1.DeleteRepoRequest
-	26, // 25: gitdb.node.v1.ControlService.DeletePool:input_type -> gitdb.node.v1.DeletePoolRequest
-	28, // 26: gitdb.node.v1.ControlService.Backup:input_type -> gitdb.node.v1.BackupRequest
-	31, // 27: gitdb.node.v1.ControlService.Restore:input_type -> gitdb.node.v1.RestoreRequest
-	3,  // 28: gitdb.node.v1.ControlService.Promote:output_type -> gitdb.node.v1.PromoteResponse
-	5,  // 29: gitdb.node.v1.ControlService.Abort:output_type -> gitdb.node.v1.AbortResponse
-	7,  // 30: gitdb.node.v1.ControlService.Apply:output_type -> gitdb.node.v1.ApplyResponse
-	9,  // 31: gitdb.node.v1.ControlService.Heal:output_type -> gitdb.node.v1.HealResponse
-	11, // 32: gitdb.node.v1.ControlService.RunHooks:output_type -> gitdb.node.v1.RunHooksResponse
-	17, // 33: gitdb.node.v1.ControlService.CreateRepo:output_type -> gitdb.node.v1.CreateRepoResponse
-	19, // 34: gitdb.node.v1.ControlService.RunMaintenance:output_type -> gitdb.node.v1.RunMaintenanceResponse
-	15, // 35: gitdb.node.v1.ControlService.ScanRepo:output_type -> gitdb.node.v1.ScanRepoResponse
-	21, // 36: gitdb.node.v1.ControlService.SyncPool:output_type -> gitdb.node.v1.SyncPoolResponse
-	23, // 37: gitdb.node.v1.ControlService.LeavePool:output_type -> gitdb.node.v1.LeavePoolResponse
-	25, // 38: gitdb.node.v1.ControlService.DeleteRepo:output_type -> gitdb.node.v1.DeleteRepoResponse
-	27, // 39: gitdb.node.v1.ControlService.DeletePool:output_type -> gitdb.node.v1.DeletePoolResponse
-	29, // 40: gitdb.node.v1.ControlService.Backup:output_type -> gitdb.node.v1.BackupResponse
-	33, // 41: gitdb.node.v1.ControlService.Restore:output_type -> gitdb.node.v1.RestoreResponse
-	28, // [28:42] is the sub-list for method output_type
-	14, // [14:28] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	11, // 4: gitdb.node.v1.RunHooksRequest.pull_request:type_name -> gitdb.node.v1.PullRequestMerge
+	13, // 5: gitdb.node.v1.RunHooksResponse.rejections:type_name -> gitdb.node.v1.HookRejection
+	14, // 6: gitdb.node.v1.RunHooksResponse.findings:type_name -> gitdb.node.v1.SecretFinding
+	14, // 7: gitdb.node.v1.ScanRepoResponse.findings:type_name -> gitdb.node.v1.SecretFinding
+	37, // 8: gitdb.node.v1.CreateRepoRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
+	1,  // 9: gitdb.node.v1.RunMaintenanceRequest.task:type_name -> gitdb.node.v1.MaintenanceTask
+	37, // 10: gitdb.node.v1.SyncPoolRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
+	37, // 11: gitdb.node.v1.BackupRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
+	37, // 12: gitdb.node.v1.RestoreRequest.object_format:type_name -> gitdb.node.v1.ObjectFormat
+	31, // 13: gitdb.node.v1.RestoreRequest.bundles:type_name -> gitdb.node.v1.RestoreBundle
+	33, // 14: gitdb.node.v1.RestoreResponse.refs:type_name -> gitdb.node.v1.BundleRef
+	2,  // 15: gitdb.node.v1.ControlService.Promote:input_type -> gitdb.node.v1.PromoteRequest
+	4,  // 16: gitdb.node.v1.ControlService.Abort:input_type -> gitdb.node.v1.AbortRequest
+	6,  // 17: gitdb.node.v1.ControlService.Apply:input_type -> gitdb.node.v1.ApplyRequest
+	8,  // 18: gitdb.node.v1.ControlService.Heal:input_type -> gitdb.node.v1.HealRequest
+	10, // 19: gitdb.node.v1.ControlService.RunHooks:input_type -> gitdb.node.v1.RunHooksRequest
+	17, // 20: gitdb.node.v1.ControlService.CreateRepo:input_type -> gitdb.node.v1.CreateRepoRequest
+	19, // 21: gitdb.node.v1.ControlService.RunMaintenance:input_type -> gitdb.node.v1.RunMaintenanceRequest
+	15, // 22: gitdb.node.v1.ControlService.ScanRepo:input_type -> gitdb.node.v1.ScanRepoRequest
+	21, // 23: gitdb.node.v1.ControlService.SyncPool:input_type -> gitdb.node.v1.SyncPoolRequest
+	23, // 24: gitdb.node.v1.ControlService.LeavePool:input_type -> gitdb.node.v1.LeavePoolRequest
+	25, // 25: gitdb.node.v1.ControlService.DeleteRepo:input_type -> gitdb.node.v1.DeleteRepoRequest
+	27, // 26: gitdb.node.v1.ControlService.DeletePool:input_type -> gitdb.node.v1.DeletePoolRequest
+	29, // 27: gitdb.node.v1.ControlService.Backup:input_type -> gitdb.node.v1.BackupRequest
+	32, // 28: gitdb.node.v1.ControlService.Restore:input_type -> gitdb.node.v1.RestoreRequest
+	3,  // 29: gitdb.node.v1.ControlService.Promote:output_type -> gitdb.node.v1.PromoteResponse
+	5,  // 30: gitdb.node.v1.ControlService.Abort:output_type -> gitdb.node.v1.AbortResponse
+	7,  // 31: gitdb.node.v1.ControlService.Apply:output_type -> gitdb.node.v1.ApplyResponse
+	9,  // 32: gitdb.node.v1.ControlService.Heal:output_type -> gitdb.node.v1.HealResponse
+	12, // 33: gitdb.node.v1.ControlService.RunHooks:output_type -> gitdb.node.v1.RunHooksResponse
+	18, // 34: gitdb.node.v1.ControlService.CreateRepo:output_type -> gitdb.node.v1.CreateRepoResponse
+	20, // 35: gitdb.node.v1.ControlService.RunMaintenance:output_type -> gitdb.node.v1.RunMaintenanceResponse
+	16, // 36: gitdb.node.v1.ControlService.ScanRepo:output_type -> gitdb.node.v1.ScanRepoResponse
+	22, // 37: gitdb.node.v1.ControlService.SyncPool:output_type -> gitdb.node.v1.SyncPoolResponse
+	24, // 38: gitdb.node.v1.ControlService.LeavePool:output_type -> gitdb.node.v1.LeavePoolResponse
+	26, // 39: gitdb.node.v1.ControlService.DeleteRepo:output_type -> gitdb.node.v1.DeleteRepoResponse
+	28, // 40: gitdb.node.v1.ControlService.DeletePool:output_type -> gitdb.node.v1.DeletePoolResponse
+	30, // 41: gitdb.node.v1.ControlService.Backup:output_type -> gitdb.node.v1.BackupResponse
+	34, // 42: gitdb.node.v1.ControlService.Restore:output_type -> gitdb.node.v1.RestoreResponse
+	29, // [29:43] is the sub-list for method output_type
+	15, // [15:29] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_node_v1_control_proto_init() }
@@ -2334,7 +2451,7 @@ func file_gitdb_node_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_node_v1_control_proto_rawDesc), len(file_gitdb_node_v1_control_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   32,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

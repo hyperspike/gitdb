@@ -123,6 +123,21 @@ message RunHooksRequest {
   // "git" or "api" (M5.W1), and how the pusher authenticated, for custom hooks.
   string via = 10;
   string auth_method = 11;
+  // The user a service acted for (M5.A3), and the credential the pusher used, 0 when none;
+  // deploy_key when that was a repo-scoped SSH key (M6.H1).
+  int64 acting_for = 12;
+  int64 credential_id = 13;
+  bool deploy_key = 14;
+  // The forge pull request an API write merges (M6.H1); unset otherwise.
+  PullRequestMerge pull_request = 15;
+}
+
+// PullRequestMerge mirrors gitdb.git.v1.PullRequestMerge.
+message PullRequestMerge {
+  int64 number = 1;
+  string head_oid = 2;
+  string base_oid = 3;
+  int64 head_repository_id = 4;
 }
 
 message RunHooksResponse {

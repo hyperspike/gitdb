@@ -102,7 +102,31 @@ func hookRequestToPB(r transport.HookRequest) *nodev1.RunHooksRequest {
 		RepoId: int64(r.Repo), Txid: r.Tx[:], Commands: commandsToPB(r.Commands),
 		BlockForce: r.BlockForce, ProtectionLevel: protectionToPB(r.ProtectionLevel), KnownTips: r.KnownTips,
 		PushOptions: r.PushOptions, Pusher: r.Pusher, RepoPath: r.RepoPath, Via: r.Via, AuthMethod: r.AuthMethod,
+		ActingFor: r.ActingFor, CredentialId: r.CredentialID, DeployKey: r.DeployKey, PullRequest: pullRequestToPB(r.PullRequest),
 	}
+}
+
+func hookRequestFromPB(r *nodev1.RunHooksRequest, tx transport.TxID) transport.HookRequest {
+	return transport.HookRequest{
+		Repo: transport.RepoID(r.GetRepoId()), Tx: tx, Commands: commandsFromPB(r.GetCommands()),
+		BlockForce: r.GetBlockForce(), ProtectionLevel: protectionFromPB(r.GetProtectionLevel()), KnownTips: r.GetKnownTips(),
+		PushOptions: r.GetPushOptions(), Pusher: r.GetPusher(), RepoPath: r.GetRepoPath(), Via: r.GetVia(), AuthMethod: r.GetAuthMethod(),
+		ActingFor: r.GetActingFor(), CredentialID: r.GetCredentialId(), DeployKey: r.GetDeployKey(), PullRequest: pullRequestFromPB(r.GetPullRequest()),
+	}
+}
+
+func pullRequestToPB(p *transport.PullRequest) *nodev1.PullRequestMerge {
+	if p == nil {
+		return nil
+	}
+	return &nodev1.PullRequestMerge{Number: p.Number, HeadOid: p.HeadOID, BaseOid: p.BaseOID, HeadRepositoryId: p.HeadRepositoryID}
+}
+
+func pullRequestFromPB(p *nodev1.PullRequestMerge) *transport.PullRequest {
+	if p == nil {
+		return nil
+	}
+	return &transport.PullRequest{Number: p.GetNumber(), HeadOID: p.GetHeadOid(), BaseOID: p.GetBaseOid(), HeadRepositoryID: p.GetHeadRepositoryId()}
 }
 
 func hookResultToPB(r transport.HookResult) *nodev1.RunHooksResponse {

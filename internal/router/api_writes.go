@@ -61,6 +61,16 @@ func (r *Router) apiWriteOpen(ctx context.Context, h *gitv1.WriteHeader, need au
 	if len(h.GetIdempotencyKey()) > maxIdempotencyKey {
 		return ctx, Repo{}, nil, 0, status.Errorf(codes.InvalidArgument, "idempotency_key is over %d bytes", maxIdempotencyKey)
 	}
+	if pr := h.GetPullRequest(); pr != nil {
+		switch {
+		case p.ActingFor == 0:
+			return ctx, Repo{}, nil, 0, status.Error(codes.PermissionDenied, "pull_request: only a service acting for a user may say a write merges a pull request")
+		case pr.GetNumber() <= 0:
+			return ctx, Repo{}, nil, 0, status.Error(codes.InvalidArgument, "pull_request.number is required")
+		case !oidOrEmpty(pr.GetHeadOid()) || !oidOrEmpty(pr.GetBaseOid()):
+			return ctx, Repo{}, nil, 0, status.Error(codes.InvalidArgument, "pull_request: head_oid and base_oid are hex object ids")
+		}
+	}
 	ctx, repo, role, err := r.apiRepoRole(ctx, p, h.GetRepository(), need)
 	if err != nil {
 		return ctx, Repo{}, nil, 0, err
@@ -81,6 +91,8 @@ type write struct {
 	p    *auth.Principal
 	role auth.Role
 	key  string
+	// pr is the forge pull request the write merges, if it says so (M6.H1).
+	pr *transport.PullRequest
 	// contents forwards the caller's file contents to the compute stream, for CommitFiles
 	// and ResolveConflicts; nil for the rest.
 	contents func(send func(*gitv1.FileContent) error) error
@@ -110,7 +122,7 @@ func (w *write) run(ctx context.Context, hdr *nodev1.ComputeHeader) (*nodev1.Com
 	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAPIAfterCompute); err != nil {
 		return nil, nil, status.Error(codes.Unavailable, err.Error())
 	}
-	req := &pushRequest{Caps: pktline.Capabilities{"atomic": ""}, Via: "api", IdempotencyKey: w.key, Pack: bytes.NewReader(nil)}
+	req := &pushRequest{Caps: pktline.Capabilities{"atomic": ""}, Via: "api", IdempotencyKey: w.key, PullRequest: w.pr, Pack: bytes.NewReader(nil)}
 	for _, c := range res.GetChanges() {
 		old, err1 := hex.DecodeString(c.GetOldTarget())
 		nw, err2 := hex.DecodeString(c.GetNewTarget())
@@ -314,7 +326,7 @@ func (r *Router) writeCall(ctx context.Context, method string, h *gitv1.WriteHea
 	if err != nil {
 		return nil, nil, err
 	}
-	w := &write{r: r, repo: repo, p: p, role: role, key: h.GetIdempotencyKey(), contents: contents}
+	w := &write{r: r, repo: repo, p: p, role: role, key: h.GetIdempotencyKey(), pr: pullRequest(h.GetPullRequest()), contents: contents}
 	res, out, err = w.run(ctx, hdr)
 	out, err = w.finish(out, err)
 	if res == nil {
@@ -525,4 +537,24 @@ func (s repositoryServer) SetHead(ctx context.Context, req *gitv1.SetHeadRequest
 		r.apply(ctx, repo, gen, nodes)
 	}
 	return &gitv1.SetHeadResponse{Header: out, Head: head}, nil
+}
+
+func pullRequest(pr *gitv1.PullRequestMerge) *transport.PullRequest {
+	if pr == nil {
+		return nil
+	}
+	return &transport.PullRequest{Number: pr.GetNumber(), HeadOID: strings.ToLower(pr.GetHeadOid()), BaseOID: strings.ToLower(pr.GetBaseOid()),
+		HeadRepositoryID: pr.GetHeadRepositoryId()}
+}
+
+// oidOrEmpty: s is empty, or a SHA-1 or SHA-256 object id in hex.
+func oidOrEmpty(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }

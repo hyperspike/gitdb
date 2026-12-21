@@ -29,6 +29,22 @@ message WriteHeader {
   // with that write's generation and already_applied set, instead of ABORTED. At most 128
   // bytes.
   string idempotency_key = 2;
+  // pull_request says this write merges a forge pull request (M6.H1): PolicyHook gets it, and
+  // ref_log records it with the commit. Only a service acting for a user (gitdb-acting-for,
+  // with act_as) may set it; anyone else is PERMISSION_DENIED. SetHead ignores it.
+  PullRequestMerge pull_request = 3;
+}
+
+// PullRequestMerge is the forge's pull request a write merges, as the forge checked it.
+message PullRequestMerge {
+  // number is the pull request's number in the base repo; required.
+  int64 number = 1;
+  // head_oid is the head commit the forge approved; empty when it doesn't say.
+  string head_oid = 2;
+  // base_oid is the base branch's target the forge checked against; empty when it doesn't say.
+  string base_oid = 3;
+  // head_repository_id is the fork the head comes from; 0 for the base repo itself.
+  int64 head_repository_id = 4;
 }
 
 // WriteResponseHeader is field 1 of every write response.

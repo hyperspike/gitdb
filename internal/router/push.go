@@ -289,7 +289,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	hctx, hooks := tracer.Start(ctx, "push.hooks")
 	hres, ok := r.runHooks(hctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
 		ProtectionLevel: repo.ProtectionLevel, PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path,
-		Via: req.Via, AuthMethod: p.Method}, prepared)
+		Via: req.Via, AuthMethod: p.Method, ActingFor: p.ActingFor, CredentialID: p.CredentialID, DeployKey: deployKey(p),
+		PullRequest: req.PullRequest}, prepared)
 	hooks.SetAttributes(attribute.Int("gitdb.rejections", len(hres.Rejections)))
 	hooks.End()
 	if !ok {
@@ -387,7 +388,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforeCommit)); err != nil {
 		return failAll(msgRetry)
 	}
-	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic, Secrets: secrets, Via: req.Via, IdempotencyKey: req.IdempotencyKey}
+	creq := CommitRequest{Repo: repo, Tx: tx, Principal: p, Atomic: atomic, Secrets: secrets, Via: req.Via, IdempotencyKey: req.IdempotencyKey,
+		PullRequest: req.PullRequest}
 	for _, c := range live {
 		creq.Commands = append(creq.Commands, CommitCommand{Name: c.Name, Old: nilIfZero(c.Old), New: nilIfZero(c.New)})
 	}
@@ -652,4 +654,9 @@ func crashAt(crashed *bool, err error) error {
 		panic(http.ErrAbortHandler)
 	}
 	return err
+}
+
+// deployKey reports whether p pushed with a deploy key: an SSH key scoped to repos.
+func deployKey(p *auth.Principal) bool {
+	return p.Method == "ssh_key" && len(p.Scope.Repos) > 0
 }
