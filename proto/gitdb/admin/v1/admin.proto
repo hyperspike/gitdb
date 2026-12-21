@@ -115,6 +115,11 @@ message Repo {
   bool public_read = 3;
   string protection_level = 4;
   int64 generation = 5;
+  // wiki is the repo's wiki's path, "<path>.wiki", when it has one (M6.A1).
+  string wiki = 6;
+  // wiki_of, on a wiki, is its repo's id. A wiki has its repo's access, and is renamed,
+  // transferred, deleted and restored with it; deleting the wiki alone turns it off.
+  int64 wiki_of = 7;
 }
 
 // Transfer is a pending move of a repo between orgs.
@@ -191,6 +196,9 @@ message CreateRepoRequest {
   // name is the repo's name within org.
   string name = 2;
   bool public_read = 3;
+  // with_wiki also creates the repo's wiki, "<name>.wiki", on the same nodes (M6.A1). Names
+  // ending in .wiki are otherwise refused.
+  bool with_wiki = 4;
 }
 
 message CreateRepoResponse {

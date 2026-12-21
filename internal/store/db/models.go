@@ -232,6 +232,7 @@ type Repo struct {
 	WriteQuorum        *int16
 	PurgeNow           bool
 	PurgeStartedAt     pgtype.Timestamptz
+	WikiOf             *int64
 }
 
 type RepoRedirect struct {

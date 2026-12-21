@@ -182,36 +182,108 @@ func (s AdminStore) ListNodes(ctx context.Context) ([]adminapi.Node, error) {
 
 // CreateRepo implements adminapi.Store: the repo row through the definer function, and its
 // replicas, in one transaction.
-func (s AdminStore) CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public bool, nodes []transport.NodeID) (int64, error) {
-	var id int64
+// With wiki, it also creates "<path>.wiki" on the same nodes and links it (M6.A1), in the
+// same transaction.
+func (s AdminStore) CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public, wiki bool, nodes []transport.NodeID) (int64, int64, error) {
+	var id, wid int64
 	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT gitdb.admin_create_repo($1, $2, $3, $4, $5)`,
-			actor.ID, cred(actor), org, path, public).Scan(&id); err != nil {
+		create := func(path string) (int64, error) {
+			var id int64
+			if err := tx.QueryRow(ctx, `SELECT gitdb.admin_create_repo($1, $2, $3, $4, $5)`,
+				actor.ID, cred(actor), org, path, public).Scan(&id); err != nil {
+				return 0, err
+			}
+			for _, n := range nodes {
+				if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state) VALUES ($1, $2, 'healthy')`, id, string(n)); err != nil {
+					return 0, err
+				}
+			}
+			return id, nil
+		}
+		var err error
+		if id, err = create(path); err != nil || !wiki {
 			return err
 		}
-		for _, n := range nodes {
-			if _, err := tx.Exec(ctx, `INSERT INTO replicas (repo_id, node_id, state) VALUES ($1, $2, 'healthy')`, id, string(n)); err != nil {
+		if wid, err = create(path + adminapi.WikiSuffix); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `SELECT gitdb.admin_link_wiki($1, $2, $3, $4)`, actor.ID, cred(actor), id, wid)
+		return err
+	})
+	return id, wid, err
+}
+
+// wikiOf returns repo's live wiki (0 for none), and whether repo is itself a wiki.
+func wikiOf(ctx context.Context, tx pgx.Tx, repo int64) (wiki int64, isWiki bool, err error) {
+	if err := tx.QueryRow(ctx, `SELECT wiki_of IS NOT NULL FROM repos WHERE id = $1`, repo).Scan(&isWiki); err != nil {
+		return 0, false, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM repos WHERE wiki_of = $1 AND deleted_at IS NULL`, repo).Scan(&wiki)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, isWiki, nil
+	}
+	return wiki, isWiki, err
+}
+
+var errWikiAlone = fmt.Errorf("%w: a wiki moves with its repo: rename or transfer the repo", adminapi.ErrInvalid)
+
+// DeleteRepo implements adminapi.Store.
+// A repo's wiki is deleted with it; a wiki alone, which turns the wiki off.
+func (s AdminStore) DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64, now bool) error {
+	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
+		wiki, _, err := wikiOf(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		for _, id := range []int64{wiki, repo} { // the wiki first: its access is the repo's
+			if id == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_repo($1, $2, $3, $4)`, actor.ID, cred(actor), id, now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	return id, err
-}
-
-// DeleteRepo implements adminapi.Store.
-func (s AdminStore) DeleteRepo(ctx context.Context, actor *auth.Principal, org, repo int64, now bool) error {
-	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT gitdb.admin_delete_repo($1, $2, $3, $4)`, actor.ID, cred(actor), repo, now)
-		return err
-	})
 }
 
 // RestoreRepo implements adminapi.Store.
+// The wiki deleted with the repo comes back with it, beside its (new) path; a wiki alone
+// comes back beside its repo, which must be live.
 func (s AdminStore) RestoreRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string) (string, error) {
 	var out string
 	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT gitdb.admin_restore_repo($1, $2, $3, $4)`, actor.ID, cred(actor), repo, path).Scan(&out)
+		var deleted time.Time
+		var parent *string
+		var parentLive *bool
+		err := tx.QueryRow(ctx, `SELECT r.deleted_at, p.path, p.deleted_at IS NULL FROM repos r LEFT JOIN repos p ON p.id = r.wiki_of
+			WHERE r.id = $1 AND r.deleted_at IS NOT NULL`, repo).Scan(&deleted, &parent, &parentLive)
+		if err != nil {
+			return fmt.Errorf("%w: no deleted repo %d", adminapi.ErrNotFound, repo)
+		}
+		if parent != nil {
+			if !*parentLive {
+				return fmt.Errorf("%w: restore the wiki's repo first", adminapi.ErrState)
+			}
+			if path != "" && path != *parent+adminapi.WikiSuffix {
+				return errWikiAlone
+			}
+			path = *parent + adminapi.WikiSuffix
+		}
+		if err := tx.QueryRow(ctx, `SELECT gitdb.admin_restore_repo($1, $2, $3, $4)`, actor.ID, cred(actor), repo, path).Scan(&out); err != nil {
+			return err
+		}
+		// The wiki deleted with the repo (in the same transaction) comes back beside it.
+		var wiki int64
+		err = tx.QueryRow(ctx, `SELECT id FROM repos WHERE wiki_of = $1 AND deleted_at = $2`, repo, deleted).Scan(&wiki)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return err
+		}
+		var wp string
+		return tx.QueryRow(ctx, `SELECT gitdb.admin_restore_repo($1, $2, $3, $4)`, actor.ID, cred(actor), wiki, out+adminapi.WikiSuffix).Scan(&wp)
 	})
 	return out, err
 }
@@ -237,8 +309,19 @@ func (s AdminStore) ListDeletedRepos(ctx context.Context, actor *auth.Principal,
 // RenameRepo implements adminapi.Store.
 func (s AdminStore) RenameRepo(ctx context.Context, actor *auth.Principal, org, repo int64, path string, redirect time.Duration) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT gitdb.admin_rename_repo($1, $2, $3, $4, make_interval(secs => $5))`,
-			actor.ID, cred(actor), repo, path, redirect.Seconds())
+		wiki, isWiki, err := wikiOf(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		if isWiki {
+			return errWikiAlone
+		}
+		if _, err := tx.Exec(ctx, `SELECT gitdb.admin_rename_repo($1, $2, $3, $4, make_interval(secs => $5))`,
+			actor.ID, cred(actor), repo, path, redirect.Seconds()); err != nil || wiki == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `SELECT gitdb.admin_rename_repo($1, $2, $3, $4, make_interval(secs => $5))`,
+			actor.ID, cred(actor), wiki, path+adminapi.WikiSuffix, redirect.Seconds())
 		return err
 	})
 }
@@ -246,8 +329,19 @@ func (s AdminStore) RenameRepo(ctx context.Context, actor *auth.Principal, org, 
 // OfferTransfer implements adminapi.Store.
 func (s AdminStore) OfferTransfer(ctx context.Context, actor *auth.Principal, org, repo int64, toPath string, ttl time.Duration) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT gitdb.admin_offer_repo_transfer($1, $2, $3, $4, make_interval(secs => $5))`,
-			actor.ID, cred(actor), repo, toPath, ttl.Seconds())
+		wiki, isWiki, err := wikiOf(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		if isWiki {
+			return errWikiAlone
+		}
+		if _, err := tx.Exec(ctx, `SELECT gitdb.admin_offer_repo_transfer($1, $2, $3, $4, make_interval(secs => $5))`,
+			actor.ID, cred(actor), repo, toPath, ttl.Seconds()); err != nil || wiki == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `SELECT gitdb.admin_offer_repo_transfer($1, $2, $3, $4, make_interval(secs => $5))`,
+			actor.ID, cred(actor), wiki, toPath+adminapi.WikiSuffix, ttl.Seconds())
 		return err
 	})
 }
@@ -255,17 +349,53 @@ func (s AdminStore) OfferTransfer(ctx context.Context, actor *auth.Principal, or
 // AcceptTransfer implements adminapi.Store.
 func (s AdminStore) AcceptTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT gitdb.admin_accept_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), repo)
-		return err
+		wiki, err := wikiTransfer(ctx, tx, actor, repo)
+		if err != nil {
+			return err
+		}
+		for _, id := range []int64{repo, wiki} {
+			if id == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `SELECT gitdb.admin_accept_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), id); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
 // CancelTransfer implements adminapi.Store.
 func (s AdminStore) CancelTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT gitdb.admin_cancel_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), repo)
-		return err
+		wiki, err := wikiTransfer(ctx, tx, actor, repo)
+		if err != nil {
+			return err
+		}
+		for _, id := range []int64{repo, wiki} {
+			if id == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `SELECT gitdb.admin_cancel_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), id); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+// wikiTransfer finds the pending transfer of repo's wiki, offered with it: the one to repo's
+// to_path + ".wiki", in the same direction. The receiving org can't see the giving org's
+// repos, so it goes by the transfers both orgs see.
+func wikiTransfer(ctx context.Context, tx pgx.Tx, actor *auth.Principal, repo int64) (int64, error) {
+	var wiki int64
+	err := tx.QueryRow(ctx, `SELECT w.repo_id FROM gitdb.org_repo_transfers($1, $2) t
+		JOIN gitdb.org_repo_transfers($1, $2) w ON w.to_path = t.to_path || '.wiki' AND w.from_org = t.from_org AND w.to_org = t.to_org
+		WHERE t.repo_id = $3 AND w.accepted_at IS NULL`, actor.ID, cred(actor), repo).Scan(&wiki)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return wiki, err
 }
 
 // ListTransfers implements adminapi.Store.
@@ -329,7 +459,8 @@ func (s AdminStore) visibleRepos(ctx context.Context, actor *auth.Principal, org
 	}
 	var out []adminapi.Repo
 	err := s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, path, public_read, protection_level, generation FROM repos
+		rows, err := tx.Query(ctx, `SELECT id, path, public_read, protection_level, generation, coalesce(wiki_of, 0),
+			coalesce((SELECT w.path FROM repos w WHERE w.wiki_of = repos.id AND w.deleted_at IS NULL), '') FROM repos
 			WHERE deleted_at IS NULL AND ($3 OR gitdb_effective_role($1, $2, id) IS NOT NULL)
 			  AND ($4 = 0 OR id = $4) AND ($5 = '' OR path = $5) ORDER BY path`, actor.ID, cred(actor), orgAdmin, id, path)
 		if err != nil {
@@ -337,7 +468,7 @@ func (s AdminStore) visibleRepos(ctx context.Context, actor *auth.Principal, org
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (adminapi.Repo, error) {
 			var x adminapi.Repo
-			return x, r.Scan(&x.ID, &x.Path, &x.PublicRead, &x.ProtectionLevel, &x.Generation)
+			return x, r.Scan(&x.ID, &x.Path, &x.PublicRead, &x.ProtectionLevel, &x.Generation, &x.WikiOf, &x.Wiki)
 		})
 		return err
 	})

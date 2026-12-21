@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -39,7 +39,14 @@ The phases are ordered by when Hagane needs each item. Phase 1 blocks S3. Phase 
 - The source is looked up with `GetRepo`'s visibility check, so forking a repo the caller can't read is NOT_FOUND, not PERMISSION_DENIED.
 - `gitdbtest.Options.Reconciler` runs the reconciler on the wall clock, so an accepted transfer moves (within about 10s) in a forge's tests. Helpers weren't needed: the client's `Admin` calls are as short.
 - Tests: `TestAdminServiceForksAndTransfers` (gitdbtest) forks into another org and into the same org, detaches, declines and re-offers a transfer, checks the repo is frozen meanwhile, and waits for the reconciler to move it under its id. `TestForks` and `TestRepoTransfer` cover the REST side unchanged.
-- `RestoreRepo` and `ListDeletedRepos` came with M6.D1. Still open here: wikis.
+- `RestoreRepo` and `ListDeletedRepos` came with M6.D1.
+- *Wikis, as built (2026-12-21):* `CreateRepoRequest.with_wiki` creates `<name>.wiki` on the same nodes in the same transaction, linked by `repos.wiki_of` (migration 0038).
+  - Access: `gitdb_effective_role` gives a wiki its repo's grants and visibility, and a credential scoped to the repo reaches its wiki.
+  - Lifecycle: the store carries the wiki through rename (with the same redirect), delete, restore and transfer (offer, accept and cancel). A wiki can't be renamed or transferred on its own. Deleting it alone turns the wiki off, and restoring it alone needs its repo live.
+  - Names: other names ending in `.wiki` are refused.
+  - `Repo.wiki` and `Repo.wiki_of` show the link.
+  - Forks don't get wikis.
+  - Test: `gitdbtest.TestWikis`.
 
 #### M6.H1 PR-merge context in PolicyHook
 
@@ -215,7 +222,7 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
 
 | Item | Status |
 |---|---|
-| Wikis: a `with_wiki` flag on `CreateRepo`, or the forge creates `<name>.wiki` (M6.A1) | Open; the flag is suggested |
+| Wikis: a `with_wiki` flag on `CreateRepo`, or the forge creates `<name>.wiki` (M6.A1) | Done 2026-12-21: the flag |
 | Whether `MergeBranch`'s rebase mode covers Hagane's `Replay` (M6.P1) | Done 2026-12-21: Hagane's inventory needs three rebases; `REBASE` with `message` amending the tip, `REBASE_MERGE`, `REBASE_ONTO_SOURCE` |
 | Commits users sign through the API, with a two-step RPC (M6.G1) | Deferred until Hagane asks |
 | Signing in AWS KMS for tenants that bring their own keys (no ed25519) | Deferred |

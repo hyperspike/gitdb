@@ -74,7 +74,8 @@ func orgPB(o Org) *adminv1.Org {
 }
 
 func repoPB(r Repo) *adminv1.Repo {
-	return &adminv1.Repo{Id: r.ID, Path: r.Path, PublicRead: r.PublicRead, ProtectionLevel: r.ProtectionLevel, Generation: r.Generation}
+	return &adminv1.Repo{Id: r.ID, Path: r.Path, PublicRead: r.PublicRead, ProtectionLevel: r.ProtectionLevel, Generation: r.Generation,
+		Wiki: r.Wiki, WikiOf: r.WikiOf}
 }
 
 func userPB(u User) *adminv1.User {
@@ -140,7 +141,7 @@ func (g *GRPC) CreateRepo(ctx context.Context, req *adminv1.CreateRepoRequest) (
 	if err != nil {
 		return nil, err
 	}
-	r, err := g.API.CreateRepo(ctx, p, req.GetOrg(), req.GetName(), req.GetPublicRead())
+	r, err := g.API.CreateRepo(ctx, p, req.GetOrg(), req.GetName(), req.GetPublicRead(), req.GetWithWiki())
 	if err != nil {
 		return nil, g.grpcErr(ctx, "CreateRepo", err)
 	}

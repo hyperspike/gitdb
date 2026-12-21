@@ -616,3 +616,102 @@ func TestAdminServiceIdentities(t *testing.T) {
 		t.Fatalf("LinkIdentity to bob after the unlink: %v", err)
 	}
 }
+
+// M6.A1 wikis: CreateRepo's with_wiki makes "<name>.wiki", which has its repo's access and
+// moves with it through rename, delete and restore, and transfer.
+func TestWikis(t *testing.T) {
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t), Reconciler: true})
+	ctx := context.Background()
+	forge := g.Client(t, g.ForgeToken).Admin
+	want := func(err error, c codes.Code, what string) {
+		t.Helper()
+		if status.Code(err) != c {
+			t.Fatalf("%s: %v, want %v", what, err, c)
+		}
+	}
+	g.CreateOrg(t, "acme")
+	g.CreateOrg(t, "beta")
+	cr, err := forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "docs", WithWiki: true})
+	if err != nil || cr.GetRepo().GetWiki() != "acme/docs.wiki" {
+		t.Fatalf("CreateRepo with_wiki: %v %v", cr, err)
+	}
+	id := cr.GetRepo().GetId()
+	repo := &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}
+	_, err = forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "notes.wiki"})
+	want(err, codes.InvalidArgument, "a repo named like a wiki")
+	w, err := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/docs.wiki"}}})
+	if err != nil || w.GetRepo().GetWikiOf() != id {
+		t.Fatalf("GetRepo of the wiki: %v %v", w, err)
+	}
+	wid := w.GetRepo().GetId()
+	wiki := &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: wid}}
+
+	// Access is the repo's: a grant on docs alone lets carl write its wiki; dave sees nothing.
+	carl, dave := g.CreateUser(t, "carl", "", ""), g.CreateUser(t, "dave", "", "")
+	g.Admin(t, "grant", "add", "acme", "--principal", "carl", "--role", "write", "--repo", "docs")
+	page, err := g.PushAs(t, carl, "acme/docs.wiki", "main", map[string]string{"Home.md": "# Home\n"})
+	if err != nil {
+		t.Fatalf("carl's push to the wiki: %v", err)
+	}
+	if _, err := g.LsRemote(t, dave, "acme/docs.wiki"); err == nil {
+		t.Fatal("dave reads the wiki")
+	}
+
+	// A wiki doesn't move alone; its repo takes it along.
+	_, err = forge.RenameRepo(ctx, &adminv1.RenameRepoRequest{Repository: wiki, Name: "other.wiki"})
+	want(err, codes.InvalidArgument, "renaming a wiki alone")
+	_, err = forge.OfferTransfer(ctx, &adminv1.OfferTransferRequest{Repository: wiki, ToOrg: "beta"})
+	want(err, codes.InvalidArgument, "transferring a wiki alone")
+	if _, err := forge.RenameRepo(ctx, &adminv1.RenameRepoRequest{Repository: repo, Name: "handbook"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := g.LsRemote(t, carl, "acme/handbook.wiki"); err != nil || !strings.Contains(out, page) {
+		t.Fatalf("the renamed wiki: %q %v", out, err)
+	}
+
+	// Delete and restore: together; the wiki alone turns it off and back on.
+	if _, err := forge.DeleteRepo(ctx, &adminv1.DeleteRepoRequest{Repository: repo}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: wiki})
+	want(err, codes.NotFound, "the wiki of a deleted repo")
+	_, err = forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: wid})
+	want(err, codes.FailedPrecondition, "restoring the wiki before its repo")
+	if r, err := forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: id}); err != nil || r.GetRepo().GetWiki() != "acme/handbook.wiki" {
+		t.Fatalf("RestoreRepo: %v %v", r, err)
+	}
+	if _, err := forge.DeleteRepo(ctx, &adminv1.DeleteRepoRequest{Repository: wiki}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: repo}); err != nil || r.GetRepo().GetWiki() != "" {
+		t.Fatalf("the repo with its wiki off: %v %v", r, err)
+	}
+	if _, err := forge.RestoreRepo(ctx, &adminv1.RestoreRepoRequest{Org: "acme", RepoId: wid}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := g.LsRemote(t, carl, "acme/handbook.wiki"); err != nil || !strings.Contains(out, page) {
+		t.Fatalf("the restored wiki: %q %v", out, err)
+	}
+
+	// Transfer: offered, accepted and moved together.
+	if _, err := forge.OfferTransfer(ctx, &adminv1.OfferTransferRequest{Repository: repo, ToOrg: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := forge.ListTransfers(ctx, &adminv1.ListTransfersRequest{Org: "beta"}); err != nil || len(l.GetTransfers()) != 2 {
+		t.Fatalf("beta's transfers: %v %v", l, err)
+	}
+	if _, err := forge.AcceptTransfer(ctx, &adminv1.AcceptTransferRequest{Org: "beta", RepoId: id}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		r, err1 := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: repo})
+		w, err2 := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: wiki})
+		if err1 == nil && err2 == nil && r.GetRepo().GetPath() == "beta/handbook" && w.GetRepo().GetPath() == "beta/handbook.wiki" &&
+			r.GetRepo().GetWiki() == "beta/handbook.wiki" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the reconciler didn't move both: %v %v / %v %v", r, err1, w, err2)
+		}
+	}
+}

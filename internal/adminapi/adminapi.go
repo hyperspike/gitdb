@@ -47,7 +47,13 @@ type Repo struct {
 	PublicRead      bool   `json:"public_read"`
 	ProtectionLevel string `json:"protection_level"`
 	Generation      int64  `json:"generation"`
+	// Wiki is the repo's wiki's path; WikiOf, on a wiki, its repo's id (M6.A1).
+	Wiki   string `json:"wiki,omitempty"`
+	WikiOf int64  `json:"wiki_of,omitempty"`
 }
+
+// WikiSuffix ends a wiki's name: "<repo>.wiki" (M6.A1). Only CreateRepo's with_wiki makes one.
+const WikiSuffix = ".wiki"
 
 // Node is a storage node, for replica allocation.
 type Node struct {
@@ -116,7 +122,7 @@ type Store interface {
 	CreateGrant(ctx context.Context, actor *auth.Principal, org, principal int64, repo *int64, role string) (int64, error)
 	DeleteGrant(ctx context.Context, actor *auth.Principal, org, grant int64) error
 	ListNodes(ctx context.Context) ([]Node, error)
-	CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public bool, nodes []transport.NodeID) (int64, error)
+	CreateRepo(ctx context.Context, actor *auth.Principal, org int64, path string, public, wiki bool, nodes []transport.NodeID) (int64, int64, error)
 	// DeleteRepo soft-deletes repo; its replicas are purged after delete_grace, or at once
 	// with now. RestoreRepo brings a deleted repo back at path (empty: its old one) and
 	// returns the path; ListDeletedRepos lists org's deleted repos (M6.D1).
@@ -367,6 +373,9 @@ var name = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 func checkName(kind, s string) error {
 	if !name.MatchString(s) || s != "" && (s[len(s)-1] == '.' || len(s) > 4 && s[len(s)-4:] == ".git") || containsDots(s) {
 		return bad("invalid %s name %q: lowercase letters, digits, '.', '_' and '-', not ending in .git", kind, s)
+	}
+	if kind == "repo" && len(s) > len(WikiSuffix) && s[len(s)-len(WikiSuffix):] == WikiSuffix {
+		return bad("invalid repo name %q: names ending in %s are wikis, which CreateRepo's with_wiki makes", s, WikiSuffix)
 	}
 	return nil
 }
@@ -639,11 +648,12 @@ func (a *API) createRepo(r *request) (any, error) {
 	var in struct {
 		Name       string `json:"name"`
 		PublicRead bool   `json:"public_read"`
+		WithWiki   bool   `json:"with_wiki"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return a.CreateRepo(r.ctx, r.actor, r.PathValue("org"), in.Name, in.PublicRead)
+	return a.CreateRepo(r.ctx, r.actor, r.PathValue("org"), in.Name, in.PublicRead, in.WithWiki)
 }
 
 func (a *API) createOnNode(ctx context.Context, n transport.NodeID, repo transport.RepoID) error {

@@ -91,7 +91,7 @@ func (a *API) ListRepos(ctx context.Context, actor *auth.Principal, org string) 
 // spread over zones and hosts, then by free space: design §7, "Placement"), writes the repo and
 // replicas rows, then creates the repo on each node. If any node fails, the repo is deleted
 // again (ErrNoNodes) and the caller may retry.
-func (a *API) CreateRepo(ctx context.Context, actor *auth.Principal, org, name string, public bool) (Repo, error) {
+func (a *API) CreateRepo(ctx context.Context, actor *auth.Principal, org, name string, public, wiki bool) (Repo, error) {
 	o, err := a.cfg.Store.OrgByName(ctx, org)
 	if err != nil {
 		return Repo{}, err
@@ -116,22 +116,32 @@ func (a *API) CreateRepo(ctx context.Context, actor *auth.Principal, org, name s
 		chosen[i] = transport.NodeID(n.ID)
 	}
 	path := o.Name + "/" + name
-	id, err := a.cfg.Store.CreateRepo(ctx, actor, o.ID, path, public, chosen)
+	id, wid, err := a.cfg.Store.CreateRepo(ctx, actor, o.ID, path, public, wiki, chosen)
 	if err != nil {
 		return Repo{}, err
 	}
 	for _, n := range chosen {
-		err := a.createOnNode(ctx, n, transport.RepoID(id))
-		if err == nil {
-			continue
+		for _, r := range []int64{id, wid} {
+			if r == 0 {
+				continue
+			}
+			err := a.createOnNode(ctx, n, transport.RepoID(r))
+			if err == nil {
+				continue
+			}
+			a.cfg.Log.WarnContext(ctx, "admin api: create repo on node failed; rolling back", "node", n, "repo", r, "err", err)
+			// Deleting the repo deletes its wiki too.
+			if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, o.ID, id, true); derr != nil {
+				a.cfg.Log.ErrorContext(ctx, "admin api: rollback of repo failed", "repo", id, "err", derr)
+			}
+			return Repo{}, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
 		}
-		a.cfg.Log.WarnContext(ctx, "admin api: create repo on node failed; rolling back", "node", n, "repo", id, "err", err)
-		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, o.ID, id, true); derr != nil {
-			a.cfg.Log.ErrorContext(ctx, "admin api: rollback of repo failed", "repo", id, "err", derr)
-		}
-		return Repo{}, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
 	}
-	return Repo{ID: id, Path: path, PublicRead: public, ProtectionLevel: o.DefaultProtectionLevel}, nil
+	out := Repo{ID: id, Path: path, PublicRead: public, ProtectionLevel: o.DefaultProtectionLevel}
+	if wid != 0 {
+		out.Wiki = path + WikiSuffix
+	}
+	return out, nil
 }
 
 // GetRepo returns the repo with id, or (id 0) path "org/name", if actor can see it; ErrNotFound

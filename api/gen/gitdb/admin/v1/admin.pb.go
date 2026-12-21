@@ -93,8 +93,13 @@ type Repo struct {
 	PublicRead      bool   `protobuf:"varint,3,opt,name=public_read,json=publicRead,proto3" json:"public_read,omitempty"`
 	ProtectionLevel string `protobuf:"bytes,4,opt,name=protection_level,json=protectionLevel,proto3" json:"protection_level,omitempty"`
 	Generation      int64  `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// wiki is the repo's wiki's path, "<path>.wiki", when it has one (M6.A1).
+	Wiki string `protobuf:"bytes,6,opt,name=wiki,proto3" json:"wiki,omitempty"`
+	// wiki_of, on a wiki, is its repo's id. A wiki has its repo's access, and is renamed,
+	// transferred, deleted and restored with it; deleting the wiki alone turns it off.
+	WikiOf        int64 `protobuf:"varint,7,opt,name=wiki_of,json=wikiOf,proto3" json:"wiki_of,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Repo) Reset() {
@@ -158,6 +163,20 @@ func (x *Repo) GetProtectionLevel() string {
 func (x *Repo) GetGeneration() int64 {
 	if x != nil {
 		return x.Generation
+	}
+	return 0
+}
+
+func (x *Repo) GetWiki() string {
+	if x != nil {
+		return x.Wiki
+	}
+	return ""
+}
+
+func (x *Repo) GetWikiOf() int64 {
+	if x != nil {
+		return x.WikiOf
 	}
 	return 0
 }
@@ -769,8 +788,11 @@ type CreateRepoRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Org   string                 `protobuf:"bytes,1,opt,name=org,proto3" json:"org,omitempty"`
 	// name is the repo's name within org.
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	PublicRead    bool   `protobuf:"varint,3,opt,name=public_read,json=publicRead,proto3" json:"public_read,omitempty"`
+	Name       string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	PublicRead bool   `protobuf:"varint,3,opt,name=public_read,json=publicRead,proto3" json:"public_read,omitempty"`
+	// with_wiki also creates the repo's wiki, "<name>.wiki", on the same nodes (M6.A1). Names
+	// ending in .wiki are otherwise refused.
+	WithWiki      bool `protobuf:"varint,4,opt,name=with_wiki,json=withWiki,proto3" json:"with_wiki,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -822,6 +844,13 @@ func (x *CreateRepoRequest) GetName() string {
 func (x *CreateRepoRequest) GetPublicRead() bool {
 	if x != nil {
 		return x.PublicRead
+	}
+	return false
+}
+
+func (x *CreateRepoRequest) GetWithWiki() bool {
+	if x != nil {
+		return x.WithWiki
 	}
 	return false
 }
@@ -2764,7 +2793,7 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\x03Org\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x128\n" +
-	"\x18default_protection_level\x18\x03 \x01(\tR\x16defaultProtectionLevel\"\x96\x01\n" +
+	"\x18default_protection_level\x18\x03 \x01(\tR\x16defaultProtectionLevel\"\xc3\x01\n" +
 	"\x04Repo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1f\n" +
@@ -2773,7 +2802,9 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\x10protection_level\x18\x04 \x01(\tR\x0fprotectionLevel\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x05 \x01(\x03R\n" +
-	"generation\"\xdd\x02\n" +
+	"generation\x12\x12\n" +
+	"\x04wiki\x18\x06 \x01(\tR\x04wiki\x12\x17\n" +
+	"\awiki_of\x18\a \x01(\x03R\x06wikiOf\"\xdd\x02\n" +
 	"\bTransfer\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x19\n" +
 	"\bfrom_org\x18\x02 \x01(\tR\afromOrg\x12\x15\n" +
@@ -2818,12 +2849,13 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\x03org\x18\x01 \x01(\v2\x13.gitdb.admin.v1.OrgR\x03org\"\x11\n" +
 	"\x0fListOrgsRequest\";\n" +
 	"\x10ListOrgsResponse\x12'\n" +
-	"\x04orgs\x18\x01 \x03(\v2\x13.gitdb.admin.v1.OrgR\x04orgs\"Z\n" +
+	"\x04orgs\x18\x01 \x03(\v2\x13.gitdb.admin.v1.OrgR\x04orgs\"w\n" +
 	"\x11CreateRepoRequest\x12\x10\n" +
 	"\x03org\x18\x01 \x01(\tR\x03org\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
 	"\vpublic_read\x18\x03 \x01(\bR\n" +
-	"publicRead\">\n" +
+	"publicRead\x12\x1b\n" +
+	"\twith_wiki\x18\x04 \x01(\bR\bwithWiki\">\n" +
 	"\x12CreateRepoResponse\x12(\n" +
 	"\x04repo\x18\x01 \x01(\v2\x14.gitdb.admin.v1.RepoR\x04repo\"J\n" +
 	"\x0eGetRepoRequest\x128\n" +
