@@ -243,3 +243,75 @@ func (a *API) UnlinkIdentity(ctx context.Context, actor *auth.Principal, issuer,
 	}
 	return a.cfg.Store.UnlinkIdentity(ctx, actor, iss.ID, subject)
 }
+
+// offer offers rp, in o, to the org toOrg as name (default its own) for ttl (default 7 days,
+// between a minute and 30 days); it returns the path in toOrg and the ttl. The repo is
+// read-only until the transfer finishes or is cancelled. Admins of o.
+func (a *API) offer(ctx context.Context, actor *auth.Principal, o Org, rp Repo, toOrg, name string, ttl time.Duration) (string, time.Duration, error) {
+	if name == "" {
+		name = strings.TrimPrefix(rp.Path, o.Name+"/")
+	}
+	if err := checkName("org", toOrg); err != nil {
+		return "", 0, err
+	}
+	if err := checkName("repo", name); err != nil {
+		return "", 0, err
+	}
+	if ttl == 0 {
+		ttl = 7 * 24 * time.Hour
+	}
+	if ttl < time.Minute || ttl > 30*24*time.Hour {
+		return "", 0, bad("expiry must be between a minute and 30 days")
+	}
+	path := toOrg + "/" + name
+	return path, ttl, a.cfg.Store.OfferTransfer(ctx, actor, o.ID, rp.ID, path, ttl)
+}
+
+// OfferTransfer offers the repo (id, or path) to toOrg, as name, for ttl (see offer), and
+// returns the pending transfer.
+func (a *API) OfferTransfer(ctx context.Context, actor *auth.Principal, id int64, path, toOrg, name string, ttl time.Duration) (Transfer, error) {
+	o, rp, err := a.GetRepo(ctx, actor, id, path)
+	if err != nil {
+		return Transfer{}, err
+	}
+	if _, _, err := a.offer(ctx, actor, o, rp, toOrg, name, ttl); err != nil {
+		return Transfer{}, err
+	}
+	ts, err := a.cfg.Store.ListTransfers(ctx, actor, o.ID)
+	if err != nil {
+		return Transfer{}, err
+	}
+	for _, t := range ts {
+		if t.RepoID == rp.ID {
+			return t, nil
+		}
+	}
+	return Transfer{}, fmt.Errorf("transfer of repo %d not listed after offering it", rp.ID)
+}
+
+// ListTransfers lists org's pending transfers, either way. Org admins.
+func (a *API) ListTransfers(ctx context.Context, actor *auth.Principal, org string) ([]Transfer, error) {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	return a.cfg.Store.ListTransfers(ctx, actor, o.ID)
+}
+
+// AcceptTransfer accepts the transfer of repo into org, the receiving org. Its admins.
+func (a *API) AcceptTransfer(ctx context.Context, actor *auth.Principal, org string, repo int64) error {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return err
+	}
+	return a.cfg.Store.AcceptTransfer(ctx, actor, o.ID, repo)
+}
+
+// CancelTransfer withdraws or declines the transfer of repo, from either org. Its admins.
+func (a *API) CancelTransfer(ctx context.Context, actor *auth.Principal, org string, repo int64) error {
+	o, err := a.cfg.Store.OrgByName(ctx, org)
+	if err != nil {
+		return err
+	}
+	return a.cfg.Store.CancelTransfer(ctx, actor, o.ID, repo)
+}

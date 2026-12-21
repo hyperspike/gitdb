@@ -27,6 +27,12 @@ const (
 	AdminService_ListRepos_FullMethodName      = "/gitdb.admin.v1.AdminService/ListRepos"
 	AdminService_RenameRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/RenameRepo"
 	AdminService_DeleteRepo_FullMethodName     = "/gitdb.admin.v1.AdminService/DeleteRepo"
+	AdminService_ForkRepo_FullMethodName       = "/gitdb.admin.v1.AdminService/ForkRepo"
+	AdminService_DetachFork_FullMethodName     = "/gitdb.admin.v1.AdminService/DetachFork"
+	AdminService_OfferTransfer_FullMethodName  = "/gitdb.admin.v1.AdminService/OfferTransfer"
+	AdminService_ListTransfers_FullMethodName  = "/gitdb.admin.v1.AdminService/ListTransfers"
+	AdminService_AcceptTransfer_FullMethodName = "/gitdb.admin.v1.AdminService/AcceptTransfer"
+	AdminService_CancelTransfer_FullMethodName = "/gitdb.admin.v1.AdminService/CancelTransfer"
 	AdminService_CreateUser_FullMethodName     = "/gitdb.admin.v1.AdminService/CreateUser"
 	AdminService_GetUser_FullMethodName        = "/gitdb.admin.v1.AdminService/GetUser"
 	AdminService_GetIssuer_FullMethodName      = "/gitdb.admin.v1.AdminService/GetIssuer"
@@ -39,7 +45,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos, /api/v1/users), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -72,6 +78,27 @@ type AdminServiceClient interface {
 	// redirects for redirect (0: none; at most a year).
 	RenameRepo(ctx context.Context, in *RenameRepoRequest, opts ...grpc.CallOption) (*RenameRepoResponse, error)
 	DeleteRepo(ctx context.Context, in *DeleteRepoRequest, opts ...grpc.CallOption) (*DeleteRepoResponse, error)
+	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
+	// The fork shares the source's object pool, created on the first fork, and is placed on the
+	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
+	// a node failure the fork is rolled back and the call is UNAVAILABLE, so a retry is safe.
+	ForkRepo(ctx context.Context, in *ForkRepoRequest, opts ...grpc.CallOption) (*ForkRepoResponse, error)
+	// DetachFork takes a fork out of its network: each replica copies the objects it borrows
+	// from the pool, then leaves it. Org admins. Retrying is safe.
+	DetachFork(ctx context.Context, in *DetachForkRequest, opts ...grpc.CallOption) (*DetachForkResponse, error)
+	// OfferTransfer offers a repo to another org (M5.M1): the first of two approvals, by an
+	// admin of the repo's org. The repo is read-only until the transfer finishes or is
+	// cancelled. The offer lapses after expires (default 7 days; between a minute and 30 days).
+	OfferTransfer(ctx context.Context, in *OfferTransferRequest, opts ...grpc.CallOption) (*OfferTransferResponse, error)
+	// ListTransfers lists an org's pending transfers, offered by it or to it. Org admins.
+	ListTransfers(ctx context.Context, in *ListTransfersRequest, opts ...grpc.CallOption) (*ListTransfersResponse, error)
+	// AcceptTransfer is the second approval, by an admin of the receiving org. The reconciler
+	// then re-wraps the repo's backup keys under that org's KEK and moves it; the transfer leaves
+	// ListTransfers once it's done, and its last_error says why it hasn't.
+	AcceptTransfer(ctx context.Context, in *AcceptTransferRequest, opts ...grpc.CallOption) (*AcceptTransferResponse, error)
+	// CancelTransfer withdraws (the repo's org) or declines (the receiving org) a transfer not
+	// yet accepted.
+	CancelTransfer(ctx context.Context, in *CancelTransferRequest, opts ...grpc.CallOption) (*CancelTransferResponse, error)
 	CreateUser(ctx context.Context, in *CreateUserRequest, opts ...grpc.CallOption) (*CreateUserResponse, error)
 	// GetUser looks a user up by login, for a sync that created one but lost its id. Erased
 	// users, and names that aren't users, are NOT_FOUND.
@@ -180,6 +207,66 @@ func (c *adminServiceClient) DeleteRepo(ctx context.Context, in *DeleteRepoReque
 	return out, nil
 }
 
+func (c *adminServiceClient) ForkRepo(ctx context.Context, in *ForkRepoRequest, opts ...grpc.CallOption) (*ForkRepoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForkRepoResponse)
+	err := c.cc.Invoke(ctx, AdminService_ForkRepo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) DetachFork(ctx context.Context, in *DetachForkRequest, opts ...grpc.CallOption) (*DetachForkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachForkResponse)
+	err := c.cc.Invoke(ctx, AdminService_DetachFork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) OfferTransfer(ctx context.Context, in *OfferTransferRequest, opts ...grpc.CallOption) (*OfferTransferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OfferTransferResponse)
+	err := c.cc.Invoke(ctx, AdminService_OfferTransfer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListTransfers(ctx context.Context, in *ListTransfersRequest, opts ...grpc.CallOption) (*ListTransfersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTransfersResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListTransfers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) AcceptTransfer(ctx context.Context, in *AcceptTransferRequest, opts ...grpc.CallOption) (*AcceptTransferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AcceptTransferResponse)
+	err := c.cc.Invoke(ctx, AdminService_AcceptTransfer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) CancelTransfer(ctx context.Context, in *CancelTransferRequest, opts ...grpc.CallOption) (*CancelTransferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelTransferResponse)
+	err := c.cc.Invoke(ctx, AdminService_CancelTransfer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) CreateUser(ctx context.Context, in *CreateUserRequest, opts ...grpc.CallOption) (*CreateUserResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateUserResponse)
@@ -235,7 +322,7 @@ func (c *adminServiceClient) UnlinkIdentity(ctx context.Context, in *UnlinkIdent
 // for forward compatibility.
 //
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos, /api/v1/users), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -268,6 +355,27 @@ type AdminServiceServer interface {
 	// redirects for redirect (0: none; at most a year).
 	RenameRepo(context.Context, *RenameRepoRequest) (*RenameRepoResponse, error)
 	DeleteRepo(context.Context, *DeleteRepoRequest) (*DeleteRepoResponse, error)
+	// ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
+	// The fork shares the source's object pool, created on the first fork, and is placed on the
+	// pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
+	// a node failure the fork is rolled back and the call is UNAVAILABLE, so a retry is safe.
+	ForkRepo(context.Context, *ForkRepoRequest) (*ForkRepoResponse, error)
+	// DetachFork takes a fork out of its network: each replica copies the objects it borrows
+	// from the pool, then leaves it. Org admins. Retrying is safe.
+	DetachFork(context.Context, *DetachForkRequest) (*DetachForkResponse, error)
+	// OfferTransfer offers a repo to another org (M5.M1): the first of two approvals, by an
+	// admin of the repo's org. The repo is read-only until the transfer finishes or is
+	// cancelled. The offer lapses after expires (default 7 days; between a minute and 30 days).
+	OfferTransfer(context.Context, *OfferTransferRequest) (*OfferTransferResponse, error)
+	// ListTransfers lists an org's pending transfers, offered by it or to it. Org admins.
+	ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersResponse, error)
+	// AcceptTransfer is the second approval, by an admin of the receiving org. The reconciler
+	// then re-wraps the repo's backup keys under that org's KEK and moves it; the transfer leaves
+	// ListTransfers once it's done, and its last_error says why it hasn't.
+	AcceptTransfer(context.Context, *AcceptTransferRequest) (*AcceptTransferResponse, error)
+	// CancelTransfer withdraws (the repo's org) or declines (the receiving org) a transfer not
+	// yet accepted.
+	CancelTransfer(context.Context, *CancelTransferRequest) (*CancelTransferResponse, error)
 	CreateUser(context.Context, *CreateUserRequest) (*CreateUserResponse, error)
 	// GetUser looks a user up by login, for a sync that created one but lost its id. Erased
 	// users, and names that aren't users, are NOT_FOUND.
@@ -319,6 +427,24 @@ func (UnimplementedAdminServiceServer) RenameRepo(context.Context, *RenameRepoRe
 }
 func (UnimplementedAdminServiceServer) DeleteRepo(context.Context, *DeleteRepoRequest) (*DeleteRepoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteRepo not implemented")
+}
+func (UnimplementedAdminServiceServer) ForkRepo(context.Context, *ForkRepoRequest) (*ForkRepoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForkRepo not implemented")
+}
+func (UnimplementedAdminServiceServer) DetachFork(context.Context, *DetachForkRequest) (*DetachForkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DetachFork not implemented")
+}
+func (UnimplementedAdminServiceServer) OfferTransfer(context.Context, *OfferTransferRequest) (*OfferTransferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OfferTransfer not implemented")
+}
+func (UnimplementedAdminServiceServer) ListTransfers(context.Context, *ListTransfersRequest) (*ListTransfersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTransfers not implemented")
+}
+func (UnimplementedAdminServiceServer) AcceptTransfer(context.Context, *AcceptTransferRequest) (*AcceptTransferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AcceptTransfer not implemented")
+}
+func (UnimplementedAdminServiceServer) CancelTransfer(context.Context, *CancelTransferRequest) (*CancelTransferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelTransfer not implemented")
 }
 func (UnimplementedAdminServiceServer) CreateUser(context.Context, *CreateUserRequest) (*CreateUserResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateUser not implemented")
@@ -500,6 +626,114 @@ func _AdminService_DeleteRepo_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ForkRepo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForkRepoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ForkRepo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ForkRepo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ForkRepo(ctx, req.(*ForkRepoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_DetachFork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachForkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).DetachFork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_DetachFork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).DetachFork(ctx, req.(*DetachForkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_OfferTransfer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OfferTransferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).OfferTransfer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_OfferTransfer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).OfferTransfer(ctx, req.(*OfferTransferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListTransfers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTransfersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListTransfers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListTransfers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListTransfers(ctx, req.(*ListTransfersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_AcceptTransfer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcceptTransferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).AcceptTransfer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_AcceptTransfer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).AcceptTransfer(ctx, req.(*AcceptTransferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_CancelTransfer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelTransferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CancelTransfer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CancelTransfer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CancelTransfer(ctx, req.(*CancelTransferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_CreateUser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateUserRequest)
 	if err := dec(in); err != nil {
@@ -628,6 +862,30 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteRepo",
 			Handler:    _AdminService_DeleteRepo_Handler,
+		},
+		{
+			MethodName: "ForkRepo",
+			Handler:    _AdminService_ForkRepo_Handler,
+		},
+		{
+			MethodName: "DetachFork",
+			Handler:    _AdminService_DetachFork_Handler,
+		},
+		{
+			MethodName: "OfferTransfer",
+			Handler:    _AdminService_OfferTransfer_Handler,
+		},
+		{
+			MethodName: "ListTransfers",
+			Handler:    _AdminService_ListTransfers_Handler,
+		},
+		{
+			MethodName: "AcceptTransfer",
+			Handler:    _AdminService_AcceptTransfer_Handler,
+		},
+		{
+			MethodName: "CancelTransfer",
+			Handler:    _AdminService_CancelTransfer_Handler,
 		},
 		{
 			MethodName: "CreateUser",

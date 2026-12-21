@@ -7,7 +7,7 @@ Status: **Code-complete**. Built 2026-12-20 and tested end to end:
 - T1, the differential tests;
 - R3 (the page views, with their latency budgets), from Hagane spike 3;
 - the importable Go client: the public contract and a thin dialer in the `github.com/hyperspike/gitdb/api` module;
-- `gitdb.admin.v1.AdminService`: orgs, repos and users over gRPC on the public API listener, so the forge needs one protocol (see M5.R1's as-built);
+- `gitdb.admin.v1.AdminService`: orgs, repos (with forks and transfers since M6.A1) and users over gRPC on the public API listener, so the forge needs one protocol (see M5.R1's as-built);
 - `gitdbtest`, for the forge's tests: single-node gitdb in-process on a PostgreSQL server the caller runs, with a forge service account (act_as, site admin) and `CreateOrg`, `CreateRepo`, `CreateUser`, `Push`, `PushAs`, `LsRemote`, `PrincipalID`, `Advance` and `Client` helpers (`pgtest.Connect`, `testcluster.Options.Postgres` and `RealTime` underneath). `Options.AuthzProvider` (a unix socket) and `AuthzMaxTTL` put the router under a forge's AuthzProvider; `TestAuthzProvider` runs one on the generated stubs alone.
 
 Still open: T2 and the `upload-pack` p99 exit criterion need benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md) · Next: [M6](m6-forge-followups.md)

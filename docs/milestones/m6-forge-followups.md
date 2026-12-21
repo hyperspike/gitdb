@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **Planned** (drafted 2026-12-21) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1's forks and transfers built 2026-12-21; its restore waits on D1, and wikis on a decision · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -28,10 +28,18 @@ The phases are ordered by when Hagane needs each item. Phase 1 blocks S3. Phase 
 
 - Add to `gitdb.admin.v1.AdminService` what only the REST admin API has today:
   - `ForkRepo`: the source's pool is created on its first fork, and the fork is placed on the pool's nodes (M3.M2, `internal/adminapi/forks.go`);
-  - `ReleaseRepo` and `AcceptRepo`: the two approvals of a transfer between orgs (M5.M1);
+  - the two approvals of a transfer between orgs (M5.M1);
   - `RestoreRepo` (M6.D1).
 - **Wikis.** A wiki is an ordinary sibling repo (M5.M1). *To decide here:* whether `CreateRepo` takes a `with_wiki` flag, or Hagane creates `<name>.wiki` itself and gitdb only reserves the suffix. The flag is suggested, so rename, transfer and delete move both together.
-- Each RPC is checked by the same role and site-admin rules as its REST counterpart, and `gitdbtest` gets `Fork` and `Transfer` helpers.
+- Each RPC is checked by the same role and site-admin rules as its REST counterpart.
+
+*As built (forks and transfers, 2026-12-21):*
+- `ForkRepo` (source, optional org and name; returns the fork, its source's path and the pool) and `DetachFork`. They share their code with the REST handlers, which now call the same `fork` and `detach` operations.
+- Transfers keep the REST names: `OfferTransfer` (with `expires`, 7 days by default), `ListTransfers`, `AcceptTransfer` and `CancelTransfer`, the last two by the org's name and the repo id. `OfferTransfer` returns the pending `Transfer` as `ListTransfers` lists it, with its offer and expiry times.
+- The source is looked up with `GetRepo`'s visibility check, so forking a repo the caller can't read is NOT_FOUND, not PERMISSION_DENIED.
+- `gitdbtest.Options.Reconciler` runs the reconciler on the wall clock, so an accepted transfer moves (within about 10s) in a forge's tests. Helpers weren't needed: the client's `Admin` calls are as short.
+- Tests: `TestAdminServiceForksAndTransfers` (gitdbtest) forks into another org and into the same org, detaches, declines and re-offers a transfer, checks the repo is frozen meanwhile, and waits for the reconciler to move it under its id. `TestForks` and `TestRepoTransfer` cover the REST side unchanged.
+- Still open here: `RestoreRepo` (with M6.D1) and wikis.
 
 #### M6.H1 PR-merge context in PolicyHook
 

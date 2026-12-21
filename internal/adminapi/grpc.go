@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
@@ -277,4 +278,110 @@ func (g *GRPC) UnlinkIdentity(ctx context.Context, req *adminv1.UnlinkIdentityRe
 		return nil, g.grpcErr(ctx, "UnlinkIdentity", err)
 	}
 	return &adminv1.UnlinkIdentityResponse{}, nil
+}
+
+// ForkRepo implements adminv1.AdminServiceServer.
+func (g *GRPC) ForkRepo(ctx context.Context, req *adminv1.ForkRepoRequest) (*adminv1.ForkRepoResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := repoRef(req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	fp, src, err := g.API.ForkRepo(ctx, p, id, path, req.GetOrg(), req.GetName())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "ForkRepo", err)
+	}
+	return &adminv1.ForkRepoResponse{Repo: repoPB(fp.Repo), ForkedFrom: src.Path, Pool: fp.Pool}, nil
+}
+
+// DetachFork implements adminv1.AdminServiceServer.
+func (g *GRPC) DetachFork(ctx context.Context, req *adminv1.DetachForkRequest) (*adminv1.DetachForkResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := repoRef(req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.DetachFork(ctx, p, id, path); err != nil {
+		return nil, g.grpcErr(ctx, "DetachFork", err)
+	}
+	return &adminv1.DetachForkResponse{}, nil
+}
+
+func transferPB(t Transfer) *adminv1.Transfer {
+	out := &adminv1.Transfer{RepoId: t.RepoID, FromOrg: t.FromOrg, ToOrg: t.ToOrg, FromPath: t.FromPath, ToPath: t.ToPath,
+		OfferedAt: timestamppb.New(t.OfferedAt), ExpiresAt: timestamppb.New(t.ExpiresAt), LastError: t.LastError}
+	if t.AcceptedAt != nil {
+		out.AcceptedAt = timestamppb.New(*t.AcceptedAt)
+	}
+	return out
+}
+
+// OfferTransfer implements adminv1.AdminServiceServer.
+func (g *GRPC) OfferTransfer(ctx context.Context, req *adminv1.OfferTransferRequest) (*adminv1.OfferTransferResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := repoRef(req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	t, err := g.API.OfferTransfer(ctx, p, id, path, req.GetToOrg(), req.GetName(), req.GetExpires().AsDuration())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "OfferTransfer", err)
+	}
+	return &adminv1.OfferTransferResponse{Transfer: transferPB(t)}, nil
+}
+
+// ListTransfers implements adminv1.AdminServiceServer.
+func (g *GRPC) ListTransfers(ctx context.Context, req *adminv1.ListTransfersRequest) (*adminv1.ListTransfersResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := g.API.ListTransfers(ctx, p, req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "ListTransfers", err)
+	}
+	out := &adminv1.ListTransfersResponse{}
+	for _, t := range ts {
+		out.Transfers = append(out.Transfers, transferPB(t))
+	}
+	return out, nil
+}
+
+// AcceptTransfer implements adminv1.AdminServiceServer.
+func (g *GRPC) AcceptTransfer(ctx context.Context, req *adminv1.AcceptTransferRequest) (*adminv1.AcceptTransferResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetRepoId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "repo_id: the transferred repo's id")
+	}
+	if err := g.API.AcceptTransfer(ctx, p, req.GetOrg(), req.GetRepoId()); err != nil {
+		return nil, g.grpcErr(ctx, "AcceptTransfer", err)
+	}
+	return &adminv1.AcceptTransferResponse{}, nil
+}
+
+// CancelTransfer implements adminv1.AdminServiceServer.
+func (g *GRPC) CancelTransfer(ctx context.Context, req *adminv1.CancelTransferRequest) (*adminv1.CancelTransferResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetRepoId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "repo_id: the transferred repo's id")
+	}
+	if err := g.API.CancelTransfer(ctx, p, req.GetOrg(), req.GetRepoId()); err != nil {
+		return nil, g.grpcErr(ctx, "CancelTransfer", err)
+	}
+	return &adminv1.CancelTransferResponse{}, nil
 }

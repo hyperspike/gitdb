@@ -415,6 +415,99 @@ func TestAdminService(t *testing.T) {
 	want(err, codes.NotFound, "GetRepo after delete")
 }
 
+// Forks and transfers over AdminService, as the REST admin API runs them (M3.M2, M5.M1): a
+// fork shares its source's pool and history, detaches, and a repo moves between orgs after
+// two approvals, keeping its id.
+func TestAdminServiceForksAndTransfers(t *testing.T) {
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t), Reconciler: true})
+	ctx := context.Background()
+	forge := g.Client(t, g.ForgeToken).Admin
+	want := func(err error, c codes.Code, what string) {
+		t.Helper()
+		if status.Code(err) != c {
+			t.Fatalf("%s: %v, want %v", what, err, c)
+		}
+	}
+	g.CreateOrg(t, "acme")
+	g.CreateOrg(t, "beta")
+	id := g.CreateRepo(t, "acme/api")
+	head := g.Push(t, "acme/api", "main", map[string]string{"a": "1\n"})
+	src := &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}
+
+	// Fork into beta under the source's name, then into acme under a new one.
+	f, err := forge.ForkRepo(ctx, &adminv1.ForkRepoRequest{Repository: src, Org: "beta"})
+	if err != nil || f.GetRepo().GetPath() != "beta/api" || f.GetForkedFrom() != "acme/api" || f.GetPool() == 0 {
+		t.Fatalf("ForkRepo: %v %v", f, err)
+	}
+	if out, err := g.LsRemote(t, g.ForgeToken, "beta/api"); err != nil || !strings.Contains(out, head) {
+		t.Fatalf("the fork's refs: %q %v", out, err)
+	}
+	f2, err := forge.ForkRepo(ctx, &adminv1.ForkRepoRequest{Repository: src, Name: "api-fork"})
+	if err != nil || f2.GetRepo().GetPath() != "acme/api-fork" || f2.GetPool() != f.GetPool() {
+		t.Fatalf("second ForkRepo: %v %v", f2, err)
+	}
+	_, err = forge.ForkRepo(ctx, &adminv1.ForkRepoRequest{Repository: src, Org: "beta"})
+	want(err, codes.AlreadyExists, "ForkRepo onto an existing name")
+	_, err = forge.ForkRepo(ctx, &adminv1.ForkRepoRequest{Repository: src, Org: "nope"})
+	want(err, codes.NotFound, "ForkRepo into an unknown org")
+	_, err = forge.ForkRepo(ctx, &adminv1.ForkRepoRequest{Repository: src, Name: "Bad Name"})
+	want(err, codes.InvalidArgument, "ForkRepo with a bad name")
+	bob := g.Client(t, g.CreateUser(t, "bob", "beta", "admin")).Admin
+	_, err = bob.ForkRepo(ctx, &adminv1.ForkRepoRequest{Repository: src, Org: "beta", Name: "mine"})
+	want(err, codes.NotFound, "ForkRepo of a repo bob can't read")
+	if _, err := forge.DetachFork(ctx, &adminv1.DetachForkRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/api-fork"}}}); err != nil {
+		t.Fatalf("DetachFork: %v", err)
+	}
+	if out, err := g.LsRemote(t, g.ForgeToken, "acme/api-fork"); err != nil || !strings.Contains(out, head) {
+		t.Fatalf("the detached fork's refs: %q %v", out, err)
+	}
+
+	// Offer acme/api to beta, decline it, offer again, accept it.
+	_, err = forge.OfferTransfer(ctx, &adminv1.OfferTransferRequest{Repository: src, ToOrg: "beta", Expires: durationpb.New(time.Second)})
+	want(err, codes.InvalidArgument, "OfferTransfer expiring within a minute")
+	o, err := forge.OfferTransfer(ctx, &adminv1.OfferTransferRequest{Repository: src, ToOrg: "beta", Name: "core"})
+	if tr := o.GetTransfer(); err != nil || tr.GetRepoId() != id || tr.GetFromPath() != "acme/api" || tr.GetToPath() != "beta/core" ||
+		tr.GetAcceptedAt() != nil || tr.GetExpiresAt().AsTime().Sub(tr.GetOfferedAt().AsTime()) != 7*24*time.Hour {
+		t.Fatalf("OfferTransfer: %v %v", o, err)
+	}
+	_, err = forge.OfferTransfer(ctx, &adminv1.OfferTransferRequest{Repository: src, ToOrg: "beta"})
+	want(err, codes.FailedPrecondition, "OfferTransfer of a repo being transferred")
+	if l, err := forge.ListTransfers(ctx, &adminv1.ListTransfersRequest{Org: "beta"}); err != nil || len(l.GetTransfers()) != 1 || l.GetTransfers()[0].GetToOrg() != "beta" {
+		t.Fatalf("beta's ListTransfers: %v %v", l, err)
+	}
+	if _, err := g.PushAs(t, g.ForgeToken, "acme/api", "main", map[string]string{"a": "2\n"}); err == nil {
+		t.Fatal("a push to a repo being transferred")
+	}
+	_, err = forge.AcceptTransfer(ctx, &adminv1.AcceptTransferRequest{Org: "beta"})
+	want(err, codes.InvalidArgument, "AcceptTransfer with no repo_id")
+	if _, err := forge.CancelTransfer(ctx, &adminv1.CancelTransferRequest{Org: "beta", RepoId: id}); err != nil {
+		t.Fatalf("CancelTransfer: %v", err)
+	}
+	if l, err := forge.ListTransfers(ctx, &adminv1.ListTransfersRequest{Org: "acme"}); err != nil || len(l.GetTransfers()) != 0 {
+		t.Fatalf("acme's ListTransfers after the decline: %v %v", l, err)
+	}
+	if _, err := forge.OfferTransfer(ctx, &adminv1.OfferTransferRequest{Repository: src, ToOrg: "beta", Name: "core"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := forge.AcceptTransfer(ctx, &adminv1.AcceptTransferRequest{Org: "beta", RepoId: id}); err != nil {
+		t.Fatalf("AcceptTransfer: %v", err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) { // the transfer loop runs every 10s
+		r, err := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: src})
+		if err == nil && r.GetRepo().GetPath() == "beta/core" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the reconciler didn't move the repo: %v %v", r, err)
+		}
+	}
+	if out, err := g.LsRemote(t, g.ForgeToken, "beta/core"); err != nil || !strings.Contains(out, head) {
+		t.Fatalf("the moved repo's refs: %q %v", out, err)
+	}
+	_, err = forge.CancelTransfer(ctx, &adminv1.CancelTransferRequest{Org: "beta", RepoId: id})
+	want(err, codes.NotFound, "CancelTransfer after the move")
+}
+
 // Identity links over AdminService: a forge links its users to the subjects of the tokens it
 // issues (M5.A2), with the issuer named by its URL.
 func TestAdminServiceIdentities(t *testing.T) {

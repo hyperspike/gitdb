@@ -53,6 +53,10 @@ type Options struct {
 	// AuthzMaxTTL caps how long the router caches a provider answer (default 5m). Answers are
 	// also dropped by the provider's Watch invalidations, and on every Watch reconnect.
 	AuthzMaxTTL time.Duration
+	// Reconciler runs gitdb's reconciler too, on the wall clock: it moves accepted transfers
+	// between orgs (within about 10s) and runs maintenance and healing. Off by default, since
+	// a forge's tests rarely need it.
+	Reconciler bool
 }
 
 // GitDB is a running single-node gitdb.
@@ -120,7 +124,7 @@ func Start(t testing.TB, o Options) *GitDB {
 	if o.AuthzMaxTTL > 0 {
 		env = append(env, "GITDB_AUTHZ_PROVIDER_MAX_TTL="+o.AuthzMaxTTL.String())
 	}
-	c := testcluster.New(t, testcluster.Options{Nodes: 1, Routers: 1, Postgres: server(t, o.PostgresDSN), RealTime: true, Env: env})
+	c := testcluster.New(t, testcluster.Options{Nodes: 1, Routers: 1, Postgres: server(t, o.PostgresDSN), RealTime: true, Reconciler: o.Reconciler, Env: env})
 	ctx := context.Background()
 	root, err := store.Bootstrap(ctx, c.DB.DSN("gitdb_migrator"), "root", 24*time.Hour)
 	if err != nil {

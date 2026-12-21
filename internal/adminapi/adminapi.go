@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jonboulle/clockwork"
@@ -669,9 +668,8 @@ func (a *API) renameRepo(r *request) (any, error) {
 	return map[string]any{"id": rp.ID, "path": o.Name + "/" + in.Name, "redirect_seconds": in.RedirectSeconds}, nil
 }
 
-// offerTransfer offers a repo to another org (M5.M1): the first of two approvals, by an admin
-// of the repo's org. The repo is read-only until the transfer finishes or is cancelled; the
-// offer lapses after expires_seconds (default 7 days, at most 30).
+// offerTransfer offers a repo to another org (M5.M1), as name (default its own), for
+// expires_seconds (default 7 days, at most 30).
 func (a *API) offerTransfer(r *request) (any, error) {
 	o, rp, err := a.repo(r)
 	if err != nil {
@@ -685,26 +683,11 @@ func (a *API) offerTransfer(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if in.Name == "" {
-		in.Name = strings.TrimPrefix(rp.Path, o.Name+"/")
-	}
-	if err := checkName("org", in.ToOrg); err != nil {
+	path, ttl, err := a.offer(r.ctx, r.actor, o, rp, in.ToOrg, in.Name, time.Duration(in.ExpiresSeconds)*time.Second)
+	if err != nil {
 		return nil, err
 	}
-	if err := checkName("repo", in.Name); err != nil {
-		return nil, err
-	}
-	if in.ExpiresSeconds == 0 {
-		in.ExpiresSeconds = 7 * 24 * 3600
-	}
-	if in.ExpiresSeconds < 60 || in.ExpiresSeconds > 30*24*3600 {
-		return nil, bad("expires_seconds must be between a minute and 30 days")
-	}
-	path := in.ToOrg + "/" + in.Name
-	if err := a.cfg.Store.OfferTransfer(r.ctx, r.actor, o.ID, rp.ID, path, time.Duration(in.ExpiresSeconds)*time.Second); err != nil {
-		return nil, err
-	}
-	return map[string]any{"repo_id": rp.ID, "from_path": rp.Path, "to_path": path, "expires_seconds": in.ExpiresSeconds}, nil
+	return map[string]any{"repo_id": rp.ID, "from_path": rp.Path, "to_path": path, "expires_seconds": int64(ttl / time.Second)}, nil
 }
 
 func (a *API) transferID(r *request) (Org, int64, error) {

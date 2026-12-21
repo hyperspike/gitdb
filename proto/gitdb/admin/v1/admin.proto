@@ -4,9 +4,10 @@ package gitdb.admin.v1;
 
 import "gitdb/git/v1/common.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
 
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos, /api/v1/users), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -40,6 +41,29 @@ service AdminService {
   // redirects for redirect (0: none; at most a year).
   rpc RenameRepo(RenameRepoRequest) returns (RenameRepoResponse);
   rpc DeleteRepo(DeleteRepoRequest) returns (DeleteRepoResponse);
+
+  // ForkRepo forks a repo into an org (its own by default), as name (the source's by default).
+  // The fork shares the source's object pool, created on the first fork, and is placed on the
+  // pool's nodes (design §8.2). It needs read on the source and admin in the receiving org. On
+  // a node failure the fork is rolled back and the call is UNAVAILABLE, so a retry is safe.
+  rpc ForkRepo(ForkRepoRequest) returns (ForkRepoResponse);
+  // DetachFork takes a fork out of its network: each replica copies the objects it borrows
+  // from the pool, then leaves it. Org admins. Retrying is safe.
+  rpc DetachFork(DetachForkRequest) returns (DetachForkResponse);
+
+  // OfferTransfer offers a repo to another org (M5.M1): the first of two approvals, by an
+  // admin of the repo's org. The repo is read-only until the transfer finishes or is
+  // cancelled. The offer lapses after expires (default 7 days; between a minute and 30 days).
+  rpc OfferTransfer(OfferTransferRequest) returns (OfferTransferResponse);
+  // ListTransfers lists an org's pending transfers, offered by it or to it. Org admins.
+  rpc ListTransfers(ListTransfersRequest) returns (ListTransfersResponse);
+  // AcceptTransfer is the second approval, by an admin of the receiving org. The reconciler
+  // then re-wraps the repo's backup keys under that org's KEK and moves it; the transfer leaves
+  // ListTransfers once it's done, and its last_error says why it hasn't.
+  rpc AcceptTransfer(AcceptTransferRequest) returns (AcceptTransferResponse);
+  // CancelTransfer withdraws (the repo's org) or declines (the receiving org) a transfer not
+  // yet accepted.
+  rpc CancelTransfer(CancelTransferRequest) returns (CancelTransferResponse);
 
   rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
   // GetUser looks a user up by login, for a sync that created one but lost its id. Erased
@@ -76,6 +100,22 @@ message Repo {
   bool public_read = 3;
   string protection_level = 4;
   int64 generation = 5;
+}
+
+// Transfer is a pending move of a repo between orgs.
+message Transfer {
+  int64 repo_id = 1;
+  string from_org = 2;
+  string to_org = 3;
+  // from_path and to_path are "org/name".
+  string from_path = 4;
+  string to_path = 5;
+  google.protobuf.Timestamp offered_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  // accepted_at is set once the receiving org accepted; the reconciler then moves the repo.
+  google.protobuf.Timestamp accepted_at = 8;
+  // last_error is the reconciler's last failure moving it, if any.
+  string last_error = 9;
 }
 
 message User {
@@ -174,6 +214,67 @@ message DeleteRepoRequest {
 }
 
 message DeleteRepoResponse {}
+
+message ForkRepoRequest {
+  // repository is the source.
+  gitdb.git.v1.Repository repository = 1;
+  // org receives the fork; the source's org when empty.
+  string org = 2;
+  // name is the fork's name in org; the source's name when empty.
+  string name = 3;
+}
+
+message ForkRepoResponse {
+  Repo repo = 1;
+  // forked_from is the source's "org/name".
+  string forked_from = 2;
+  // pool is the fork network's object pool.
+  int64 pool = 3;
+}
+
+message DetachForkRequest {
+  gitdb.git.v1.Repository repository = 1;
+}
+
+message DetachForkResponse {}
+
+message OfferTransferRequest {
+  gitdb.git.v1.Repository repository = 1;
+  // to_org is the receiving org's name.
+  string to_org = 2;
+  // name is the repo's name in to_org; its own name when empty.
+  string name = 3;
+  // expires is how long the offer stands; 7 days when unset.
+  google.protobuf.Duration expires = 4;
+}
+
+message OfferTransferResponse {
+  Transfer transfer = 1;
+}
+
+message ListTransfersRequest {
+  string org = 1;
+}
+
+message ListTransfersResponse {
+  repeated Transfer transfers = 1;
+}
+
+message AcceptTransferRequest {
+  // org is the receiving org.
+  string org = 1;
+  int64 repo_id = 2;
+}
+
+message AcceptTransferResponse {}
+
+message CancelTransferRequest {
+  // org is either side's org.
+  string org = 1;
+  int64 repo_id = 2;
+}
+
+message CancelTransferResponse {}
 
 message CreateUserRequest {
   string name = 1;

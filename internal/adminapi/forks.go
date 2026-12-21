@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/hyperspike/gitdb/internal/auth"
@@ -57,10 +58,8 @@ func (a *API) liveNodes(ctx context.Context) ([]Node, error) {
 	return nodes, nil
 }
 
-// createFork forks a repo (design §8.2): PostgreSQL gets the fork at generation 1 with the
-// source's refs; then each of the pool's nodes syncs the source into the pool and heals the
-// fork, which links it to the pool and finds every object already there. If a node fails,
-// the fork is deleted again and the caller may retry.
+// createFork forks a repo (design §8.2) into the org and name of the body (default the
+// source's).
 func (a *API) createFork(r *request) (any, error) {
 	o, src, err := a.repo(r)
 	if err != nil {
@@ -73,43 +72,66 @@ func (a *API) createFork(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if in.Name == "" {
-		in.Name = r.PathValue("repo")
-	}
-	if err := checkName("repo", in.Name); err != nil {
-		return nil, err
-	}
-	to := o
-	if in.Org != "" && in.Org != o.Name {
-		if to, err = a.cfg.Store.OrgByName(r.ctx, in.Org); err != nil {
-			return nil, err
-		}
-	}
-	nodes, err := a.liveNodes(r.ctx)
+	fp, err := a.fork(r.ctx, r.actor, o, src, in.Org, in.Name)
 	if err != nil {
 		return nil, err
-	}
-	path := to.Name + "/" + in.Name
-	fp, err := a.cfg.Store.CreateFork(r.ctx, r.actor, o.ID, src.ID, to.ID, path, nodes, a.cfg.Replication)
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(r.ctx, poolTimeout)
-	defer cancel()
-	for i, n := range fp.Nodes {
-		sibling := fp.Nodes[(i+1)%len(fp.Nodes)]
-		err := a.seedFork(ctx, n, sibling, fp, transport.RepoID(src.ID))
-		if err == nil {
-			continue
-		}
-		a.cfg.Log.WarnContext(r.ctx, "admin api: fork on node failed; rolling back", "node", n, "repo", fp.Repo.ID, "err", err)
-		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(r.ctx), r.actor, to.ID, fp.Repo.ID); derr != nil {
-			a.cfg.Log.ErrorContext(r.ctx, "admin api: rollback of fork failed", "repo", fp.Repo.ID, "err", derr)
-		}
-		return nil, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
 	}
 	return map[string]any{"id": fp.Repo.ID, "path": fp.Repo.Path, "protection_level": fp.Repo.ProtectionLevel,
 		"generation": fp.Repo.Generation, "forked_from": src.Path, "pool": fp.Pool}, nil
+}
+
+// ForkRepo forks the repo (id, or path) into org (default its own) as name (default its own).
+// The store checks read on the source and admin in org.
+func (a *API) ForkRepo(ctx context.Context, actor *auth.Principal, id int64, path, org, name string) (ForkPlacement, Repo, error) {
+	o, src, err := a.GetRepo(ctx, actor, id, path)
+	if err != nil {
+		return ForkPlacement{}, Repo{}, err
+	}
+	fp, err := a.fork(ctx, actor, o, src, org, name)
+	return fp, src, err
+}
+
+// fork creates the fork in PostgreSQL at generation 1 with the source's refs; then each of
+// the pool's nodes syncs the source into the pool and heals the fork, which links it to the
+// pool and finds every object already there. If a node fails, the fork is deleted again and
+// the caller may retry.
+func (a *API) fork(ctx context.Context, actor *auth.Principal, o Org, src Repo, org, name string) (ForkPlacement, error) {
+	if name == "" {
+		name = strings.TrimPrefix(src.Path, o.Name+"/")
+	}
+	if err := checkName("repo", name); err != nil {
+		return ForkPlacement{}, err
+	}
+	to := o
+	if org != "" && org != o.Name {
+		var err error
+		if to, err = a.cfg.Store.OrgByName(ctx, org); err != nil {
+			return ForkPlacement{}, err
+		}
+	}
+	nodes, err := a.liveNodes(ctx)
+	if err != nil {
+		return ForkPlacement{}, err
+	}
+	fp, err := a.cfg.Store.CreateFork(ctx, actor, o.ID, src.ID, to.ID, to.Name+"/"+name, nodes, a.cfg.Replication)
+	if err != nil {
+		return ForkPlacement{}, err
+	}
+	sctx, cancel := context.WithTimeout(ctx, poolTimeout)
+	defer cancel()
+	for i, n := range fp.Nodes {
+		sibling := fp.Nodes[(i+1)%len(fp.Nodes)]
+		err := a.seedFork(sctx, n, sibling, fp, transport.RepoID(src.ID))
+		if err == nil {
+			continue
+		}
+		a.cfg.Log.WarnContext(ctx, "admin api: fork on node failed; rolling back", "node", n, "repo", fp.Repo.ID, "err", err)
+		if derr := a.cfg.Store.DeleteRepo(context.WithoutCancel(ctx), actor, to.ID, fp.Repo.ID); derr != nil {
+			a.cfg.Log.ErrorContext(ctx, "admin api: rollback of fork failed", "repo", fp.Repo.ID, "err", derr)
+		}
+		return ForkPlacement{}, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
+	}
+	return fp, nil
 }
 
 func (a *API) seedFork(ctx context.Context, n, sibling transport.NodeID, fp ForkPlacement, src transport.RepoID) error {
@@ -125,28 +147,41 @@ func (a *API) seedFork(ctx context.Context, n, sibling transport.NodeID, fp Fork
 	return err
 }
 
-// detachFork takes a fork out of its network: every replica copies what it borrows from the
-// pool and unlinks, and only then does PostgreSQL forget the pool, so a replica that couldn't
-// leave still has the pool's refs protecting its objects. Retrying is safe.
 func (a *API) detachFork(r *request) (any, error) {
 	o, rp, err := a.repo(r)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := a.cfg.Store.RepoReplicas(r.ctx, rp.ID)
+	return map[string]string{"status": "detached"}, a.detach(r.ctx, r.actor, o, rp)
+}
+
+// DetachFork takes the repo (id, or path) out of its fork network. Org admins.
+func (a *API) DetachFork(ctx context.Context, actor *auth.Principal, id int64, path string) error {
+	o, rp, err := a.GetRepo(ctx, actor, id, path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, poolTimeout)
+	return a.detach(ctx, actor, o, rp)
+}
+
+// detach takes a fork out of its network: every replica copies what it borrows from the pool
+// and unlinks, and only then does PostgreSQL forget the pool, so a replica that couldn't leave
+// still has the pool's refs protecting its objects. Retrying is safe.
+func (a *API) detach(ctx context.Context, actor *auth.Principal, o Org, rp Repo) error {
+	nodes, err := a.cfg.Store.RepoReplicas(ctx, rp.ID)
+	if err != nil {
+		return err
+	}
+	lctx, cancel := context.WithTimeout(ctx, poolTimeout)
 	defer cancel()
 	for _, n := range nodes {
 		cl, err := a.cfg.Nodes.Get(n)
 		if err == nil {
-			err = cl.LeavePool(ctx, transport.RepoID(rp.ID))
+			err = cl.LeavePool(lctx, transport.RepoID(rp.ID))
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
+			return fmt.Errorf("%w: node %s: %v", ErrNoNodes, n, err)
 		}
 	}
-	return map[string]string{"status": "detached"}, a.cfg.Store.DetachFork(r.ctx, r.actor, o.ID, rp.ID)
+	return a.cfg.Store.DetachFork(ctx, actor, o.ID, rp.ID)
 }
