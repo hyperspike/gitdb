@@ -204,10 +204,15 @@ func (c *Client) Heal(ctx context.Context, repo transport.RepoID, target transpo
 	return transport.Generation(r.AppliedGeneration), nil
 }
 
-// RunHooks implements transport.NodeClient.
+// RunHooks implements transport.NodeClient. Hooks (a secret scan, the forge's policy hook)
+// can take far longer than a control RPC, so the caller's deadline (hook_timeout) bounds it;
+// the control timeout applies only when the caller has none.
 func (c *Client) RunHooks(ctx context.Context, req transport.HookRequest) (transport.HookResult, error) {
-	ctx, cancel := c.ctx(ctx)
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = c.ctx(ctx)
+		defer cancel()
+	}
 	r, err := c.ctrl.RunHooks(ctx, hookRequestToPB(req))
 	if err != nil {
 		return transport.HookResult{}, c.wrap("run hooks", err)

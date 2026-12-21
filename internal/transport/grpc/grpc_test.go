@@ -288,8 +288,19 @@ func TestNodeIdentityChecked(t *testing.T) {
 	}
 }
 
-// slowNode blocks control RPCs until the context ends.
+// slowNode blocks control RPCs until the context ends; RunHooks takes hookDelay.
 type slowNode struct{ *node.Stub }
+
+const hookDelay = 300 * time.Millisecond
+
+func (s slowNode) RunHooks(ctx context.Context, req transport.HookRequest) (transport.HookResult, error) {
+	select {
+	case <-time.After(hookDelay):
+		return s.Stub.RunHooks(ctx, req)
+	case <-ctx.Done():
+		return transport.HookResult{}, ctx.Err()
+	}
+}
 
 func (s slowNode) Apply(ctx context.Context, _ transport.RepoID, _ transport.Generation) (transport.Generation, error) {
 	<-ctx.Done()
@@ -307,6 +318,16 @@ func TestControlDeadline(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("took %v, want about 100ms", d)
+	}
+	// RunHooks goes by the caller's deadline (hook_timeout), not the control timeout; with none
+	// it gets the control timeout.
+	hctx, cancel := context.WithTimeout(ctx(t), 10*hookDelay)
+	defer cancel()
+	if _, err := c.RunHooks(hctx, transport.HookRequest{Repo: 1, Tx: transport.TxID{1}}); err != nil {
+		t.Fatalf("hooks slower than the control timeout, within the caller's: %v", err)
+	}
+	if _, err := c.RunHooks(context.Background(), transport.HookRequest{Repo: 1, Tx: transport.TxID{1}}); !errors.Is(err, transport.ErrUnavailable) {
+		t.Fatalf("hooks with no deadline: %v, want the control timeout", err)
 	}
 }
 
