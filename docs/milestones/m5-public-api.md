@@ -10,7 +10,7 @@ Status: **Code-complete**. Built 2026-12-20 and tested end to end:
 - `gitdb.admin.v1.AdminService`: orgs, repos and users over gRPC on the public API listener, so the forge needs one protocol (see M5.R1's as-built);
 - `gitdbtest`, for the forge's tests: single-node gitdb in-process on a PostgreSQL server the caller runs, with a forge service account (act_as, site admin) and `CreateOrg`, `CreateRepo`, `CreateUser`, `Push`, `PushAs`, `LsRemote`, `PrincipalID`, `Advance` and `Client` helpers (`pgtest.Connect`, `testcluster.Options.Postgres` and `RealTime` underneath). `Options.AuthzProvider` (a unix socket) and `AuthzMaxTTL` put the router under a forge's AuthzProvider; `TestAuthzProvider` runs one on the generated stubs alone.
 
-Still open: T2 and the `upload-pack` p99 exit criterion need benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md)
+Still open: T2 and the `upload-pack` p99 exit criterion need benchmark hardware. · Plan: [plan.md §5](../plan.md#m5--public-git-api-for-the-forge) · Previous: [M4](m4-production-readiness.md) · Next: [M6](m6-forge-followups.md)
 
 **Goal:** a forge with no local repos and no `git` binary can render, edit and merge everything through gitdb. Hagane, the Hyperspike forge, is new code, built API-first. Its architecture draft (`hagane/docs/README.md` §4.1, §4.4, §4.5 and §6) chose gitdb as its only storage path. This milestone reverses one v1 non-goal, "a server-side merge or edit API" (design §1). The other v1 non-goals stand: LFS, multi-region, millions of repos, packs of hot repos in object storage, and SHA-256.
 
@@ -538,9 +538,9 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 | `ref_log.seq` assignment: serialized, or held back until gaps close (M5.E1) | Held back at the oldest running transaction (xmin), so there are no gaps to wait out and pushes take no new lock (M5.E1 as-built, 2026-12-20) |
 | Token issuer (Hagane architecture §8 open 2) | Decided 2026-12-20: the forge issues tokens, and gitdb trusts it as a user-token issuer (M5.A2 as-built) |
 | Repo transfers between orgs (M5.M1): what moves with the repo (refs only, or `ref_log` and backups too) and how backups are re-keyed | Decided 2026-12-20: two approvals, one to release the repo and one to accept it and re-encrypt its backups; the whole repo moves, history and backups included, and backup DEKs are re-wrapped under the receiving org's KEK (M5.M1 as-built) |
-| Event transport beyond Postgres plus gRPC streams, such as NATS (Hagane architecture §8 open 7) | Open; Postgres is recommended to start |
-| Server-side commit signing (M5.W1) | Open; writes are unsigned, with the caller's author and committer (M5.W1 as-built) |
-| Licence for the public API and its clients (Hagane architecture §8 open 8) | Open |
+| Event transport beyond Postgres plus gRPC streams, such as NATS (Hagane architecture §8 open 7) | Decided 2026-12-21: the Postgres outbox with gRPC streams (M5.E1) first; NATS later, fed from the same `ref_log` |
+| Server-side commit signing (M5.W1) | Decided 2026-12-21: gitdb signs what it writes with the org's key, or the instance key, held in OpenBao Transit; users' own signatures on pushed commits are kept as they are. Built in [M6.G1](m6-forge-followups.md#m6g1-server-side-commit-signing); until then writes are unsigned |
+| Licence for the public API and its clients (Hagane architecture §8 open 8) | Decided 2026-12-21: Apache-2.0 for the `api` module (`api/LICENSE`). The server's licence is a separate decision, still open |
 
 ## Risks for this milestone
 

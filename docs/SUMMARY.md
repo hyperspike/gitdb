@@ -10,6 +10,7 @@
   - [M4 — Production readiness](milestones/m4-production-readiness.md)
     - [Game day rehearsal, 2026-12-13](gameday-2026-12-13.md)
   - [M5 — Public git API for the forge](milestones/m5-public-api.md)
+  - [M6 — Forge follow-ups](milestones/m6-forge-followups.md)
 - [Implementation language](language-evaluation.md)
 - [Spike: router tee, Go vs Rust](spike-router-tee.md)
 

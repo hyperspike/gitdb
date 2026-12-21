@@ -361,7 +361,17 @@ Source: Hagane's architecture draft (`hagane/docs/README.md` §4.1, §4.4, §4.5
 - Diff, blame and merge output match the `git` CLI in differential tests (§4.7), including renames, binary files and conflicts.
 - Under the M2 load mix, API reads raise `upload-pack` p99 by no more than 25% (a starting target, like M3's).
 
-### v2 (after M5)
+### M6 — Forge follow-ups
+
+Source: Hagane's architecture draft (`hagane/docs/README.md` §4.1, the "From the inventory" rows) and inventory (`hagane/docs/research/inventory/`). Detail: [milestones/m6-forge-followups.md](milestones/m6-forge-followups.md)
+
+**Goal:** Hagane's stages S3 to S5 need nothing outside gitdb's gRPC API. Also server-side commit signing and restoring deleted repos.
+
+- **Phase 1 (Hagane S3):** AdminService parity (forks, transfers, restore, wikis), PR-merge context in PolicyHook, reads for pull requests (patch-id, ChangedPaths, ListNewCommits, ListAncestryMerges, BlameReverse, fork heads), Grep, CheckAttributes, bundles, ApplyPatch, CreateTag, SyncFork.
+- **Phase 2:** signing with org and instance keys in OpenBao Transit; a 30-day delete grace with instant restore.
+- **Phase 3 (Hagane S5):** pull and push mirrors with host policy at dial time.
+
+### v2 (after M6)
 
 Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URIs (§9.4). Planned separately once M4 numbers exist.
 
@@ -379,9 +389,12 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M4 | Open question 6: deployment target (Kubernetes or bare metal), which decides the front door and packaging | Front door chosen 2026-12-13: Kubernetes with Cilium (M4.D1). Packaging chosen 2026-12-14: Kubernetes only, a Helm chart plus an operator for node lifecycle (M4.K1); bare metal not supported |
 | M5 | Read API designed together with the forge's OpenAPI operations (Hagane spike 3) | **Settled** 2026-12-20: `ViewService` plus the R2 reads, with budgets (M5.R3 as-built) |
 | M5 | Where the public API is served: the router terminates it and the node executes it (proposed), or a separate API tier | The router terminates it and forwards reads to a node read listener (built 2026-12-20, M5.R1) |
-| M5.A1 | Token issuer: the forge issues the tokens gitdb verifies, or both trust the IdP (Hagane architecture §8 open 2; the forge is recommended there) | Open |
-| M5 | Event transport: Postgres outbox plus gRPC streams (recommended), or NATS (Hagane architecture §8 open 7) | Open |
-| M5 | Licence for gitdb's public API and clients (Hagane architecture §8 open 8) | Open |
+| M5.A1 | Token issuer: the forge issues the tokens gitdb verifies, or both trust the IdP (Hagane architecture §8 open 2; the forge is recommended there) | **Settled** 2026-12-20: the forge issues them (M5.A2) |
+| M5 | Event transport: Postgres outbox plus gRPC streams (recommended), or NATS (Hagane architecture §8 open 7) | **Settled** 2026-12-21: gRPC streams first, NATS later |
+| M5 | Licence for gitdb's public API and clients (Hagane architecture §8 open 8) | **Settled** 2026-12-21: Apache-2.0 for the `api` module |
+| M6 | Server-side commit signing | **Settled** 2026-12-21: org key, else instance key, in OpenBao Transit (M6.G1) |
+| M6 | Restoring deleted repos | **Settled** 2026-12-21: kept whole for `delete_grace` (30d), then purged; erasure skips the grace (M6.D1) |
+| M6 | Licence for the gitdb server | Open |
 | after v1 | Open questions 2 (ref advertisement from PG), 3 (scaling past 100k repos), 4 (SHA-256) | Deferred |
 
 ---

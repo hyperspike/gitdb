@@ -1,0 +1,146 @@
+# M6 — Forge follow-ups
+
+Status: **Planned** (drafted 2026-12-21) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+
+**Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
+
+**Why it's needed.**
+- Hagane's architecture draft (`hagane/docs/README.md` §4.1) lists "From the inventory" and "From the repos inventory" rows that M5 did not build. Hagane needs them from S3 on.
+- Hagane's inventory (`hagane/docs/research/inventory/README.md`, "Gaps this inventory adds to the plan", and `repos-code.md`, "What this needs from gitdb") adds PR-specific reads and the PolicyHook's PR-merge context.
+- Hagane is gRPC-only (Hagane `f020b6d`), so admin operations that exist only on the REST admin API (forks, transfers) are gaps too.
+- Two decisions were left open in M5 and settled on 2026-12-21: commit signing (M6.G1) and restoring deleted repos (M6.D1).
+
+**Gates:**
+- M4's hardware validation still gates use outside this team, as for M5.
+- New RPCs follow M5's rules: added only when a Hagane page or operation needs one, `buf breaking`, fields added and never renumbered.
+
+The phases are ordered by when Hagane needs each item. Phase 1 blocks S3. Phase 2 is needed before anyone else uses gitdb. Phase 3 is needed by S5 (migration import).
+
+---
+
+## Work items
+
+### Phase 1: what Hagane's S3 needs
+
+#### M6.A1 AdminService parity
+
+**Deps:** M5 AdminService
+
+- Add to `gitdb.admin.v1.AdminService` what only the REST admin API has today:
+  - `ForkRepo`: the source's pool is created on its first fork, and the fork is placed on the pool's nodes (M3.M2, `internal/adminapi/forks.go`);
+  - `ReleaseRepo` and `AcceptRepo`: the two approvals of a transfer between orgs (M5.M1);
+  - `RestoreRepo` (M6.D1).
+- **Wikis.** A wiki is an ordinary sibling repo (M5.M1). *To decide here:* whether `CreateRepo` takes a `with_wiki` flag, or Hagane creates `<name>.wiki` itself and gitdb only reserves the suffix. The flag is suggested, so rename, transfer and delete move both together.
+- Each RPC is checked by the same role and site-admin rules as its REST counterpart, and `gitdbtest` gets `Fork` and `Transfer` helpers.
+
+#### M6.H1 PR-merge context in PolicyHook
+
+**Deps:** M5.A3, M3.H2
+
+- A server-side merge carries the context Forgejo passes through environment variables today:
+  - the pusher, and the user it acts for (M5.A3 already has both);
+  - the deploy key, when the write came through one;
+  - "this is a server merge for PR N", with the PR's base and head oids.
+- New optional fields in `gitdb.hook.v1`'s check request, filled from new optional fields on `OperationService` requests (`MergeBranch`, `SpeculativeMerge` publish, `UpdateRefs`). Only callers with `act_as` may set them, so a user can't claim a PR merge.
+- Pushes leave them empty. A PolicyHook can then tell "merged through PR 12" from "pushed straight to main".
+- The context goes into `audit_log`, not `ref_log`, so the event stream's schema doesn't change.
+
+#### M6.P1 Reads for pull requests
+
+**Deps:** M5.R2
+
+From Hagane's `pull-requests.md` deep dive:
+- **Patch-id** (`git patch-id --stable`) per commit and for a range, so the forge can tell which reviews went stale after a force-push.
+- **`ChangedPaths`** between two commits: paths and change types only, with no hunks. Cheaper than `FileList` for CODEOWNERS and path rules.
+- **`ListNewCommits`**: the commits in a range that no ref other than the ones named already reaches. Used for signature checks and per-commit policy.
+- **`ListAncestryMerges`**: whether a branch was merged into the base outside the forge, so the PR can be closed as manually merged.
+- **`BlameReverse`**: where a line from an old commit ended up, so review comments can be moved forward or marked outdated.
+- **Fork heads in the base repo.** `refs/pull/N/head` in the base can point at a commit pushed only to a fork. A fork and its source share a pool (M3.M2), so the objects are there. The work is a write path for the forge (`act_as`) that sets the ref without receiving a pack, after checking that the object is in the pool.
+- **`Replay`** (rebase) is already `MergeBranch`'s rebase mode. *Check with Hagane* that this covers it before adding an RPC.
+
+#### M6.R1 Other reads
+
+- **`Grep`** at a revision: `git grep` with a pattern, path filters and caps on matches and time, streamed.
+- **`CheckAttributes`**, batched: `.gitattributes` values for many paths at one revision (`git check-attr --stdin -z`). Used for linguist overrides, LFS pointers and `linguist-generated` in diffs.
+- **Bundles from `GetArchive`**: `git bundle create`, streamed. Archives already stream and cache by tree id; a bundle is cached by the set of ref values.
+
+#### M6.W1 Other writes
+
+Each one goes through M5.W1's path: computed on one current node, fetched to the quorum, then RunHooks and the CAS.
+- **`ApplyPatch`**: a 3-way `git apply --3way` of a patch or a series (`git am`) in the quarantine, onto a branch with an expected old oid. Conflicts are reported the way `ConflictService` reports them.
+- **`CreateTag`**: an annotated tag with the caller as tagger, signed under M6.G1.
+- **`SyncFork`**: fast-forward a fork's branch to its source's, or merge it when it has diverged. Both repos are in one pool, so nothing needs to be fetched.
+
+### Phase 2: signing and deletion
+
+#### M6.G1 Server-side commit signing
+
+**Deps:** M5.W1, M4.B1 (`internal/keys`, design §11.8)
+
+**Decided 2026-12-21:** gitdb signs every commit and tag it creates, with the org's key, or the instance key when the org has none. The private keys live in OpenBao Transit.
+
+- **What gets signed.** Merge, squash and rebase commits, cherry-picks, reverts, `CommitFiles`, `ApplyPatch`, conflict resolutions and `CreateTag`. A rebase or squash rewrites the user's commits, so their signatures can't survive; the server's signature says "gitdb wrote this for user X" (committer is the caller, as today).
+- **Commits users sign themselves are already handled.** Pushed commits keep their gpgsig header byte for byte, and `GetCommit` reports `signed`. Checking those signatures against the user's keys, and showing "Verified", stays in Hagane, which holds the users' keys.
+- **Keys.**
+  - One instance key, and optionally one per org. Each is a Transit key (`ed25519`), named by config like the backup KEKs (design §11.8). Nodes ask Transit to sign; no private key is ever on a node.
+  - A `Signer` interface in `internal/keys`, beside `KEK`, with a Transit backend and a local file backend for compose and `gitdbtest`. AWS KMS only if a tenant asks, since KMS has no ed25519.
+  - The org's key is chosen by the repo's org at signing time, so a transfer (M5.M1) signs later commits with the new org's key and leaves old ones alone.
+- **Formats.** SSH signatures (`gpg.format=ssh`, the `SSHSIG` wrapper around a raw ed25519 signature) first, since git checks them natively with an allowed-signers file. OpenPGP second, built in Go with no `gpg` binary: a v4 EdDSA signature packet over the commit, with Transit signing the digest.
+- **Public keys.** `AdminService.ListSigningKeys` returns the instance and org keys, every Transit version, with the time ranges each was current. Hagane shows "Verified (org)" from them, and can publish them like GitHub's web-flow key.
+- **Rotation.** Rotating a Transit key adds a version. Old versions stay listed so old commits still verify. Removing a version is an explicit admin action, and the API says that commits signed with it no longer verify.
+- **Failure.** When Transit is unreachable, writes that must be signed fail with `UNAVAILABLE`, retryable. A per-org setting `signing: required|best_effort` chooses between that and writing unsigned with a metric (`gitdb_commits_unsigned_total`). The default is `required`. Pushes are unaffected (F32 stays off the hot path).
+- **Later, if Hagane asks:** commits a user signs through the API. `CommitFiles` builds the commit on the server, so this needs two steps: one RPC returns the unsigned commit object, the client signs it, and a second writes it with the signature, under the same expected old oid.
+- **Tests:** a signed merge verifies with `git verify-commit` against the published key; rotation keeps old commits verifying; Transit down under `required` fails retryably; a transfer switches keys.
+
+#### M6.D1 Restoring deleted repos
+
+**Deps:** M4.B2, M4.B5
+
+**Decided 2026-12-21:** a deleted repo is kept whole for a grace period (30 days by default) and can be restored instantly during it. After that it's purged.
+
+Today a delete soft-deletes the repo and frees its name, `purge-deleted` wipes its replicas within about a minute, and only its backups remain, for `backup_retention`. Restoring a deleted repo into a new row was left open in M4.B2.
+
+- **Grace.** `purge-deleted` purges only repos deleted longer than `delete_grace` (new, default 30d) ago. Until then the replicas stay, and maintenance and backups skip the repo. Nothing is served from it.
+- **`RestoreRepo`** (M6.A1, and the REST admin API): a metadata change that keeps the repo id, generation and `ref_log`. It takes the old name back if it's free, or a name the caller gives. An event goes on the stream so the forge sees it.
+- **Bounds checked at start.** The reconciler refuses to start unless `delete_grace` ≤ `backup_retention`, so a restore point always exists for the whole grace period.
+- **Erasure skips the grace.** An erasure request, an org erasure or an explicit "delete now" goes straight to the purge, since `erasure_window` (7d) is shorter than the grace. `TestHistoryRewriteErasure` and the crypto-shred tests keep passing.
+- **After the grace**, restoring from backup into a new row (the M4.B2 open item) is the fallback, while bundles are still inside retention.
+- **Quota.** A repo in grace still counts against its org's space. Admins can purge early.
+- **Metrics and tests:** `gitdb_repos_deleted_pending` gauge; `TestDeleteGraceRestore` (delete, restore, push, fetch, same id), `TestDeleteGracePurge` (clock past the grace), and the erasure path skipping it.
+
+### Phase 3: mirrors
+
+#### M6.X1 Mirrors
+
+**Deps:** M6.W1
+
+The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub) and by pull and push mirrors.
+- `MirrorService.Fetch` and `Push`: refspecs, prune, and a credentials handle. The forge keeps the credentials in OpenBao and passes a reference, never the secret.
+- **Host policy at dial time**: an allow and deny list checked on the resolved address, not the name, so a mirror can't be pointed at internal services (SSRF).
+- A fetched pack goes through the push path (quarantine, quorum, RunHooks, CAS), so mirrored refs get the same checks.
+- Runs on the node's bulk listener with its own admission limit, so an import can't starve fetches.
+
+---
+
+## Exit criteria
+
+- Hagane's S3 builds on gitdb's gRPC API alone: forks, transfers, PR heads from forks, stale-review detection and manual-merge detection work with no REST call.
+- A PolicyHook rejects a PR merge using the PR-merge context, and the same push without it is told apart.
+- Every commit and tag gitdb writes verifies with `git verify-commit` or `git verify-tag` against the published key, across a key rotation and an org transfer.
+- A repo deleted 29 days ago restores with its id and history. One deleted 31 days ago is purged. An erasure request purges at once.
+- A mirror fetch to a denied address is refused before connecting.
+
+## Open decisions
+
+| Item | Status |
+|---|---|
+| Wikis: a `with_wiki` flag on `CreateRepo`, or the forge creates `<name>.wiki` (M6.A1) | Open; the flag is suggested |
+| Whether `MergeBranch`'s rebase mode covers Hagane's `Replay` (M6.P1) | Open; check with Hagane |
+| Commits users sign through the API, with a two-step RPC (M6.G1) | Deferred until Hagane asks |
+| Signing in AWS KMS for tenants that bring their own keys (no ed25519) | Deferred |
+
+## Risks for this milestone
+
+- **Signing adds OpenBao to the write path.** A Transit outage stops server-side writes under `signing: required`. Pushes are unaffected. Mitigations: retryable errors, the per-org setting, and an alert on Transit errors.
+- **The grace period keeps data longer.** Repos in grace use disk and count against quota, and they must never delay an erasure. The erasure path skips the grace, and a test proves it.
+- **Mirrors open outbound connections from nodes.** Host policy on the resolved address, and a separate admission limit.
