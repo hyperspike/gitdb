@@ -349,47 +349,48 @@ func (s AdminStore) OfferTransfer(ctx context.Context, actor *auth.Principal, or
 // AcceptTransfer implements adminapi.Store.
 func (s AdminStore) AcceptTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		wiki, err := wikiTransfer(ctx, tx, actor, repo)
-		if err != nil {
+		// The wiki's transfer, offered with the repo's; looked up first (cancelling removes
+		// the repo's), but the repo's call decides whether the caller may.
+		wiki, _ := wikiTransfer(ctx, tx, actor, repo)
+		if _, err := tx.Exec(ctx, `SELECT gitdb.admin_accept_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), repo); err != nil || wiki == 0 {
 			return err
 		}
-		for _, id := range []int64{repo, wiki} {
-			if id == 0 {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `SELECT gitdb.admin_accept_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), id); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_accept_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), wiki)
+		return err
 	})
 }
 
 // CancelTransfer implements adminapi.Store.
 func (s AdminStore) CancelTransfer(ctx context.Context, actor *auth.Principal, org, repo int64) error {
 	return s.inOrg(ctx, org, func(tx pgx.Tx) error {
-		wiki, err := wikiTransfer(ctx, tx, actor, repo)
-		if err != nil {
+		// The wiki's transfer, offered with the repo's; looked up first (cancelling removes
+		// the repo's), but the repo's call decides whether the caller may.
+		wiki, _ := wikiTransfer(ctx, tx, actor, repo)
+		if _, err := tx.Exec(ctx, `SELECT gitdb.admin_cancel_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), repo); err != nil || wiki == 0 {
 			return err
 		}
-		for _, id := range []int64{repo, wiki} {
-			if id == 0 {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `SELECT gitdb.admin_cancel_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), id); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err := tx.Exec(ctx, `SELECT gitdb.admin_cancel_repo_transfer($1, $2, $3)`, actor.ID, cred(actor), wiki)
+		return err
 	})
 }
 
 // wikiTransfer finds the pending transfer of repo's wiki, offered with it: the one to repo's
 // to_path + ".wiki", in the same direction. The receiving org can't see the giving org's
 // repos, so it goes by the transfers both orgs see.
-func wikiTransfer(ctx context.Context, tx pgx.Tx, actor *auth.Principal, repo int64) (int64, error) {
-	var wiki int64
-	err := tx.QueryRow(ctx, `SELECT w.repo_id FROM gitdb.org_repo_transfers($1, $2) t
+// It runs in a savepoint, so its failure doesn't abort tx.
+func wikiTransfer(ctx context.Context, tx pgx.Tx, actor *auth.Principal, repo int64) (wiki int64, err error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if err != nil {
+			_ = sp.Rollback(ctx)
+		} else {
+			err = sp.Commit(ctx)
+		}
+	}()
+	err = sp.QueryRow(ctx, `SELECT w.repo_id FROM gitdb.org_repo_transfers($1, $2) t
 		JOIN gitdb.org_repo_transfers($1, $2) w ON w.to_path = t.to_path || '.wiki' AND w.from_org = t.from_org AND w.to_org = t.to_org
 		WHERE t.repo_id = $3 AND w.accepted_at IS NULL`, actor.ID, cred(actor), repo).Scan(&wiki)
 	if errors.Is(err, pgx.ErrNoRows) {

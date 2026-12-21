@@ -236,6 +236,7 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 				Timeout: cfg.ReadTimeout.D(), ArchiveDir: filepath.Join(cfg.DataDir, "cache", "archives"),
 				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize), ScratchDir: filepath.Join(cfg.DataDir, "scratch"),
 				Scope: cfg.NodeID, Signer: signer, SigningBestEffort: cfg.SigningMode == "best_effort", OnUnsigned: unsigned.Inc,
+				SigningFormat:     cfg.SigningFormat,
 				MirrorConcurrency: cfg.MirrorConcurrency, MirrorTimeout: cfg.MirrorTimeout.D(), Egress: policy,
 				Secrets: secrets, SecretPrefix: cfg.MirrorSecretPrefix})
 			if err != nil {
@@ -467,6 +468,11 @@ func nodeSigner(ctx context.Context, log *slog.Logger, cfg config.Node) (keys.Si
 	case "required", "best_effort":
 	default:
 		return nil, fmt.Errorf("signing_mode %q: want required or best_effort", cfg.SigningMode)
+	}
+	switch cfg.SigningFormat {
+	case "ssh", "openpgp":
+	default:
+		return nil, fmt.Errorf("signing_format %q: want ssh or openpgp", cfg.SigningFormat)
 	}
 	if cfg.SigningKeys == "" {
 		log.InfoContext(ctx, "signing_keys is not set: API writes' commits are unsigned")

@@ -205,8 +205,8 @@ message CreateRepoRequest {
   // name is the repo's name within org.
   string name = 2;
   bool public_read = 3;
-  // with_wiki also creates the repo's wiki, "<name>.wiki", on the same nodes (M6.A1). Names
-  // ending in .wiki are otherwise refused.
+  // with_wiki also creates the repo's wiki, "<name>.wiki", on the same nodes (M6.A1);
+  // ALREADY_EXISTS, with neither made, when a repo of that name exists.
   bool with_wiki = 4;
 }
 
@@ -412,6 +412,12 @@ message SigningKey {
   // fingerprint is OpenSSH's, "SHA256:...".
   string fingerprint = 6;
   google.protobuf.Timestamp created = 7;
+  // openpgp_fingerprint is the key's OpenPGP v4 fingerprint, for gpg.format=openpgp
+  // signatures (nodes' signing_format openpgp); its creation time is created's.
+  string openpgp_fingerprint = 8;
+  // openpgp_public_key is the key as an armored, self-certified OpenPGP public key for gpg
+  // --import; empty when the router's signing token may not sign, which certifying needs.
+  string openpgp_public_key = 9;
 }
 
 message RotateSigningKeyRequest {

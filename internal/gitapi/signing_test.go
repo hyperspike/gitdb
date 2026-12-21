@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,5 +154,87 @@ func TestServerSigning(t *testing.T) {
 	f.land(u, pack)
 	if obj := git(t, f.work, "cat-file", "-p", u.GetCommitId()); strings.Contains(obj, "gpgsig") {
 		t.Fatalf("a best-effort commit carries a signature:\n%s", obj)
+	}
+}
+
+// pgpVerifier returns git config that verifies OpenPGP signatures against pubs only: a gpg
+// wrapper with a keyring of its own, which it fills before each verify.
+func pgpVerifier(t *testing.T, pubs ...[]byte) []string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "gpg") // short: gpg's socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	asc := filepath.Join(home, "keys.asc")
+	if err := os.WriteFile(asc, bytes.Join(pubs, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(home, "gpg.sh")
+	script := "#!/bin/sh\ngpg --homedir '" + home + "' --batch --quiet --import '" + asc + "' >/dev/null 2>&1\nexec gpg --homedir '" + home + "' \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { // #nosec G306 -- a test script git must run
+		t.Fatal(err)
+	}
+	return []string{"-c", "gpg.program=" + wrapper, "-c", "gpg.format=openpgp"}
+}
+
+// M6.G1 OpenPGP: with signing_format openpgp, commits and tags verify with git and gpg
+// against the published, certified keys, and not against another key.
+func TestServerSigningOpenPGP(t *testing.T) {
+	f := newFixture(t)
+	signer := &keys.FileSigner{Dir: t.TempDir()}
+	f.signer = signer
+	f.config = func(c *Config) { c.SigningFormat = "openpgp" }
+	f.serve()
+	if _, err := signer.RotateKey(context.Background(), 4); err != nil {
+		t.Fatal(err)
+	}
+	tip := git(t, f.work, "rev-parse", "main")
+	res, pack, err := f.compute(&nodev1.ComputeHeader{OrgId: 4, Op: &nodev1.ComputeHeader_MergeBranch{MergeBranch: &gitv1.MergeBranchRequest{
+		TargetBranch: "main", ExpectedTarget: tip, Source: "feature", Committer: bob}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.land(res, pack)
+	tr, pack, err := f.compute(&nodev1.ComputeHeader{OrgId: 4, Op: &nodev1.ComputeHeader_CreateTag{CreateTag: &gitv1.CreateTagRequest{
+		Name: "pgp", Target: "main", Tagger: bob, Message: []byte("an OpenPGP-signed tag")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.land(tr, pack)
+	if obj := git(t, f.work, "cat-file", "-p", res.GetCommitId()); !strings.Contains(obj, "\ngpgsig -----BEGIN PGP SIGNATURE-----\n ") {
+		t.Fatalf("the merge isn't OpenPGP-signed:\n%s", obj)
+	}
+	pub := func(org int64) []byte {
+		ks, err := signer.Keys(context.Background(), org)
+		if err != nil || len(ks) == 0 {
+			t.Fatal(ks, err)
+		}
+		p, err := keys.PGPPublicKey(context.Background(), signer, ks[len(ks)-1], "gitdb (org)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	verify := func(cfg []string, what, id string) (string, error) {
+		var stdout, stderr bytes.Buffer
+		err := clientGit.Run(context.Background(), gitexec.Cmd{Dir: f.work, Stdout: &stdout, Stderr: &stderr,
+			Args: append(slices.Clone(cfg), "verify-"+what, "--raw", id)})
+		return stdout.String() + stderr.String(), err
+	}
+	good := pgpVerifier(t, pub(4))
+	for what, id := range map[string]string{"commit": res.GetCommitId(), "tag": "pgp"} {
+		if out, err := verify(good, what, id); err != nil || !strings.Contains(out, "GOODSIG") {
+			t.Fatalf("git verify-%s: %v\n%s", what, err, out)
+		}
+	}
+	if _, _, err := signer.Sign(context.Background(), 0, []byte("make the instance key")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := verify(pgpVerifier(t, pub(0)), "commit", res.GetCommitId()); err == nil {
+		t.Fatalf("org 4's commit verifies with the instance key:\n%s", out)
 	}
 }

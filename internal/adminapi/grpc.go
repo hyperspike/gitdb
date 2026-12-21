@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"golang.org/x/crypto/ssh"
@@ -464,7 +465,9 @@ func (g *GRPC) ListSigningKeys(ctx context.Context, req *adminv1.ListSigningKeys
 			if err != nil {
 				return nil, g.grpcErr(ctx, "ListSigningKeys", err)
 			}
-			out.Keys = append(out.Keys, signingKeyPB(k, pub, names[k.Org]))
+			pb := signingKeyPB(k, pub, names[k.Org])
+			pb.OpenpgpPublicKey = g.API.pgpKey(ctx, s, k, names[k.Org])
+			out.Keys = append(out.Keys, pb)
 		}
 	}
 	return out, nil
@@ -473,7 +476,31 @@ func (g *GRPC) ListSigningKeys(ctx context.Context, req *adminv1.ListSigningKeys
 func signingKeyPB(k keys.SigningKey, pub ssh.PublicKey, org string) *adminv1.SigningKey {
 	ak, _ := keys.SSHAuthorizedKey(k)
 	return &adminv1.SigningKey{Name: k.Name, OrgId: k.Org, Org: org, Version: int32(k.Version), // #nosec G115 -- key versions
-		PublicKey: ak, Fingerprint: ssh.FingerprintSHA256(pub), Created: timestamppb.New(k.Created)}
+		PublicKey: ak, Fingerprint: ssh.FingerprintSHA256(pub), Created: timestamppb.New(k.Created),
+		OpenpgpFingerprint: keys.PGPFingerprint(k)}
+}
+
+// pgpKey is k's certified OpenPGP public key, or empty when this router's signer can't
+// certify it (its token may not sign).
+func (a *API) pgpKey(ctx context.Context, s keys.Signer, k keys.SigningKey, org string) string {
+	uid := "gitdb"
+	if k.Org != 0 {
+		if org == "" {
+			org = fmt.Sprintf("org %d", k.Org)
+		}
+		uid = "gitdb (" + org + ")"
+	}
+	id := fmt.Sprintf("%s/%d/%s", k.Name, k.Version, uid)
+	if v, ok := a.pgpKeys.Load(id); ok {
+		return v.(string)
+	}
+	b, err := keys.PGPPublicKey(ctx, s, k, uid)
+	if err != nil {
+		a.cfg.Log.DebugContext(ctx, "admin: can't certify the OpenPGP signing key", "key", id, "err", err)
+		return ""
+	}
+	a.pgpKeys.Store(id, string(b))
+	return string(b)
 }
 
 // RotateSigningKey implements adminv1.AdminServiceServer (M6.G1).

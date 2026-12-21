@@ -637,8 +637,15 @@ func TestWikis(t *testing.T) {
 	}
 	id := cr.GetRepo().GetId()
 	repo := &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}
-	_, err = forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "notes.wiki"})
-	want(err, codes.InvalidArgument, "a repo named like a wiki")
+	// A sibling made directly (M5.M1) is an ordinary repo, which keeps its namesake from
+	// taking a wiki; the namesake isn't left half-made.
+	if _, err := forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "notes.wiki"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "notes", WithWiki: true})
+	want(err, codes.AlreadyExists, "a wiki whose name is taken")
+	_, err = forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/notes"}}})
+	want(err, codes.NotFound, "the repo of a refused wiki")
 	w, err := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/docs.wiki"}}})
 	if err != nil || w.GetRepo().GetWikiOf() != id {
 		t.Fatalf("GetRepo of the wiki: %v %v", w, err)

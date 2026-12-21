@@ -790,8 +790,8 @@ type CreateRepoRequest struct {
 	// name is the repo's name within org.
 	Name       string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	PublicRead bool   `protobuf:"varint,3,opt,name=public_read,json=publicRead,proto3" json:"public_read,omitempty"`
-	// with_wiki also creates the repo's wiki, "<name>.wiki", on the same nodes (M6.A1). Names
-	// ending in .wiki are otherwise refused.
+	// with_wiki also creates the repo's wiki, "<name>.wiki", on the same nodes (M6.A1);
+	// ALREADY_EXISTS, with neither made, when a repo of that name exists.
 	WithWiki      bool `protobuf:"varint,4,opt,name=with_wiki,json=withWiki,proto3" json:"with_wiki,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2700,10 +2700,16 @@ type SigningKey struct {
 	// public_key is in authorized-keys form, "ssh-ed25519 AAAA...".
 	PublicKey string `protobuf:"bytes,5,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
 	// fingerprint is OpenSSH's, "SHA256:...".
-	Fingerprint   string                 `protobuf:"bytes,6,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	Created       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Fingerprint string                 `protobuf:"bytes,6,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Created     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
+	// openpgp_fingerprint is the key's OpenPGP v4 fingerprint, for gpg.format=openpgp
+	// signatures (nodes' signing_format openpgp); its creation time is created's.
+	OpenpgpFingerprint string `protobuf:"bytes,8,opt,name=openpgp_fingerprint,json=openpgpFingerprint,proto3" json:"openpgp_fingerprint,omitempty"`
+	// openpgp_public_key is the key as an armored, self-certified OpenPGP public key for gpg
+	// --import; empty when the router's signing token may not sign, which certifying needs.
+	OpenpgpPublicKey string `protobuf:"bytes,9,opt,name=openpgp_public_key,json=openpgpPublicKey,proto3" json:"openpgp_public_key,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SigningKey) Reset() {
@@ -2783,6 +2789,20 @@ func (x *SigningKey) GetCreated() *timestamppb.Timestamp {
 		return x.Created
 	}
 	return nil
+}
+
+func (x *SigningKey) GetOpenpgpFingerprint() string {
+	if x != nil {
+		return x.OpenpgpFingerprint
+	}
+	return ""
+}
+
+func (x *SigningKey) GetOpenpgpPublicKey() string {
+	if x != nil {
+		return x.OpenpgpPublicKey
+	}
+	return ""
 }
 
 type RotateSigningKeyRequest struct {
@@ -3144,7 +3164,7 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\x03org\x18\x01 \x01(\tR\x03org\"c\n" +
 	"\x17ListSigningKeysResponse\x12\x18\n" +
 	"\asigning\x18\x01 \x01(\bR\asigning\x12.\n" +
-	"\x04keys\x18\x02 \x03(\v2\x1a.gitdb.admin.v1.SigningKeyR\x04keys\"\xda\x01\n" +
+	"\x04keys\x18\x02 \x03(\v2\x1a.gitdb.admin.v1.SigningKeyR\x04keys\"\xb9\x02\n" +
 	"\n" +
 	"SigningKey\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x15\n" +
@@ -3154,7 +3174,9 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"public_key\x18\x05 \x01(\tR\tpublicKey\x12 \n" +
 	"\vfingerprint\x18\x06 \x01(\tR\vfingerprint\x124\n" +
-	"\acreated\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"+\n" +
+	"\acreated\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12/\n" +
+	"\x13openpgp_fingerprint\x18\b \x01(\tR\x12openpgpFingerprint\x12,\n" +
+	"\x12openpgp_public_key\x18\t \x01(\tR\x10openpgpPublicKey\"+\n" +
 	"\x17RotateSigningKeyRequest\x12\x10\n" +
 	"\x03org\x18\x01 \x01(\tR\x03org\"H\n" +
 	"\x18RotateSigningKeyResponse\x12,\n" +

@@ -31,6 +31,12 @@ type Signer interface {
 	Orgs(ctx context.Context) ([]int64, error)
 }
 
+// VersionSigner signs with one given version of a key, for certifying it (OpenPGP
+// self-signatures); Signer.Sign always uses the newest.
+type VersionSigner interface {
+	SignVersion(ctx context.Context, k SigningKey, msg []byte) ([]byte, error)
+}
+
 // KeyAdmin rotates signing keys (M6.G1): RotateKey adds a version to org's key, creating the
 // key when org has none (org 0: the instance key), and returns the new version. Signers pick
 // it up within a minute.
@@ -436,4 +442,37 @@ func (s *TransitSigner) RotateKey(ctx context.Context, org int64) (SigningKey, e
 		return SigningKey{}, fmt.Errorf("%w: %s after rotating it", ErrNoCommitKey, name)
 	}
 	return ks[len(ks)-1], nil
+}
+
+// SignVersion implements VersionSigner.
+func (f *FileSigner) SignVersion(_ context.Context, k SigningKey, msg []byte) ([]byte, error) {
+	priv, _, err := f.load(k.Name, k.Org, k.Version)
+	if err != nil {
+		return nil, err
+	}
+	return ed25519.Sign(priv, msg), nil
+}
+
+// SignVersion implements VersionSigner: Transit's sign with key_version.
+func (s *TransitSigner) SignVersion(ctx context.Context, k SigningKey, msg []byte) ([]byte, error) {
+	var out struct {
+		Data struct {
+			Signature string `json:"signature"`
+		} `json:"data"`
+	}
+	if err := s.t.call(ctx, http.MethodPost, "sign/"+k.Name, map[string]any{"input": base64.StdEncoding.EncodeToString(msg), "key_version": k.Version}, &out); err != nil {
+		return nil, err
+	}
+	parts := strings.SplitN(out.Data.Signature, ":", 3)
+	if len(parts) != 3 || parts[1] != "v"+strconv.Itoa(k.Version) {
+		return nil, fmt.Errorf("keys: transit sign %s v%d: unexpected signature %q", k.Name, k.Version, out.Data.Signature)
+	}
+	sig, err := base64.StdEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(k.Public, msg, sig) {
+		return nil, fmt.Errorf("keys: transit sign %s v%d: the signature doesn't verify", k.Name, k.Version)
+	}
+	return sig, nil
 }

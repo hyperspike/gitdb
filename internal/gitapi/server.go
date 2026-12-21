@@ -87,6 +87,8 @@ type Config struct {
 	// instead of failing the write with UNAVAILABLE (signing_mode best_effort).
 	SigningBestEffort bool
 	OnUnsigned        func()
+	// SigningFormat is "ssh" (SSHSIG; the default) or "openpgp".
+	SigningFormat string
 	// Mirrors (M6.X1): MirrorConcurrency bounds the transfers running at once, apart from
 	// the reads' admission (0 turns mirrors off); MirrorTimeout bounds one; Egress is where
 	// they may dial; Secrets resolves credential references, only under SecretPrefix.

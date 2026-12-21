@@ -166,7 +166,13 @@ func (w *work) signed(ctx context.Context, typ string, obj []byte) ([]byte, erro
 	if s == nil || mode == "off" {
 		return obj, nil
 	}
-	armored, _, err := keys.SSHSign(ctx, s, w.r.org, obj)
+	var armored []byte
+	var err error
+	if w.s.cfg.SigningFormat == "openpgp" {
+		armored, _, err = keys.PGPSign(ctx, s, w.r.org, obj, time.Now())
+	} else {
+		armored, _, err = keys.SSHSign(ctx, s, w.r.org, obj)
+	}
 	if err != nil {
 		if mode == "best_effort" {
 			w.s.cfg.Log.WarnContext(ctx, "gitapi: writing unsigned", "repo", w.r.id, "org", w.r.org, "err", err)

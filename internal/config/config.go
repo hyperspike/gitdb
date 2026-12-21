@@ -239,6 +239,7 @@ type Node struct {
 	SigningKeys      string `key:"signing_keys" help:"keys that sign API writes' commits and tags: file:<dir> or transit:<url>[#mount]; empty writes them unsigned"`
 	SigningTokenFile string `key:"signing_token_file" secret:"true" secretfile:"one" help:"OpenBao/Vault token file for transit: signing_keys"`
 	SigningMode      string `key:"signing_mode" default:"required" help:"when signing_keys can't sign: required fails the write (retryably), best_effort writes it unsigned and counts it"`
+	SigningFormat    string `key:"signing_format" default:"ssh" help:"the signatures' format: ssh (git's gpg.format=ssh) or openpgp (gpg, git's default)"`
 	// Mirrors (M6.X1): admission, time bound, where they may dial (on the resolved address),
 	// and where their credentials are read from.
 	MirrorConcurrency      int      `key:"mirror_concurrency" default:"4" help:"mirror fetches and pushes running at once on this node; 0 turns mirrors off"`

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jonboulle/clockwork"
@@ -52,7 +53,8 @@ type Repo struct {
 	WikiOf int64  `json:"wiki_of,omitempty"`
 }
 
-// WikiSuffix ends a wiki's name: "<repo>.wiki" (M6.A1). Only CreateRepo's with_wiki makes one.
+// WikiSuffix ends a wiki's name: "<repo>.wiki" (M6.A1). A repo of that name made directly is
+// an ordinary sibling (M5.M1), and keeps the repo from taking a wiki.
 const WikiSuffix = ".wiki"
 
 // Node is a storage node, for replica allocation.
@@ -188,6 +190,9 @@ type Config struct {
 type API struct {
 	cfg Config
 	mux *http.ServeMux
+	// pgpKeys caches the signing keys' certified OpenPGP form, by name/version/uid: the same
+	// bytes every time (Ed25519 is deterministic), but a Transit call to make.
+	pgpKeys sync.Map
 }
 
 // New returns the API handler.
@@ -378,9 +383,6 @@ var name = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 func checkName(kind, s string) error {
 	if !name.MatchString(s) || s != "" && (s[len(s)-1] == '.' || len(s) > 4 && s[len(s)-4:] == ".git") || containsDots(s) {
 		return bad("invalid %s name %q: lowercase letters, digits, '.', '_' and '-', not ending in .git", kind, s)
-	}
-	if kind == "repo" && len(s) > len(WikiSuffix) && s[len(s)-len(WikiSuffix):] == WikiSuffix {
-		return bad("invalid repo name %q: names ending in %s are wikis, which CreateRepo's with_wiki makes", s, WikiSuffix)
 	}
 	return nil
 }

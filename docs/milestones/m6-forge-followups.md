@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 built 2026-12-21 (SSH and OpenPGP signing, org keys and modes); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -43,7 +43,7 @@ The phases are ordered by when Hagane needs each item. Phase 1 blocks S3. Phase 
 - *Wikis, as built (2026-12-21):* `CreateRepoRequest.with_wiki` creates `<name>.wiki` on the same nodes in the same transaction, linked by `repos.wiki_of` (migration 0038).
   - Access: `gitdb_effective_role` gives a wiki its repo's grants and visibility, and a credential scoped to the repo reaches its wiki.
   - Lifecycle: the store carries the wiki through rename (with the same redirect), delete, restore and transfer (offer, accept and cancel). A wiki can't be renamed or transferred on its own. Deleting it alone turns the wiki off, and restoring it alone needs its repo live.
-  - Names: other names ending in `.wiki` are refused.
+  - Names: a `<name>.wiki` made directly stays an ordinary sibling repo (M5.M1), and keeps `<name>` from taking a wiki (`ALREADY_EXISTS`).
   - `Repo.wiki` and `Repo.wiki_of` show the link.
   - Forks don't get wikis.
   - Test: `gitdbtest.TestWikis`.
@@ -151,7 +151,12 @@ Each one goes through M5.W1's path: computed on one current node, fetched to the
   - `AdminService.RotateSigningKey(org)` creates the org's key, or adds a version (`keys.KeyAdmin`: Transit `keys/<name>` and `rotate`, or a new file). Org admins may rotate their org's key; only site admins may rotate the instance key. `gitdb.admin_authorize_signing_key` checks this and audits it.
   - `SetOrgSigningMode` stores `orgs.signing_mode` (migration 0039; `required`, `best_effort` or `off`). The router reads it with the repo, and `ComputeHeader.signing_mode` carries it to the node, overriding the node's setting.
   - Tests: `TestServerSigningCluster` and `TestTransit`.
-- **Not yet**: a test of a real transfer switching keys (covered by construction, since the org comes with each write).
+- **OpenPGP (2026-12-21)**: `keys.PGPSign` builds v4 EdDSA signatures (SHA-512, issuer fingerprint and key-id subpackets) as detached binary-document signatures, the same ed25519 keys signing the digest.
+  - `PGPPublicKey` builds the public key, a user ID (`gitdb`, or `gitdb (<org>)`) and a positive self-certification. Certifying any version goes through `keys.VersionSigner` (Transit `sign` with `key_version`).
+  - A key's creation time is its version's, so fingerprints agree everywhere.
+  - Node `signing_format` takes `ssh` (the default) or `openpgp`. `ListSigningKeys` adds `openpgp_fingerprint` and, when the router can sign, `openpgp_public_key`.
+  - Verified with gpg 2.2: `TestFileSignerOpenPGP` and `TestTransit` run `gpg --verify`; `TestServerSigningOpenPGP` and `TestOpenPGPSigningCluster` run `git verify-commit` and `verify-tag`.
+- **Not yet**: a per-org `signing_format`; a test of a real transfer switching keys (covered by construction, since the org comes with each write).
 
 #### M6.D1 Restoring deleted repos
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +121,21 @@ func testTransitSigner(t *testing.T, tr *Transit) {
 	}
 	if r2, err := s.RotateKey(ctx, 6); err != nil || r2.Version != 2 {
 		t.Fatalf("RotateKey(6) rotating: %+v, %v", r2, err)
+	}
+	// OpenPGP on Transit: v2 signs, v1 (older) still certifies through key_version.
+	psig, pk, err := PGPSign(ctx, s, 6, msg, time.Now())
+	if err != nil || pk.Version != 2 {
+		t.Fatalf("PGPSign on transit: %+v, %v", pk, err)
+	}
+	var pubs [][]byte
+	for _, v := range []SigningKey{r1, pk} {
+		p, err := PGPPublicKey(ctx, s, v, "gitdb (org 6)")
+		if err != nil {
+			t.Fatalf("certifying v%d: %v", v.Version, err)
+		}
+		pubs = append(pubs, p)
+	}
+	if out, err := gpgVerify(t, msg, psig, pubs...); err != nil || !strings.Contains(out, PGPFingerprint(pk)) {
+		t.Fatalf("gpg --verify of a transit signature: %v\n%s", err, out)
 	}
 }

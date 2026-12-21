@@ -159,3 +159,63 @@ func TestServerSigningCluster(t *testing.T) {
 	}
 	c.Check(t)
 }
+
+// M6.G1 OpenPGP across the cluster: nodes sign with signing_format openpgp, and the router
+// publishes certified keys with which git and gpg verify the commits.
+func TestOpenPGPSigningCluster(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1, Env: []string{"GITDB_SIGNING_KEYS=file:" + t.TempDir(), "GITDB_SIGNING_FORMAT=openpgp"}})
+	c.Seed("acme/api", false)
+	alice := c.Token("alice", "acme", "write")
+	g := newGitClient(t)
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	writeFile(t, filepath.Join(src, "a.txt"), "a\n")
+	g.run(src, "add", "-A")
+	first := g.commit(src, "first", "1")
+	url := c.RepoURL(0, "acme/api", alice)
+	g.run(src, "push", "-q", url, "main")
+	ctx := bearer(tctx(t), alice)
+	cf, err := gitv1.NewOperationServiceClient(c.APIConn(0)).CommitFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cf.Send(&gitv1.CommitFilesRequest{Msg: &gitv1.CommitFilesRequest_Header{Header: &gitv1.CommitFilesHeader{
+		Header: wh("acme/api", ""), Branch: "main", ExpectedTarget: first, Committer: bot, Message: []byte("web edit"),
+		Actions: []*gitv1.FileAction{{Kind: gitv1.FileAction_KIND_CREATE, Path: []byte("b.txt")}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cf.Send(&gitv1.CommitFilesRequest{Msg: &gitv1.CommitFilesRequest_Content{Content: &gitv1.FileContent{Data: []byte("b\n"), Last: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := cf.CloseAndRecv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lk, err := adminv1.NewAdminServiceClient(c.APIConn(0)).ListSigningKeys(ctx, &adminv1.ListSigningKeysRequest{})
+	if err != nil || len(lk.GetKeys()) != 1 || lk.GetKeys()[0].GetOpenpgpPublicKey() == "" || len(lk.GetKeys()[0].GetOpenpgpFingerprint()) != 40 {
+		t.Fatalf("ListSigningKeys = %v, %v", lk, err)
+	}
+	home, err := os.MkdirTemp("", "gpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	asc := filepath.Join(home, "keys.asc")
+	if err := os.WriteFile(asc, []byte(lk.GetKeys()[0].GetOpenpgpPublicKey()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(home, "gpg.sh")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\ngpg --homedir '"+home+"' --batch --quiet --import '"+asc+"' >/dev/null 2>&1\nexec gpg --homedir '"+home+"' \"$@\"\n"), 0o700); err != nil { // #nosec G306 -- a script git runs
+		t.Fatal(err)
+	}
+	clone := t.TempDir()
+	g.run(clone, "clone", "-q", url, ".")
+	out, err := g.try(clone, "-c", "gpg.program="+wrapper, "verify-commit", "--raw", r.GetCommitId())
+	if err != nil || !strings.Contains(out, "GOODSIG") || !strings.Contains(out, lk.GetKeys()[0].GetOpenpgpFingerprint()) {
+		t.Fatalf("git verify-commit: %v\n%s", err, out)
+	}
+	c.Check(t)
+}
