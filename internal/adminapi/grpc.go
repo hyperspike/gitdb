@@ -216,6 +216,31 @@ func (g *GRPC) DeleteRepo(ctx context.Context, req *adminv1.DeleteRepoRequest) (
 	return &adminv1.DeleteRepoResponse{}, nil
 }
 
+// EraseUser implements adminv1.AdminServiceServer.
+func (g *GRPC) EraseUser(ctx context.Context, req *adminv1.EraseUserRequest) (*adminv1.EraseUserResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.EraseUser(ctx, p, req.GetId()); err != nil {
+		return nil, g.grpcErr(ctx, "EraseUser", err)
+	}
+	return &adminv1.EraseUserResponse{}, nil
+}
+
+// EraseOrg implements adminv1.AdminServiceServer.
+func (g *GRPC) EraseOrg(ctx context.Context, req *adminv1.EraseOrgRequest) (*adminv1.EraseOrgResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := g.API.EraseOrg(ctx, p, req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "EraseOrg", err)
+	}
+	return &adminv1.EraseOrgResponse{OrgId: id}, nil
+}
+
 // CreateUser implements adminv1.AdminServiceServer.
 func (g *GRPC) CreateUser(ctx context.Context, req *adminv1.CreateUserRequest) (*adminv1.CreateUserResponse, error) {
 	ctx, p, err := g.actor(ctx)

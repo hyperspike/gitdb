@@ -44,6 +44,8 @@ const (
 	AdminService_GetIssuer_FullMethodName           = "/gitdb.admin.v1.AdminService/GetIssuer"
 	AdminService_LinkIdentity_FullMethodName        = "/gitdb.admin.v1.AdminService/LinkIdentity"
 	AdminService_UnlinkIdentity_FullMethodName      = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
+	AdminService_EraseUser_FullMethodName           = "/gitdb.admin.v1.AdminService/EraseUser"
+	AdminService_EraseOrg_FullMethodName            = "/gitdb.admin.v1.AdminService/EraseOrg"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -150,6 +152,18 @@ type AdminServiceClient interface {
 	// request (an auto-provisioning issuer would then provision a new user for it). NOT_FOUND if
 	// there's no such link. Site admins only.
 	UnlinkIdentity(ctx context.Context, in *UnlinkIdentityRequest, opts ...grpc.CallOption) (*UnlinkIdentityResponse, error)
+	// EraseUser erases a user, bot or service account (design §11.10), as gitdb-admin principal
+	// erase does: its name becomes erased-<id>, its identities and credentials go, and history
+	// keeps only its id. Irreversible. By id, since a freed name may be taken again. NOT_FOUND if
+	// there's no such principal or it is already erased; PERMISSION_DENIED for a system principal
+	// or the caller itself. Site admins only.
+	EraseUser(ctx context.Context, in *EraseUserRequest, opts ...grpc.CallOption) (*EraseUserResponse, error)
+	// EraseOrg erases an org and all it holds (design §11.10), as gitdb-admin org erase does: its
+	// repos close and its members, teams and grants go at once; the reconciler then purges its
+	// replicas, pools and backups and destroys its key, and its name becomes erased-org-<id>.
+	// Irreversible. NOT_FOUND if there's no such org (a personal org goes with its user) or it is
+	// already being erased. Site admins only.
+	EraseOrg(ctx context.Context, in *EraseOrgRequest, opts ...grpc.CallOption) (*EraseOrgResponse, error)
 }
 
 type adminServiceClient struct {
@@ -410,6 +424,26 @@ func (c *adminServiceClient) UnlinkIdentity(ctx context.Context, in *UnlinkIdent
 	return out, nil
 }
 
+func (c *adminServiceClient) EraseUser(ctx context.Context, in *EraseUserRequest, opts ...grpc.CallOption) (*EraseUserResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EraseUserResponse)
+	err := c.cc.Invoke(ctx, AdminService_EraseUser_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) EraseOrg(ctx context.Context, in *EraseOrgRequest, opts ...grpc.CallOption) (*EraseOrgResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EraseOrgResponse)
+	err := c.cc.Invoke(ctx, AdminService_EraseOrg_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -514,6 +548,18 @@ type AdminServiceServer interface {
 	// request (an auto-provisioning issuer would then provision a new user for it). NOT_FOUND if
 	// there's no such link. Site admins only.
 	UnlinkIdentity(context.Context, *UnlinkIdentityRequest) (*UnlinkIdentityResponse, error)
+	// EraseUser erases a user, bot or service account (design §11.10), as gitdb-admin principal
+	// erase does: its name becomes erased-<id>, its identities and credentials go, and history
+	// keeps only its id. Irreversible. By id, since a freed name may be taken again. NOT_FOUND if
+	// there's no such principal or it is already erased; PERMISSION_DENIED for a system principal
+	// or the caller itself. Site admins only.
+	EraseUser(context.Context, *EraseUserRequest) (*EraseUserResponse, error)
+	// EraseOrg erases an org and all it holds (design §11.10), as gitdb-admin org erase does: its
+	// repos close and its members, teams and grants go at once; the reconciler then purges its
+	// replicas, pools and backups and destroys its key, and its name becomes erased-org-<id>.
+	// Irreversible. NOT_FOUND if there's no such org (a personal org goes with its user) or it is
+	// already being erased. Site admins only.
+	EraseOrg(context.Context, *EraseOrgRequest) (*EraseOrgResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -598,6 +644,12 @@ func (UnimplementedAdminServiceServer) LinkIdentity(context.Context, *LinkIdenti
 }
 func (UnimplementedAdminServiceServer) UnlinkIdentity(context.Context, *UnlinkIdentityRequest) (*UnlinkIdentityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UnlinkIdentity not implemented")
+}
+func (UnimplementedAdminServiceServer) EraseUser(context.Context, *EraseUserRequest) (*EraseUserResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EraseUser not implemented")
+}
+func (UnimplementedAdminServiceServer) EraseOrg(context.Context, *EraseOrgRequest) (*EraseOrgResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EraseOrg not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -1070,6 +1122,42 @@ func _AdminService_UnlinkIdentity_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_EraseUser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EraseUserRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).EraseUser(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_EraseUser_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).EraseUser(ctx, req.(*EraseUserRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_EraseOrg_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EraseOrgRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).EraseOrg(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_EraseOrg_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).EraseOrg(ctx, req.(*EraseOrgRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1176,6 +1264,14 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UnlinkIdentity",
 			Handler:    _AdminService_UnlinkIdentity_Handler,
+		},
+		{
+			MethodName: "EraseUser",
+			Handler:    _AdminService_EraseUser_Handler,
+		},
+		{
+			MethodName: "EraseOrg",
+			Handler:    _AdminService_EraseOrg_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

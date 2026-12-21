@@ -101,6 +101,10 @@ type Store interface {
 	CreateOrg(ctx context.Context, actor *auth.Principal, name, level string) (int64, error)
 	PrincipalID(ctx context.Context, actor *auth.Principal, name string) (int64, error)
 	CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (int64, error)
+	// ErasePrincipal erases principal id for good (design §11.10). Site admins only.
+	ErasePrincipal(ctx context.Context, actor *auth.Principal, id int64) error
+	// EraseOrg starts erasing the org named org and returns its id. Site admins only.
+	EraseOrg(ctx context.Context, actor *auth.Principal, org string) (int64, error)
 	// GetUser returns the user with this login; ErrNotFound when there is none. Site admins.
 	GetUser(ctx context.Context, actor *auth.Principal, name string) (User, error)
 	CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error)

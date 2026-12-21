@@ -231,6 +231,14 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
   - Served by the node from `for-each-ref`, so a page costs a walk of the repo's tag refs.
   - Tests: `TestListTags` (orders, paging a tag at a time, a nested and a lightweight tag, a 2020 tag made with `mktag`, `contains`, a token from another order refused) and a check through the router in `TestCreateTagApplyPatch`.
 
+### Since: asked for by Hagane's retention
+
+- **`AdminService.EraseUser` and `EraseOrg` (2026-12-21)**, so a forge can erase the users and orgs its own retention has expired, which until now only `gitdb-admin` could, as the migrator.
+  - Migration 0041 adds site-admin wrappers around 0018's `erase_principal` and `request_org_erasure`, run as the router and audited with the caller (`principal.erase`, `org.erase`). Erasing yourself is refused.
+  - `EraseUser` takes an id, not a name, since an erased user's name is free for someone else. `EraseOrg` returns the org's id; the reconciler carries out the rest (replicas, pools, backups, the KEK) as before, and `gitdb-admin org erasure <id>` follows it.
+  - Repeating either is NOT_FOUND, which a forge's retry reads as done.
+  - Tests: `TestAdminServiceErasure` (non-admins refused, the name reusable, the erased org's repos closed at once, repeats NOT_FOUND).
+
 ---
 
 ## Exit criteria

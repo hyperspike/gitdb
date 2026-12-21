@@ -617,6 +617,56 @@ func TestAdminServiceIdentities(t *testing.T) {
 	}
 }
 
+// EraseUser and EraseOrg (0041): the forge erases what its own retention has expired.
+func TestAdminServiceErasure(t *testing.T) {
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t)})
+	ctx := context.Background()
+	forge := g.Client(t, g.ForgeToken).Admin
+	want := func(err error, c codes.Code, what string) {
+		t.Helper()
+		if status.Code(err) != c {
+			t.Fatalf("%s: %v, want %v", what, err, c)
+		}
+	}
+	g.CreateOrg(t, "acme")
+	g.CreateRepo(t, "acme/api")
+	u, err := forge.CreateUser(ctx, &adminv1.CreateUserRequest{Name: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := u.GetUser().GetId()
+
+	bob := g.Client(t, g.CreateUser(t, "bob", "acme", "")).Admin
+	_, err = bob.EraseUser(ctx, &adminv1.EraseUserRequest{Id: alice})
+	want(err, codes.PermissionDenied, "EraseUser by a non-admin")
+	_, err = bob.EraseOrg(ctx, &adminv1.EraseOrgRequest{Org: "acme"})
+	want(err, codes.PermissionDenied, "EraseOrg by a non-admin")
+
+	if _, err := forge.EraseUser(ctx, &adminv1.EraseUserRequest{Id: alice}); err != nil {
+		t.Fatalf("EraseUser: %v", err)
+	}
+	_, err = forge.GetUser(ctx, &adminv1.GetUserRequest{Name: "alice"})
+	want(err, codes.NotFound, "GetUser of an erased user")
+	_, err = forge.EraseUser(ctx, &adminv1.EraseUserRequest{Id: alice})
+	want(err, codes.NotFound, "EraseUser twice")
+	// The name is free again, for someone else.
+	if _, err := forge.CreateUser(ctx, &adminv1.CreateUserRequest{Name: "alice"}); err != nil {
+		t.Fatalf("CreateUser with an erased user's name: %v", err)
+	}
+
+	e, err := forge.EraseOrg(ctx, &adminv1.EraseOrgRequest{Org: "acme"})
+	if err != nil || e.GetOrgId() == 0 {
+		t.Fatalf("EraseOrg: %v %v", e, err)
+	}
+	if _, err := g.LsRemote(t, g.ForgeToken, "acme/api"); err == nil {
+		t.Fatal("an erased org's repo still answers")
+	}
+	_, err = forge.GetOrg(ctx, &adminv1.GetOrgRequest{Name: "acme"})
+	want(err, codes.NotFound, "GetOrg of an erased org")
+	_, err = forge.EraseOrg(ctx, &adminv1.EraseOrgRequest{Org: "acme"})
+	want(err, codes.NotFound, "EraseOrg twice")
+}
+
 // M6.A1 wikis: CreateRepo's with_wiki makes "<name>.wiki", which has its repo's access and
 // moves with it through rename, delete and restore, and transfer.
 func TestWikis(t *testing.T) {

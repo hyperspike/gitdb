@@ -108,6 +108,17 @@ func (s AdminStore) CreateUser(ctx context.Context, actor *auth.Principal, name 
 	return s.scalar(ctx, `SELECT gitdb.admin_create_user($1, $2, $3, $4)`, actor.ID, cred(actor), name, siteAdmin)
 }
 
+// ErasePrincipal implements adminapi.Store.
+func (s AdminStore) ErasePrincipal(ctx context.Context, actor *auth.Principal, id int64) error {
+	_, err := s.Pool.Exec(ctx, `SELECT gitdb.admin_erase_principal($1, $2, $3)`, actor.ID, cred(actor), id)
+	return adminErr(err)
+}
+
+// EraseOrg implements adminapi.Store.
+func (s AdminStore) EraseOrg(ctx context.Context, actor *auth.Principal, org string) (int64, error) {
+	return s.scalar(ctx, `SELECT gitdb.admin_erase_org($1, $2, $3)`, actor.ID, cred(actor), org)
+}
+
 // GetUser implements adminapi.Store.
 func (s AdminStore) GetUser(ctx context.Context, actor *auth.Principal, name string) (adminapi.User, error) {
 	var u adminapi.User

@@ -57,6 +57,22 @@ func (a *API) CreateOrg(ctx context.Context, actor *auth.Principal, name, level 
 	return Org{ID: id, Name: name, DefaultProtectionLevel: level}, nil
 }
 
+// EraseUser erases principal id: its name, identities and credentials. Site admins only.
+func (a *API) EraseUser(ctx context.Context, actor *auth.Principal, id int64) error {
+	if id <= 0 {
+		return bad("want a principal id")
+	}
+	return a.cfg.Store.ErasePrincipal(ctx, actor, id)
+}
+
+// EraseOrg starts erasing org; the reconciler finishes it. Site admins only.
+func (a *API) EraseOrg(ctx context.Context, actor *auth.Principal, org string) (int64, error) {
+	if org == "" {
+		return 0, bad("want an org")
+	}
+	return a.cfg.Store.EraseOrg(ctx, actor, org)
+}
+
 // CreateUser creates a user. Site admins only.
 func (a *API) CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (User, error) {
 	if err := checkName("user", name); err != nil {

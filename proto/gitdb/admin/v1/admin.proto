@@ -112,6 +112,19 @@ service AdminService {
   // request (an auto-provisioning issuer would then provision a new user for it). NOT_FOUND if
   // there's no such link. Site admins only.
   rpc UnlinkIdentity(UnlinkIdentityRequest) returns (UnlinkIdentityResponse);
+
+  // EraseUser erases a user, bot or service account (design §11.10), as gitdb-admin principal
+  // erase does: its name becomes erased-<id>, its identities and credentials go, and history
+  // keeps only its id. Irreversible. By id, since a freed name may be taken again. NOT_FOUND if
+  // there's no such principal or it is already erased; PERMISSION_DENIED for a system principal
+  // or the caller itself. Site admins only.
+  rpc EraseUser(EraseUserRequest) returns (EraseUserResponse);
+  // EraseOrg erases an org and all it holds (design §11.10), as gitdb-admin org erase does: its
+  // repos close and its members, teams and grants go at once; the reconciler then purges its
+  // replicas, pools and backups and destroys its key, and its name becomes erased-org-<id>.
+  // Irreversible. NOT_FOUND if there's no such org (a personal org goes with its user) or it is
+  // already being erased. Site admins only.
+  rpc EraseOrg(EraseOrgRequest) returns (EraseOrgResponse);
 }
 
 message Org {
@@ -387,6 +400,20 @@ message UnlinkIdentityRequest {
 }
 
 message UnlinkIdentityResponse {}
+
+message EraseUserRequest {
+  int64 id = 1;
+}
+
+message EraseUserResponse {}
+
+message EraseOrgRequest {
+  string org = 1;
+}
+
+message EraseOrgResponse {
+  int64 org_id = 1;
+}
 
 message ListSigningKeysRequest {
   // org limits the list to the instance key and this org's; empty lists every key.
