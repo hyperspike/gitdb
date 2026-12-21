@@ -55,6 +55,8 @@ type fixture struct {
 	signer     keys.Signer
 	bestEffort bool
 	onUnsigned func()
+	// config, when set, adjusts the server's Config before New (mirrors, M6.X1).
+	config func(*Config)
 }
 
 // clientGit is git as a client, for building the fixture.
@@ -138,8 +140,12 @@ func (f *fixture) serve() {
 	if f.bare != "" {
 		dir = f.bare
 	}
-	s, err := New(Config{Repos: &fakeRepos{dir: dir, gen: 5}, Git: runner, ArchiveDir: t.TempDir(),
-		ScratchDir: f.scratchDir, Signer: f.signer, SigningBestEffort: f.bestEffort, OnUnsigned: f.onUnsigned})
+	cfg := Config{Repos: &fakeRepos{dir: dir, gen: 5}, Git: runner, ArchiveDir: t.TempDir(),
+		ScratchDir: f.scratchDir, Signer: f.signer, SigningBestEffort: f.bestEffort, OnUnsigned: f.onUnsigned}
+	if f.config != nil {
+		f.config(&cfg)
+	}
+	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

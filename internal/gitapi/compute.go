@@ -44,11 +44,6 @@ const packChunk = 256 << 10
 
 // Compute implements nodev1.ComputeServiceServer.
 func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest, nodev1.ComputeResponse]) error {
-	ctx, done, err := c.s.begin(st.Context())
-	if err != nil {
-		return err
-	}
-	defer done()
 	m, err := st.Recv()
 	if err != nil {
 		return err
@@ -57,6 +52,16 @@ func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest
 	if h == nil || h.GetRepoId() <= 0 {
 		return status.Error(codes.InvalidArgument, "the first message must be a header with a repo id")
 	}
+	begin := c.s.begin
+	switch h.GetOp().(type) {
+	case *nodev1.ComputeHeader_MirrorFetch, *nodev1.ComputeHeader_MirrorPush:
+		begin = c.s.beginMirror
+	}
+	ctx, done, err := begin(st.Context())
+	if err != nil {
+		return err
+	}
+	defer done()
 	r := &repo{id: transport.RepoID(h.GetRepoId()), format: "sha1", head: "refs/heads/main", org: h.GetOrgId()}
 	if h.GetObjectFormat() == "sha256" {
 		r.format = "sha256"
@@ -213,6 +218,10 @@ func (o *op) run(ctx context.Context, h *nodev1.ComputeHeader) (*nodev1.ComputeR
 		res, err = o.resolveConflicts(ctx, gen, x.ResolveConflicts)
 	case *nodev1.ComputeHeader_SpeculativeMerge:
 		res, err = o.speculativeMerge(ctx, gen, x.SpeculativeMerge)
+	case *nodev1.ComputeHeader_MirrorFetch:
+		res, err = o.mirrorFetch(ctx, gen, x.MirrorFetch)
+	case *nodev1.ComputeHeader_MirrorPush:
+		res, err = o.mirrorPush(ctx, gen, x.MirrorPush)
 	default:
 		err = invalid("no operation")
 	}

@@ -3,6 +3,7 @@ syntax = "proto3";
 package gitdb.node.v1;
 
 import "gitdb/git/v1/conflict.proto";
+import "gitdb/git/v1/mirror.proto";
 import "gitdb/git/v1/operation.proto";
 import "gitdb/git/v1/ref.proto";
 import "gitdb/git/v1/write.proto";
@@ -52,6 +53,10 @@ message ComputeHeader {
     gitdb.git.v1.SpeculativeMergeRequest speculative_merge = 17;
     gitdb.git.v1.CreateTagRequest create_tag = 18;
     gitdb.git.v1.ApplyPatchHeader apply_patch = 19;
+    // mirror_fetch fetches into the work quarantine and answers with the ref changes and the
+    // fetched objects; mirror_push pushes from the replica and answers with pushed (M6.X1).
+    gitdb.git.v1.FetchMirrorRequest mirror_fetch = 20;
+    gitdb.git.v1.PushMirrorRequest mirror_push = 21;
   }
 }
 
@@ -77,4 +82,7 @@ message ComputeResult {
   repeated gitdb.git.v1.SpeculativeResult speculative = 6;
   // commit_ids are ApplyPatch's commits, in order.
   repeated string commit_ids = 7;
+  // rejected are MirrorFetch's refs left as they were; pushed is MirrorPush's outcome.
+  repeated gitdb.git.v1.MirrorRefStatus rejected = 8;
+  repeated gitdb.git.v1.MirrorRefStatus pushed = 9;
 }

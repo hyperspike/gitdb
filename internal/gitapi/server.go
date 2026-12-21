@@ -36,6 +36,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
+	"github.com/hyperspike/gitdb/internal/egress"
 	nodev1 "github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/keys"
@@ -86,12 +87,21 @@ type Config struct {
 	// instead of failing the write with UNAVAILABLE (signing_mode best_effort).
 	SigningBestEffort bool
 	OnUnsigned        func()
+	// Mirrors (M6.X1): MirrorConcurrency bounds the transfers running at once, apart from
+	// the reads' admission (0 turns mirrors off); MirrorTimeout bounds one; Egress is where
+	// they may dial; Secrets resolves credential references, only under SecretPrefix.
+	MirrorConcurrency int
+	MirrorTimeout     time.Duration
+	Egress            egress.Policy
+	Secrets           keys.Secrets
+	SecretPrefix      string
 }
 
 // Server serves the read services of gitdb.git.v1.
 type Server struct {
 	cfg       Config
 	sem       *semaphore.Weighted
+	mirrors   *semaphore.Weighted
 	archives  *archiveCache
 	langs     *lruCache[[]*gitv1.Language]
 	mergeable *lruCache[*gitv1.CheckMergeableResponse]
@@ -128,7 +138,10 @@ func New(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), langs: newLRU[[]*gitv1.Language](1024),
+	if cfg.MirrorTimeout <= 0 {
+		cfg.MirrorTimeout = time.Hour
+	}
+	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), mirrors: semaphore.NewWeighted(int64(max(cfg.MirrorConcurrency, 0))), langs: newLRU[[]*gitv1.Language](1024),
 		mergeable: newLRU[*gitv1.CheckMergeableResponse](4096), lastCommitCache: newLRU[[]string](4096)}
 	if cfg.ArchiveDir != "" {
 		a, err := newArchiveCache(cfg.ArchiveDir, cfg.ArchiveCacheBytes)
@@ -187,6 +200,19 @@ func (r *repo) emptyTree() string {
 }
 
 // begin admits a request and bounds its time. Call the returned func when done.
+// beginMirror admits a mirror transfer: its own limit, refused rather than queued, so an
+// import can't hold the reads' admission or wait out a caller's deadline in line.
+func (s *Server) beginMirror(ctx context.Context) (context.Context, func(), error) {
+	if s.cfg.MirrorConcurrency <= 0 {
+		return nil, nil, status.Error(codes.Unimplemented, "mirrors are off on this node (mirror_concurrency)")
+	}
+	if !s.mirrors.TryAcquire(1) {
+		return nil, nil, status.Error(codes.ResourceExhausted, "mirror admission: the node runs its most transfers; retry later")
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.MirrorTimeout)
+	return ctx, func() { cancel(); s.mirrors.Release(1) }, nil
+}
+
 func (s *Server) begin(ctx context.Context) (context.Context, func(), error) {
 	if err := s.sem.Acquire(ctx, 1); err != nil {
 		return nil, nil, status.Error(codes.Unavailable, "read admission: "+err.Error())

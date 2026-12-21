@@ -239,6 +239,17 @@ type Node struct {
 	SigningKeys      string `key:"signing_keys" help:"keys that sign API writes' commits and tags: file:<dir> or transit:<url>[#mount]; empty writes them unsigned"`
 	SigningTokenFile string `key:"signing_token_file" secret:"true" secretfile:"one" help:"OpenBao/Vault token file for transit: signing_keys"`
 	SigningMode      string `key:"signing_mode" default:"required" help:"when signing_keys can't sign: required fails the write (retryably), best_effort writes it unsigned and counts it"`
+	// Mirrors (M6.X1): admission, time bound, where they may dial (on the resolved address),
+	// and where their credentials are read from.
+	MirrorConcurrency      int      `key:"mirror_concurrency" default:"4" help:"mirror fetches and pushes running at once on this node; 0 turns mirrors off"`
+	MirrorTimeout          Duration `key:"mirror_timeout" default:"1h" help:"bound on one mirror fetch or push"`
+	MirrorAllow            string   `key:"mirror_allow" help:"comma-separated CIDRs mirrors may reach although they're private, loopback or link-local"`
+	MirrorDeny             string   `key:"mirror_deny" help:"comma-separated CIDRs mirrors may never reach; wins over mirror_allow"`
+	MirrorAllowHTTP        bool     `key:"mirror_allow_http" help:"let mirrors use plain http:// (port 80, or mirror_ports)"`
+	MirrorPorts            string   `key:"mirror_ports" help:"comma-separated ports mirrors may reach besides 443"`
+	MirrorSecrets          string   `key:"mirror_secrets" help:"where mirror credential references are read: bao:<url> (KV v2) or file:<dir>; empty takes no credentials"`
+	MirrorSecretsTokenFile string   `key:"mirror_secrets_token_file" secret:"true" secretfile:"one" help:"OpenBao/Vault token file for bao: mirror_secrets, allowed to read under mirror_secret_prefix"`
+	MirrorSecretPrefix     string   `key:"mirror_secret_prefix" help:"the only path credential references may name, e.g. kv/gitdb-mirrors; required with mirror_secrets"`
 	// Failure domains: replicas of a repo spread over zones, then hosts (design §7,
 	// "Placement"). Empty leaves what the nodes row has, which gitdb-operator fills in on
 	// Kubernetes; a node with no host known counts as a host of its own.

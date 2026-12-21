@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package gitdb.git.v1;
+
+import "gitdb/git/v1/common.proto";
+import "gitdb/git/v1/write.proto";
+
+// MirrorService fetches from and pushes to git servers outside gitdb (M6.X1): pull and push
+// mirrors, and imports from other forges. The node that runs the transfer dials out only
+// through its egress policy, checked on each resolved address, so a mirror can't reach the
+// network gitdb runs in. Only https:// remotes are taken (http:// only where the operator
+// allows it).
+service MirrorService {
+  // FetchMirror fetches refspecs from a remote into the repository. The fetched objects and ref
+  // updates go through the push path, as an atomic push (via=api): ref rules, the force-push
+  // check, the secret scan and PolicyHook all apply. Needs write.
+  rpc FetchMirror(FetchMirrorRequest) returns (FetchMirrorResponse);
+  // PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
+  // Needs admin: it sends the repository's contents outside.
+  rpc PushMirror(PushMirrorRequest) returns (PushMirrorResponse);
+}
+
+// MirrorRemote is where to fetch from or push to.
+message MirrorRemote {
+  // url is an https:// (or, if allowed, http://) URL, with no user or password in it.
+  string url = 1;
+  // credential, when set, authenticates to the remote.
+  MirrorCredential credential = 2;
+}
+
+// MirrorCredential names a secret the forge keeps; gitdb reads it when it dials, so the
+// secret itself never crosses this API. It is sent as HTTP Basic authentication.
+message MirrorCredential {
+  // secret_ref is "<path>#<field>" in the node's mirror secret store (mirror_secrets), e.g.
+  // "kv/gitdb-mirrors/42#token" for field token of OpenBao KV v2 mount kv, path
+  // gitdb-mirrors/42. The store only serves paths under its configured prefix.
+  string secret_ref = 1;
+  // username is Basic's user; empty is "git". GitHub takes "x-access-token" with a token.
+  string username = 2;
+}
+
+message FetchMirrorRequest {
+  WriteHeader header = 1;
+  MirrorRemote remote = 2;
+  // refspecs are "[+]<remote ref>:<local ref>", both full ref names with at most one "*"
+  // each, on both sides or neither. "+" lets the update be a non-fast-forward; without it,
+  // a ref that wouldn't fast-forward is left and listed in rejected. Empty means
+  // "+refs/heads/*:refs/heads/*" and "+refs/tags/*:refs/tags/*". At most 32.
+  repeated string refspecs = 3;
+  // prune deletes local refs a refspec's local side matches that the remote no longer has.
+  bool prune = 4;
+}
+
+message FetchMirrorResponse {
+  WriteResponseHeader header = 1;
+  // changes are the ref updates the fetch made; empty when the repository was up to date.
+  repeated RefChange changes = 2;
+  // rejected are refs left as they were.
+  repeated MirrorRefStatus rejected = 3;
+}
+
+message PushMirrorRequest {
+  Repository repository = 1;
+  MirrorRemote remote = 2;
+  // refspecs are "[+]<local ref>:<remote ref>", as in FetchMirrorRequest; empty means
+  // "+refs/heads/*:refs/heads/*" and "+refs/tags/*:refs/tags/*".
+  repeated string refspecs = 3;
+  // prune deletes remote refs a refspec's remote side matches that the repository doesn't have.
+  bool prune = 4;
+}
+
+message PushMirrorResponse {
+  // generation is the one pushed: a current replica's, so every write committed before the
+  // call is in it.
+  int64 generation = 1;
+  // updates are the remote refs git pushed or tried to, as it reported them.
+  repeated MirrorRefStatus updates = 2;
+}
+
+// MirrorRefStatus is one ref's outcome.
+message MirrorRefStatus {
+  string name = 1;
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_UPDATED = 1;
+    STATUS_FORCED = 2;
+    STATUS_CREATED = 3;
+    STATUS_DELETED = 4;
+    STATUS_UP_TO_DATE = 5;
+    STATUS_REJECTED = 6;
+  }
+  Status status = 2;
+  // reason says why it was rejected: "non-fast-forward", or the remote's message.
+  string reason = 3;
+}

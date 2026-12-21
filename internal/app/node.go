@@ -10,6 +10,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/egress"
 	"github.com/hyperspike/gitdb/internal/gitapi"
 	"github.com/hyperspike/gitdb/internal/gitexec"
 	"github.com/hyperspike/gitdb/internal/keys"
@@ -221,13 +224,20 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 				_, _ = ctl.Close(), bulk.Close()
 				return err
 			}
+			policy, secrets, err := nodeMirrors(cfg)
+			if err != nil {
+				_, _ = ctl.Close(), bulk.Close()
+				return err
+			}
 			unsigned := prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_commits_unsigned_total",
 				Help: "Commits and tags API writes made unsigned because signing failed (signing_mode best_effort, M6.G1)."})
 			d.Registry.MustRegister(unsigned)
 			api, err := gitapi.New(gitapi.Config{Repos: n, Git: git, Log: log, Concurrency: cfg.ReadConcurrency,
 				Timeout: cfg.ReadTimeout.D(), ArchiveDir: filepath.Join(cfg.DataDir, "cache", "archives"),
 				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize), ScratchDir: filepath.Join(cfg.DataDir, "scratch"),
-				Scope: cfg.NodeID, Signer: signer, SigningBestEffort: cfg.SigningMode == "best_effort", OnUnsigned: unsigned.Inc})
+				Scope: cfg.NodeID, Signer: signer, SigningBestEffort: cfg.SigningMode == "best_effort", OnUnsigned: unsigned.Inc,
+				MirrorConcurrency: cfg.MirrorConcurrency, MirrorTimeout: cfg.MirrorTimeout.D(), Egress: policy,
+				Secrets: secrets, SecretPrefix: cfg.MirrorSecretPrefix})
 			if err != nil {
 				_, _ = ctl.Close(), bulk.Close()
 				return err
@@ -415,6 +425,40 @@ func scanMetrics(reg prometheus.Registerer) func(time.Duration, string, int) {
 		}
 		findings.Add(float64(n))
 	}
+}
+
+// nodeMirrors is the node's egress policy and credential store for mirrors (M6.X1).
+func nodeMirrors(cfg config.Node) (egress.Policy, keys.Secrets, error) {
+	var p egress.Policy
+	var err error
+	if p.Allow, err = egress.ParsePrefixes(cfg.MirrorAllow); err != nil {
+		return p, nil, fmt.Errorf("mirror_allow: %w", err)
+	}
+	if p.Deny, err = egress.ParsePrefixes(cfg.MirrorDeny); err != nil {
+		return p, nil, fmt.Errorf("mirror_deny: %w", err)
+	}
+	p.AllowHTTP = cfg.MirrorAllowHTTP
+	for f := range strings.SplitSeq(cfg.MirrorPorts, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		n, err := strconv.Atoi(f)
+		if err != nil || n <= 0 || n > 65535 {
+			return p, nil, fmt.Errorf("mirror_ports: %q is not a port", f)
+		}
+		p.Ports = append(p.Ports, n)
+	}
+	if cfg.MirrorSecrets == "" {
+		return p, nil, nil
+	}
+	if cfg.MirrorSecretPrefix == "" {
+		return p, nil, errors.New("mirror_secrets needs mirror_secret_prefix: the only path credential references may name")
+	}
+	s, err := keys.ParseSecrets(cfg.MirrorSecrets, cfg.MirrorSecretsTokenFile)
+	if err != nil {
+		return p, nil, fmt.Errorf("mirror_secrets: %w", err)
+	}
+	return p, s, nil
 }
 
 // nodeSigner is the node's signer for API writes (M6.G1), or nil when signing_keys is empty.

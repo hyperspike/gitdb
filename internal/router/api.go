@@ -149,11 +149,17 @@ func (r *Router) NewAPIServer(opts ...grpc.ServerOption) *grpc.Server {
 	gitv1.RegisterEventServiceServer(s, eventServer{r: r})
 	s.RegisterService(&localRepositoryDesc, repositoryServer{r: r})
 	gitv1.RegisterOperationServiceServer(s, operationServer{r: r})
+	gitv1.RegisterMirrorServiceServer(s, mirrorServer{r: r})
 	return s
 }
 
-// apiUnary records the router-answered calls (forwarded ones record themselves).
+// apiUnary records the router-answered calls. Forwarded ones and writes (writeCall,
+// SetHead, MirrorService) record themselves.
 func (r *Router) apiUnary(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+	if strings.HasPrefix(info.FullMethod, opPrefix) || strings.HasPrefix(info.FullMethod, mirrorPrefix) ||
+		info.FullMethod == gitv1.RepositoryService_SetHead_FullMethodName {
+		return h(ctx, req)
+	}
 	start := time.Now()
 	resp, err := h(ctx, req)
 	r.observeAPI(ctx, info.FullMethod, start, err, "")

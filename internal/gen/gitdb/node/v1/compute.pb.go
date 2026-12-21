@@ -132,6 +132,8 @@ type ComputeHeader struct {
 	//	*ComputeHeader_SpeculativeMerge
 	//	*ComputeHeader_CreateTag
 	//	*ComputeHeader_ApplyPatch
+	//	*ComputeHeader_MirrorFetch
+	//	*ComputeHeader_MirrorPush
 	Op            isComputeHeader_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -313,6 +315,24 @@ func (x *ComputeHeader) GetApplyPatch() *v1.ApplyPatchHeader {
 	return nil
 }
 
+func (x *ComputeHeader) GetMirrorFetch() *v1.FetchMirrorRequest {
+	if x != nil {
+		if x, ok := x.Op.(*ComputeHeader_MirrorFetch); ok {
+			return x.MirrorFetch
+		}
+	}
+	return nil
+}
+
+func (x *ComputeHeader) GetMirrorPush() *v1.PushMirrorRequest {
+	if x != nil {
+		if x, ok := x.Op.(*ComputeHeader_MirrorPush); ok {
+			return x.MirrorPush
+		}
+	}
+	return nil
+}
+
 type isComputeHeader_Op interface {
 	isComputeHeader_Op()
 }
@@ -357,6 +377,16 @@ type ComputeHeader_ApplyPatch struct {
 	ApplyPatch *v1.ApplyPatchHeader `protobuf:"bytes,19,opt,name=apply_patch,json=applyPatch,proto3,oneof"`
 }
 
+type ComputeHeader_MirrorFetch struct {
+	// mirror_fetch fetches into the work quarantine and answers with the ref changes and the
+	// fetched objects; mirror_push pushes from the replica and answers with pushed (M6.X1).
+	MirrorFetch *v1.FetchMirrorRequest `protobuf:"bytes,20,opt,name=mirror_fetch,json=mirrorFetch,proto3,oneof"`
+}
+
+type ComputeHeader_MirrorPush struct {
+	MirrorPush *v1.PushMirrorRequest `protobuf:"bytes,21,opt,name=mirror_push,json=mirrorPush,proto3,oneof"`
+}
+
 func (*ComputeHeader_UpdateRefs) isComputeHeader_Op() {}
 
 func (*ComputeHeader_MergeBranch) isComputeHeader_Op() {}
@@ -376,6 +406,10 @@ func (*ComputeHeader_SpeculativeMerge) isComputeHeader_Op() {}
 func (*ComputeHeader_CreateTag) isComputeHeader_Op() {}
 
 func (*ComputeHeader_ApplyPatch) isComputeHeader_Op() {}
+
+func (*ComputeHeader_MirrorFetch) isComputeHeader_Op() {}
+
+func (*ComputeHeader_MirrorPush) isComputeHeader_Op() {}
 
 type ComputeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -474,7 +508,10 @@ type ComputeResult struct {
 	// speculative is SpeculativeMerge's per-entry outcome.
 	Speculative []*v1.SpeculativeResult `protobuf:"bytes,6,rep,name=speculative,proto3" json:"speculative,omitempty"`
 	// commit_ids are ApplyPatch's commits, in order.
-	CommitIds     []string `protobuf:"bytes,7,rep,name=commit_ids,json=commitIds,proto3" json:"commit_ids,omitempty"`
+	CommitIds []string `protobuf:"bytes,7,rep,name=commit_ids,json=commitIds,proto3" json:"commit_ids,omitempty"`
+	// rejected are MirrorFetch's refs left as they were; pushed is MirrorPush's outcome.
+	Rejected      []*v1.MirrorRefStatus `protobuf:"bytes,8,rep,name=rejected,proto3" json:"rejected,omitempty"`
+	Pushed        []*v1.MirrorRefStatus `protobuf:"bytes,9,rep,name=pushed,proto3" json:"pushed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -558,15 +595,29 @@ func (x *ComputeResult) GetCommitIds() []string {
 	return nil
 }
 
+func (x *ComputeResult) GetRejected() []*v1.MirrorRefStatus {
+	if x != nil {
+		return x.Rejected
+	}
+	return nil
+}
+
+func (x *ComputeResult) GetPushed() []*v1.MirrorRefStatus {
+	if x != nil {
+		return x.Pushed
+	}
+	return nil
+}
+
 var File_gitdb_node_v1_compute_proto protoreflect.FileDescriptor
 
 const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\n" +
-	"\x1bgitdb/node/v1/compute.proto\x12\rgitdb.node.v1\x1a\x1bgitdb/git/v1/conflict.proto\x1a\x1cgitdb/git/v1/operation.proto\x1a\x16gitdb/git/v1/ref.proto\x1a\x18gitdb/git/v1/write.proto\"\x86\x01\n" +
+	"\x1bgitdb/node/v1/compute.proto\x12\rgitdb.node.v1\x1a\x1bgitdb/git/v1/conflict.proto\x1a\x19gitdb/git/v1/mirror.proto\x1a\x1cgitdb/git/v1/operation.proto\x1a\x16gitdb/git/v1/ref.proto\x1a\x18gitdb/git/v1/write.proto\"\x86\x01\n" +
 	"\x0eComputeRequest\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeHeaderH\x00R\x06header\x125\n" +
 	"\acontent\x18\x02 \x01(\v2\x19.gitdb.git.v1.FileContentH\x00R\acontentB\x05\n" +
-	"\x03msg\"\xc0\a\n" +
+	"\x03msg\"\xcb\b\n" +
 	"\rComputeHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x1e\n" +
 	"\n" +
@@ -591,12 +642,15 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\n" +
 	"create_tag\x18\x12 \x01(\v2\x1e.gitdb.git.v1.CreateTagRequestH\x00R\tcreateTag\x12A\n" +
 	"\vapply_patch\x18\x13 \x01(\v2\x1e.gitdb.git.v1.ApplyPatchHeaderH\x00R\n" +
-	"applyPatchB\x04\n" +
+	"applyPatch\x12E\n" +
+	"\fmirror_fetch\x18\x14 \x01(\v2 .gitdb.git.v1.FetchMirrorRequestH\x00R\vmirrorFetch\x12B\n" +
+	"\vmirror_push\x18\x15 \x01(\v2\x1f.gitdb.git.v1.PushMirrorRequestH\x00R\n" +
+	"mirrorPushB\x04\n" +
 	"\x02op\"f\n" +
 	"\x0fComputeResponse\x126\n" +
 	"\x06result\x18\x01 \x01(\v2\x1c.gitdb.node.v1.ComputeResultH\x00R\x06result\x12\x14\n" +
 	"\x04pack\x18\x02 \x01(\fH\x00R\x04packB\x05\n" +
-	"\x03msg\"\xb2\x02\n" +
+	"\x03msg\"\xa4\x03\n" +
 	"\rComputeResult\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\x03R\n" +
@@ -607,7 +661,9 @@ const file_gitdb_node_v1_compute_proto_rawDesc = "" +
 	"\bhas_pack\x18\x05 \x01(\bR\ahasPack\x12A\n" +
 	"\vspeculative\x18\x06 \x03(\v2\x1f.gitdb.git.v1.SpeculativeResultR\vspeculative\x12\x1d\n" +
 	"\n" +
-	"commit_ids\x18\a \x03(\tR\tcommitIds2^\n" +
+	"commit_ids\x18\a \x03(\tR\tcommitIds\x129\n" +
+	"\brejected\x18\b \x03(\v2\x1d.gitdb.git.v1.MirrorRefStatusR\brejected\x125\n" +
+	"\x06pushed\x18\t \x03(\v2\x1d.gitdb.git.v1.MirrorRefStatusR\x06pushed2^\n" +
 	"\x0eComputeService\x12L\n" +
 	"\aCompute\x12\x1d.gitdb.node.v1.ComputeRequest\x1a\x1e.gitdb.node.v1.ComputeResponse(\x010\x01B\xb6\x01\n" +
 	"\x11com.gitdb.node.v1B\fComputeProtoP\x01Z=github.com/hyperspike/gitdb/internal/gen/gitdb/node/v1;nodev1\xa2\x02\x03GNX\xaa\x02\rGitdb.Node.V1\xca\x02\rGitdb\\Node\\V1\xe2\x02\x19Gitdb\\Node\\V1\\GPBMetadata\xea\x02\x0fGitdb::Node::V1b\x06proto3"
@@ -641,9 +697,12 @@ var file_gitdb_node_v1_compute_proto_goTypes = []any{
 	(*v1.SpeculativeMergeRequest)(nil),       // 12: gitdb.git.v1.SpeculativeMergeRequest
 	(*v1.CreateTagRequest)(nil),              // 13: gitdb.git.v1.CreateTagRequest
 	(*v1.ApplyPatchHeader)(nil),              // 14: gitdb.git.v1.ApplyPatchHeader
-	(*v1.RefChange)(nil),                     // 15: gitdb.git.v1.RefChange
-	(*v1.Conflict)(nil),                      // 16: gitdb.git.v1.Conflict
-	(*v1.SpeculativeResult)(nil),             // 17: gitdb.git.v1.SpeculativeResult
+	(*v1.FetchMirrorRequest)(nil),            // 15: gitdb.git.v1.FetchMirrorRequest
+	(*v1.PushMirrorRequest)(nil),             // 16: gitdb.git.v1.PushMirrorRequest
+	(*v1.RefChange)(nil),                     // 17: gitdb.git.v1.RefChange
+	(*v1.Conflict)(nil),                      // 18: gitdb.git.v1.Conflict
+	(*v1.SpeculativeResult)(nil),             // 19: gitdb.git.v1.SpeculativeResult
+	(*v1.MirrorRefStatus)(nil),               // 20: gitdb.git.v1.MirrorRefStatus
 }
 var file_gitdb_node_v1_compute_proto_depIdxs = []int32{
 	1,  // 0: gitdb.node.v1.ComputeRequest.header:type_name -> gitdb.node.v1.ComputeHeader
@@ -658,17 +717,21 @@ var file_gitdb_node_v1_compute_proto_depIdxs = []int32{
 	12, // 9: gitdb.node.v1.ComputeHeader.speculative_merge:type_name -> gitdb.git.v1.SpeculativeMergeRequest
 	13, // 10: gitdb.node.v1.ComputeHeader.create_tag:type_name -> gitdb.git.v1.CreateTagRequest
 	14, // 11: gitdb.node.v1.ComputeHeader.apply_patch:type_name -> gitdb.git.v1.ApplyPatchHeader
-	3,  // 12: gitdb.node.v1.ComputeResponse.result:type_name -> gitdb.node.v1.ComputeResult
-	15, // 13: gitdb.node.v1.ComputeResult.changes:type_name -> gitdb.git.v1.RefChange
-	16, // 14: gitdb.node.v1.ComputeResult.conflicts:type_name -> gitdb.git.v1.Conflict
-	17, // 15: gitdb.node.v1.ComputeResult.speculative:type_name -> gitdb.git.v1.SpeculativeResult
-	0,  // 16: gitdb.node.v1.ComputeService.Compute:input_type -> gitdb.node.v1.ComputeRequest
-	2,  // 17: gitdb.node.v1.ComputeService.Compute:output_type -> gitdb.node.v1.ComputeResponse
-	17, // [17:18] is the sub-list for method output_type
-	16, // [16:17] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	15, // 12: gitdb.node.v1.ComputeHeader.mirror_fetch:type_name -> gitdb.git.v1.FetchMirrorRequest
+	16, // 13: gitdb.node.v1.ComputeHeader.mirror_push:type_name -> gitdb.git.v1.PushMirrorRequest
+	3,  // 14: gitdb.node.v1.ComputeResponse.result:type_name -> gitdb.node.v1.ComputeResult
+	17, // 15: gitdb.node.v1.ComputeResult.changes:type_name -> gitdb.git.v1.RefChange
+	18, // 16: gitdb.node.v1.ComputeResult.conflicts:type_name -> gitdb.git.v1.Conflict
+	19, // 17: gitdb.node.v1.ComputeResult.speculative:type_name -> gitdb.git.v1.SpeculativeResult
+	20, // 18: gitdb.node.v1.ComputeResult.rejected:type_name -> gitdb.git.v1.MirrorRefStatus
+	20, // 19: gitdb.node.v1.ComputeResult.pushed:type_name -> gitdb.git.v1.MirrorRefStatus
+	0,  // 20: gitdb.node.v1.ComputeService.Compute:input_type -> gitdb.node.v1.ComputeRequest
+	2,  // 21: gitdb.node.v1.ComputeService.Compute:output_type -> gitdb.node.v1.ComputeResponse
+	21, // [21:22] is the sub-list for method output_type
+	20, // [20:21] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_node_v1_compute_proto_init() }
@@ -691,6 +754,8 @@ func file_gitdb_node_v1_compute_proto_init() {
 		(*ComputeHeader_SpeculativeMerge)(nil),
 		(*ComputeHeader_CreateTag)(nil),
 		(*ComputeHeader_ApplyPatch)(nil),
+		(*ComputeHeader_MirrorFetch)(nil),
+		(*ComputeHeader_MirrorPush)(nil),
 	}
 	file_gitdb_node_v1_compute_proto_msgTypes[2].OneofWrappers = []any{
 		(*ComputeResponse_Result)(nil),

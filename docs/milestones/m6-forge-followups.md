@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane, R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21 except wikis, which wait on a decision; D1 and H1 built 2026-12-21; P1 built 2026-12-21 except `Replay`, which waits on Hagane, R1 and W1 built 2026-12-21; G1 SSH signing built 2026-12-21 (OpenPGP and per-org mode open); X1 mirrors built 2026-12-21 (SSH remotes open) · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
@@ -173,6 +173,28 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
 - **Host policy at dial time**: an allow and deny list checked on the resolved address, not the name, so a mirror can't be pointed at internal services (SSRF).
 - A fetched pack goes through the push path (quarantine, quorum, RunHooks, CAS), so mirrored refs get the same checks.
 - Runs on the node's bulk listener with its own admission limit, so an import can't starve fetches.
+
+*As built (2026-12-21):*
+- **`MirrorService.FetchMirror` and `PushMirror`** (`mirror.proto`).
+  - Refspecs are `[+]src:dst`: full ref names with at most one `*`. The default is heads and tags, forced. A refspec without `+` lists a ref that wouldn't fast-forward as rejected rather than moving it.
+  - `prune` is available in both directions.
+  - Push answers with git's per-ref outcome (`--porcelain`).
+- **Compute** runs both as `ComputeHeader` ops on a current replica.
+  - Fetch works in a scratch bare repo whose alternate is the replica's objects, so negotiation knows what the replica has and the replica never changes. The pack carries `rev-list --objects <new tips> --not --alternate-refs`. The router lands it through `push()`, so the push path's checks apply: `TestMirrors` shows the secret scan refusing a mirrored secret.
+  - Push copies the pinned refs into a scratch repo and pushes from there. The repo lock is held only to read the refs.
+  - Fetch needs write; push needs admin.
+- **Egress** (`internal/egress`): a proxy on the loopback for each call, with a random credential.
+  - It checks every resolved address against the policy and dials only one that passed, which covers rebinding.
+  - Refused by default: private, loopback, link-local and metadata, CGNAT, reserved and multicast ranges.
+  - Settings: `mirror_allow`, `mirror_deny`, `mirror_ports`, and `mirror_allow_http` (off by default).
+  - git is pinned to `protocol.allow` https (and http when allowed), `http.followRedirects=false` and no credential helpers.
+- **Credentials**: `MirrorCredential{secret_ref "<path>#<field>", username}` is resolved by `keys.Secrets`.
+  - Backends: OpenBao KV v2 (`bao:`) or a JSON file directory (`file:`).
+  - A reference must sit under `mirror_secret_prefix`, which is required, so a forge can't have gitdb send arbitrary readable secrets to a host of its choosing.
+  - The secret is sent as an HTTP Basic `http.extraHeader` through environment config (`gitexec.Cmd.Config`), never in argv, URLs or errors (`TestCmdConfig`).
+- **Admission**: `mirror_concurrency` (4; 0 turns mirrors off) is refused rather than queued, apart from the reads' admission. `mirror_timeout` is 1h.
+  - Deviation: this runs through Compute on the read listener, not the bulk listener. Its own semaphore and the `Bulk` git class give the separation the plan asked for.
+- **Not yet**: SSH remotes; pushing a pack bigger than the push path's limits in one call, for very large imports; scheduling (the forge calls the RPCs on its own schedule).
 
 ---
 

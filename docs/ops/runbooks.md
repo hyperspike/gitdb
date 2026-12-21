@@ -17,6 +17,7 @@ The procedures they point to:
 | Rotating host keys, the CA, mTLS and HTTPS certificates, KEKs | [Keys and certificates](keys-and-certificates.md) |
 | A service refuses to start: secret files readable by others | [Keys and certificates](keys-and-certificates.md#secret-files) |
 | Tenant and principal erasure | [Erasure](erasure.md) |
+| Mirrors: what nodes may reach, mirror credentials | [Mirrors](mirrors.md) |
 | A leaked secret: rotate, revoke, rewrite history, purge | [Secret scanning](secret-scanning.md#responding-to-a-leaked-secret) |
 | Maintenance falling behind | [Repository maintenance](maintenance.md) |
 

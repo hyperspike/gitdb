@@ -4,6 +4,7 @@ package keys
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"testing"
@@ -42,6 +43,25 @@ func TestTransit(t *testing.T) {
 	}
 	testOrgKEKs(t, tr)
 	testTransitSigner(t, tr)
+	testKVSecrets(t, tr)
+}
+
+// testKVSecrets reads a mirror credential from the dev server's KV v2 mount, "secret".
+func testKVSecrets(t *testing.T, tr *Transit) {
+	ctx := context.Background()
+	kv := &Transit{addr: tr.addr, mount: "secret", token: "root", hc: tr.hc}
+	if err := kv.call(ctx, http.MethodPost, "data/gitdb-mirrors/3/github", map[string]any{"data": map[string]string{"token": "s3cret"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := NewKVSecrets(tr.addr, "root")
+	if v, err := s.Read(ctx, "secret/gitdb-mirrors/3/github#token"); err != nil || v != "s3cret" {
+		t.Fatalf("Read = %q, %v", v, err)
+	}
+	for _, ref := range []string{"secret/gitdb-mirrors/3/github#nope", "secret/gitdb-mirrors/3/none#token"} {
+		if _, err := s.Read(ctx, ref); !errors.Is(err, ErrNoSecret) {
+			t.Fatalf("Read(%s) = %v", ref, err)
+		}
+	}
 }
 
 // testTransitSigner checks the M6.G1 signer on Transit: the instance key made on first use,

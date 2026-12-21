@@ -189,6 +189,10 @@ type Cmd struct {
 	// Timeout bounds the process; 0 relies on ctx alone.
 	Timeout time.Duration
 	Class   Class
+	// Config is config with command scope passed through the environment
+	// (GIT_CONFIG_KEY_n), never in the arguments, which an Error carries into logs: for
+	// secrets such as a mirror's http.extraHeader (M6.X1).
+	Config [][2]string
 }
 
 // Error is a git process that failed.
@@ -246,6 +250,20 @@ func (r *Runner) Run(ctx context.Context, c Cmd) error {
 			return fmt.Errorf("gitexec: caller may not set %s", k)
 		}
 		env = append(env, kv)
+	}
+	if len(c.Config) > 0 {
+		n := len(pinned)
+		for i, e := range env {
+			if strings.HasPrefix(e, "GIT_CONFIG_COUNT=") {
+				env[i] = "GIT_CONFIG_COUNT=" + strconv.Itoa(n+len(c.Config))
+			}
+		}
+		for i, kv := range c.Config {
+			if strings.HasPrefix(strings.ToLower(kv[0]), "core.fsync") {
+				return fmt.Errorf("%w: %s", ErrPinnedConfig, kv[0])
+			}
+			env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n+i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n+i, kv[1]))
+		}
 	}
 	if c.Timeout > 0 {
 		var cancel context.CancelFunc

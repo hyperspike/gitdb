@@ -92,6 +92,31 @@ func TestEnvironment(t *testing.T) {
 	}
 }
 
+// Cmd.Config reaches git through the environment, keeps the pinned config, and never shows
+// in an Error (M6.X1).
+func TestCmdConfig(t *testing.T) {
+	r := runner(t)
+	ctx := context.Background()
+	repo := filepath.Join(t.TempDir(), "r.git")
+	if err := r.Init(ctx, repo, "sha1"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.Output(ctx, Cmd{Dir: repo, Args: []string{"config", "--get", "http.extraheader"}, Config: [][2]string{{"http.extraHeader", "Authorization: Basic c2VjcmV0"}}})
+	if err != nil || strings.TrimSpace(string(b)) != "Authorization: Basic c2VjcmV0" {
+		t.Fatalf("http.extraheader = %q, %v", b, err)
+	}
+	if got, err := r.ConfigGet(ctx, repo, "core.fsync", false); err != nil || got != "all" {
+		t.Fatalf("core.fsync = %q, %v", got, err)
+	}
+	err = r.Run(ctx, Cmd{Dir: repo, Args: []string{"no-such-command"}, Config: [][2]string{{"http.extraHeader", "Authorization: Basic c2VjcmV0"}}})
+	if err == nil || strings.Contains(err.Error(), "c2VjcmV0") {
+		t.Fatalf("the error shows the secret: %v", err)
+	}
+	if err := r.Run(ctx, Cmd{Dir: repo, Args: []string{"status"}, Config: [][2]string{{"core.fsync", "none"}}}); !errors.Is(err, ErrPinnedConfig) {
+		t.Fatalf("Config overrode pinned config: %v", err)
+	}
+}
+
 func TestTimeoutAndStderr(t *testing.T) {
 	r := runner(t)
 	pr, pw := io.Pipe() // never written: cat-file waits forever
