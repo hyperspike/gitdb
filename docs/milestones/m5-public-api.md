@@ -412,7 +412,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
   - `RefEvent.acting_for_principal_id` in the event stream, through `gitdb.ref_events` too.
   - `audit_log.acting_for_id` exists for audited actions taken for a user. None of the public API's calls write `audit_log` today, since writes are recorded in `ref_log`.
   - Erasure keeps principal rows under a surrogate name (0018), so the references stay valid.
-- **Not yet:** the PolicyHook isn't told the acting-for user.
+- **Since built:** the PolicyHook is told the acting-for user (`PushContext.acting_for_id`).
 - **Test.** `TestActingFor` (testcluster) covers:
   - refusal before `act_as`;
   - `act_as` refused for a user principal;

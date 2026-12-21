@@ -1,6 +1,6 @@
 # M6 — Forge follow-ups
 
-Status: **In progress** (drafted 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 built 2026-12-21 (SSH and OpenPGP signing, org keys and modes); X1 mirrors built 2026-12-21, SSH remotes included · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
+Status: **Code-complete** (drafted and built 2026-12-21). A1 built 2026-12-21, wikis included; D1 and H1 built 2026-12-21; P1 built 2026-12-21 (`Replay` as MergeBranch rebase modes), R1 and W1 built 2026-12-21; G1 built 2026-12-21 (SSH and OpenPGP signing, org keys and modes); X1 mirrors built 2026-12-21, SSH remotes included · Plan: [plan.md §5](../plan.md#m6--forge-follow-ups) · Previous: [M5](m5-public-api.md)
 
 **Goal:** close the gaps between gitdb and Hagane that M5 left open, so Hagane's stage S3 (issues, PRs and reviews) and later stages need nothing outside gitdb's gRPC API. Also: server-side commit signing, and restoring deleted repos.
 
