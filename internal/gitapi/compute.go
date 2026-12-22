@@ -633,9 +633,19 @@ func (o *op) mergeBranch(ctx context.Context, gen transport.Generation, req *git
 	if o.src == 0 {
 		revs = []string{req.GetSource()}
 	}
+	if req.GetUpstream() != "" {
+		if req.GetMethod() != gitv1.MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE {
+			return nil, invalid("upstream is only for REBASE_ONTO_SOURCE")
+		}
+		revs = append(revs, req.GetUpstream()) // in the target's repo
+	}
 	ref, tip, ids, err := o.base(ctx, gen, req.GetTargetBranch(), req.GetExpectedTarget(), "", false, revs...)
 	if err != nil {
 		return nil, err
+	}
+	var upstream []string
+	if req.GetUpstream() != "" {
+		upstream = []string{ids[len(ids)-1]}
 	}
 	var src string
 	if o.src == 0 {
@@ -669,7 +679,7 @@ func (o *op) mergeBranch(ctx context.Context, gen transport.Generation, req *git
 	case gitv1.MergeMethod_MERGE_METHOD_REBASE:
 		return o.rebase(ctx, ref, tip, tip, src, committer, req.GetMessage())
 	case gitv1.MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE:
-		return o.rebase(ctx, ref, tip, src, tip, committer, nil)
+		return o.rebase(ctx, ref, tip, src, tip, committer, nil, upstream...)
 	case gitv1.MergeMethod_MERGE_METHOD_REBASE_MERGE:
 		cur, conflicts, _, err := o.replay(ctx, tip, src, committer, maxRebase)
 		if err != nil || len(conflicts) > 0 {
@@ -736,8 +746,8 @@ const maxRebase = 1000
 // rebase replays from's commits that onto lacks onto onto, one merge-tree each, keeping each
 // commit's author and message (msg, when set, replaces the last one's), and moves ref from
 // tip to the result.
-func (o *op) rebase(ctx context.Context, ref, tip, onto, from, committer string, msg []byte) (*nodev1.ComputeResult, error) {
-	cur, conflicts, n, err := o.replay(ctx, onto, from, committer, maxRebase)
+func (o *op) rebase(ctx context.Context, ref, tip, onto, from, committer string, msg []byte, exclude ...string) (*nodev1.ComputeResult, error) {
+	cur, conflicts, n, err := o.replay(ctx, onto, from, committer, maxRebase, exclude...)
 	if err != nil {
 		return nil, err
 	}
@@ -759,12 +769,15 @@ func (o *op) rebase(ctx context.Context, ref, tip, onto, from, committer string,
 	return &nodev1.ComputeResult{CommitId: cur, Changes: change(ref, tip, cur)}, nil
 }
 
-// replay replays src's commits that onto lacks, oldest first, onto onto, and returns the new
-// tip and how many commits it replayed. More than budget commits, a merge commit or a root
+// replay replays src's commits that onto lacks (and exclude, when given, lacks too), oldest
+// first, onto onto, and returns the new tip and how many commits it replayed. More than budget commits, a merge commit or a root
 // commit is a precondition failure; a conflict stops it with the conflicts.
-func (o *op) replay(ctx context.Context, onto, src, committer string, budget int) (string, []*gitv1.Conflict, int, error) {
-	out, err := o.w.git(ctx, nil, false, "rev-list", "--reverse", "--topo-order", "--parents",
-		fmt.Sprintf("--max-count=%d", budget+1), src, "^"+onto)
+func (o *op) replay(ctx context.Context, onto, src, committer string, budget int, exclude ...string) (string, []*gitv1.Conflict, int, error) {
+	args := []string{"rev-list", "--reverse", "--topo-order", "--parents", fmt.Sprintf("--max-count=%d", budget+1), src, "^" + onto}
+	for _, x := range exclude {
+		args = append(args, "^"+x)
+	}
+	out, err := o.w.git(ctx, nil, false, args...)
 	if err != nil {
 		return "", nil, 0, err
 	}

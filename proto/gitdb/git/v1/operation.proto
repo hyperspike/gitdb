@@ -90,6 +90,12 @@ message MergeBranchRequest {
   // SyncFork, the upstream's branch fast-forwarded or merged into a fork. The caller needs
   // read on it.
   int64 source_repository_id = 9;
+  // upstream, under REBASE_ONTO_SOURCE only, is a revision whose commits aren't replayed: the
+  // target's commits not reachable from source or upstream are replayed onto source, as
+  // `git rebase --onto source upstream`. A forge restacks a pull request whose base branch
+  // was squash- or rebase-merged: upstream is that base's old tip, so only the pull
+  // request's own commits move. Empty replays every commit since the merge base.
+  string upstream = 10;
 }
 
 message MergeBranchResponse {

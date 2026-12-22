@@ -82,6 +82,7 @@ From Hagane's `pull-requests.md` deep dive:
     - `MERGE_METHOD_REBASE` with `message` replaces the last replayed commit's message, for a merge-message template.
     - `MERGE_METHOD_REBASE_MERGE` replays, then makes a merge commit of the target and the replayed tip. It also works in `SpeculativeMerge`.
     - `MERGE_METHOD_REBASE_ONTO_SOURCE` is "update branch by rebase": the target's (the head's) own commits are replayed onto the source (the base), which may be in the upstream (`source_repository_id`).
+    - `upstream` (added 2026-12-22, for Hagane's stacked pull requests) narrows `REBASE_ONTO_SOURCE` to `git rebase --onto source upstream`: commits reachable from `upstream` aren't replayed. After a base pull request is squash- or rebase-merged, the forge restacks the one above it with `upstream` at the base's old tip, so only its own commits move instead of conflicting with their squash.
     - Tests: `TestRebaseModes`, and the fork case in `TestForkPullHead`.
 
 *As built (2026-12-21), reads:* no new services; the reads are new RPCs and fields on the existing ones, which the router forwards like the rest (its forwarded set is built from the service descriptors).

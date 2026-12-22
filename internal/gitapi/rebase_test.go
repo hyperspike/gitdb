@@ -82,3 +82,74 @@ func TestRebaseModes(t *testing.T) {
 		t.Fatal("the merge's tree isn't the replayed tip's")
 	}
 }
+
+// A restack (Hagane's stacked pull requests): upper is built on lower, lower is squashed into
+// main, and upper is rebased onto main with upstream at lower's old tip, so only upper's own
+// commit moves. Without upstream, lower's commits replay too and conflict with their squash.
+func TestRebaseOntoSourceUpstream(t *testing.T) {
+	f := newFixture(t)
+	commit := func(file, content, msg string) string {
+		t.Helper()
+		write(t, f.work, file, content)
+		git(t, f.work, "add", "-A")
+		git(t, f.work, "commit", "-q", "-m", msg)
+		return git(t, f.work, "rev-parse", "HEAD")
+	}
+	compute := func(req *gitv1.MergeBranchRequest) (*nodev1.ComputeResult, error) {
+		t.Helper()
+		req.Committer = bob
+		res, pack, err := f.compute(&nodev1.ComputeHeader{Op: &nodev1.ComputeHeader_MergeBranch{MergeBranch: req}})
+		if err == nil && len(res.GetConflicts()) == 0 {
+			f.land(res, pack)
+		}
+		return res, err
+	}
+	git(t, f.work, "checkout", "-q", "main")
+	base := commit("stack.txt", "a\n", "stack: a")
+	git(t, f.work, "checkout", "-q", "-b", "lower")
+	commit("stack.txt", "b\n", "lower: b")
+	lower := commit("stack.txt", "c\n", "lower: c")
+	git(t, f.work, "checkout", "-q", "-b", "upper")
+	write(t, f.work, "upper.txt", "upper\n")
+	upper := commit("stack.txt", "d\n", "upper: d")
+	git(t, f.work, "checkout", "-q", "main")
+
+	sq, err := compute(&gitv1.MergeBranchRequest{TargetBranch: "main", ExpectedTarget: base, Source: "lower",
+		Method: gitv1.MergeMethod_MERGE_METHOD_SQUASH, Message: []byte("Lower (#1)\n")})
+	if err != nil || len(sq.GetConflicts()) > 0 {
+		t.Fatalf("squash: %v %v", sq, err)
+	}
+	main := sq.GetCommitId()
+
+	// Without upstream, "lower: b" replays onto c and conflicts.
+	res, err := compute(&gitv1.MergeBranchRequest{TargetBranch: "upper", ExpectedTarget: upper, Source: "main",
+		Method: gitv1.MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE})
+	if err != nil || len(res.GetConflicts()) == 0 {
+		t.Fatalf("without upstream: want a conflict, got %v %v", res, err)
+	}
+
+	// With it, only "upper: d" moves.
+	res, err = compute(&gitv1.MergeBranchRequest{TargetBranch: "upper", ExpectedTarget: upper, Source: "main",
+		Method: gitv1.MergeMethod_MERGE_METHOD_REBASE_ONTO_SOURCE, Upstream: lower})
+	if err != nil || len(res.GetConflicts()) > 0 {
+		t.Fatalf("with upstream: %v %v", res, err)
+	}
+	if got := git(t, f.work, "rev-parse", "refs/heads/upper"); got != res.GetCommitId() {
+		t.Fatalf("upper = %s, want %s", got, res.GetCommitId())
+	}
+	if got := git(t, f.work, "log", "--format=%s", main+".."+res.GetCommitId()); got != "upper: d" {
+		t.Fatalf("upper since main:\n%s", got)
+	}
+	if got := git(t, f.work, "show", res.GetCommitId()+":stack.txt"); got != "d" {
+		t.Fatalf("stack.txt = %q", got)
+	}
+	if got := git(t, f.work, "show", res.GetCommitId()+":upper.txt"); got != "upper" {
+		t.Fatalf("upper.txt = %q", got)
+	}
+
+	// upstream is for REBASE_ONTO_SOURCE alone.
+	if _, err := compute(&gitv1.MergeBranchRequest{TargetBranch: "main", ExpectedTarget: main, Source: "upper",
+		Method: gitv1.MergeMethod_MERGE_METHOD_REBASE, Upstream: lower}); err == nil || !strings.Contains(err.Error(), "upstream") {
+		t.Fatalf("upstream with REBASE: %v", err)
+	}
+}

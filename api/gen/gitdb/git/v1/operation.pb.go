@@ -179,8 +179,14 @@ type MergeBranchRequest struct {
 	// SyncFork, the upstream's branch fast-forwarded or merged into a fork. The caller needs
 	// read on it.
 	SourceRepositoryId int64 `protobuf:"varint,9,opt,name=source_repository_id,json=sourceRepositoryId,proto3" json:"source_repository_id,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// upstream, under REBASE_ONTO_SOURCE only, is a revision whose commits aren't replayed: the
+	// target's commits not reachable from source or upstream are replayed onto source, as
+	// `git rebase --onto source upstream`. A forge restacks a pull request whose base branch
+	// was squash- or rebase-merged: upstream is that base's old tip, so only the pull
+	// request's own commits move. Empty replays every commit since the merge base.
+	Upstream      string `protobuf:"bytes,10,opt,name=upstream,proto3" json:"upstream,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MergeBranchRequest) Reset() {
@@ -274,6 +280,13 @@ func (x *MergeBranchRequest) GetSourceRepositoryId() int64 {
 		return x.SourceRepositoryId
 	}
 	return 0
+}
+
+func (x *MergeBranchRequest) GetUpstream() string {
+	if x != nil {
+		return x.Upstream
+	}
+	return ""
 }
 
 type MergeBranchResponse struct {
@@ -2111,7 +2124,7 @@ var File_gitdb_git_v1_operation_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"\n" +
-	"\x1cgitdb/git/v1/operation.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1bgitdb/git/v1/conflict.proto\x1a\x18gitdb/git/v1/write.proto\"\x94\x03\n" +
+	"\x1cgitdb/git/v1/operation.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1bgitdb/git/v1/conflict.proto\x1a\x18gitdb/git/v1/write.proto\"\xb0\x03\n" +
 	"\x12MergeBranchRequest\x121\n" +
 	"\x06header\x18\x01 \x01(\v2\x19.gitdb.git.v1.WriteHeaderR\x06header\x12#\n" +
 	"\rtarget_branch\x18\x02 \x01(\tR\ftargetBranch\x12'\n" +
@@ -2121,7 +2134,9 @@ const file_gitdb_git_v1_operation_proto_rawDesc = "" +
 	"\x06author\x18\x06 \x01(\v2\x17.gitdb.git.v1.SignatureR\x06author\x125\n" +
 	"\tcommitter\x18\a \x01(\v2\x17.gitdb.git.v1.SignatureR\tcommitter\x12\x18\n" +
 	"\amessage\x18\b \x01(\fR\amessage\x120\n" +
-	"\x14source_repository_id\x18\t \x01(\x03R\x12sourceRepositoryId\"m\n" +
+	"\x14source_repository_id\x18\t \x01(\x03R\x12sourceRepositoryId\x12\x1a\n" +
+	"\bupstream\x18\n" +
+	" \x01(\tR\bupstream\"m\n" +
 	"\x13MergeBranchResponse\x129\n" +
 	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\x12\x1b\n" +
 	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\"\x91\x02\n" +
