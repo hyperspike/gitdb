@@ -67,6 +67,11 @@ type Options struct {
 	// made on first use. AdminService.ListSigningKeys lists the public keys. Empty leaves
 	// them unsigned.
 	SigningKeyDir string
+	// ControlRPCTimeout bounds each control RPC between the router and the node (default
+	// 30s). Production's 2s is meant for a dedicated node: on a laptop running a forge's
+	// whole suite, a node's repo create can take longer, and the router then rolls it back
+	// and answers 503.
+	ControlRPCTimeout time.Duration
 }
 
 // GitDB is a running single-node gitdb.
@@ -127,7 +132,10 @@ func Start(t testing.TB, o Options) *GitDB {
 	if o.ForgeAccount == "" {
 		o.ForgeAccount = "hagane"
 	}
-	env := []string{"GITDB_PROFILE=single-node"}
+	if o.ControlRPCTimeout <= 0 {
+		o.ControlRPCTimeout = 30 * time.Second
+	}
+	env := []string{"GITDB_PROFILE=single-node", "GITDB_CONTROL_RPC_TIMEOUT=" + o.ControlRPCTimeout.String()}
 	if o.AuthzProvider != "" {
 		env = append(env, "GITDB_AUTHZ_PROVIDER_ADDR="+o.AuthzProvider)
 	}
