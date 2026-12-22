@@ -51,9 +51,9 @@ func ctx(t *testing.T) context.Context {
 	return c
 }
 
-// M0.4 done-when: migrations apply to an empty PostgreSQL 16 and 17.
+// M0.4 done-when: migrations apply to an empty PostgreSQL 16 and 17; 18 since.
 func TestMigrateSupportedVersions(t *testing.T) {
-	for _, image := range []string{"postgres:16-alpine", "postgres:17-alpine"} {
+	for _, image := range []string{"postgres:16-alpine", "postgres:17-alpine", "postgres:18-alpine"} {
 		t.Run(image, func(t *testing.T) {
 			t.Parallel()
 			s, err := pgtest.Start(ctx(t), image)

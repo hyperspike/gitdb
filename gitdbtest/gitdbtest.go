@@ -13,7 +13,7 @@
 // test ends, and gitdb's invariant checks run then too. gitdb's failpoints are process-wide,
 // so don't run Starts in parallel tests.
 //
-// Requirements: PostgreSQL 16 or later (17 is what gitdb tests on), reached as a superuser,
+// Requirements: PostgreSQL 16 or later (gitdb tests on 16, 17 and 18), reached as a superuser,
 // on a server the tests own, since gitdb creates cluster-wide roles (gitdb_*); and a git
 // binary on PATH, which the node runs (and Push).
 package gitdbtest
@@ -39,7 +39,7 @@ import (
 
 // Options shape Start.
 type Options struct {
-	// PostgresDSN is a superuser DSN, for example a testcontainers postgres:17-alpine
+	// PostgresDSN is a superuser DSN, for example a testcontainers postgres:18-alpine
 	// connection string. Required. gitdb migrates a template database into the server once
 	// per process (left until the server goes away) and clones a fresh database for each Start.
 	PostgresDSN string

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,12 +111,19 @@ func TestStart(t *testing.T) {
 	}
 }
 
-// postgresDSN runs a postgres:17-alpine container for the test, as Hagane does, with a
-// superuser that isn't "postgres".
+// haganeImage is the PostgreSQL Hagane's tests run on by default.
+const haganeImage = "postgres:18-alpine"
+
+// postgresDSN runs a PostgreSQL container for the test, as Hagane does, with a superuser
+// that isn't "postgres": haganeImage, or GITDB_TEST_PG_IMAGE as gitdb's other tests take it.
 func postgresDSN(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, "postgres:17-alpine", postgres.WithDatabase("hagane"),
+	image := haganeImage
+	if v := os.Getenv("GITDB_TEST_PG_IMAGE"); v != "" {
+		image = v
+	}
+	ctr, err := postgres.Run(ctx, image, postgres.WithDatabase("hagane"),
 		postgres.WithUsername("hagane"), postgres.WithPassword("secret"),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(2*time.Minute)))
