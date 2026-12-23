@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +11,9 @@ import (
 	"strings"
 
 	"github.com/hyperspike/gitdb/internal/auth"
+	"github.com/hyperspike/gitdb/internal/authzprovider"
 	"github.com/hyperspike/gitdb/internal/pktline"
+	"github.com/hyperspike/gitdb/internal/sshserver"
 	"github.com/hyperspike/gitdb/internal/telemetry"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
@@ -55,45 +58,19 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 		_, _ = io.WriteString(stderr, msg)
 		return exitFatal
 	}
-	repoPath, ok := normalizeRepoPath(strings.TrimPrefix(rawPath, "~"))
-	if !ok {
-		return fatal(msgNotFound)
-	}
-	repo, err := r.cfg.Store.ResolveRepo(ctx, repoPath)
-	if errors.Is(err, ErrNotFound) {
-		return fatal(msgNotFound)
-	}
-	if err != nil {
-		r.cfg.Log.ErrorContext(ctx, "ssh: resolve repo", "err", err)
-		return fatal(internalMsg(err))
-	}
-	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaSSH, p)
-	role, err := r.role(ctx, repo, p)
-	if errors.Is(err, ErrAuthzUnavailable) {
-		r.cfg.Log.WarnContext(ctx, "ssh: authorize", "err", err)
-		return fatal(msgAuthzRetry + "\n")
-	}
-	if err != nil {
-		r.cfg.Log.ErrorContext(ctx, "ssh: authorize", "err", err)
-		return fatal(internalMsg(err))
-	}
 	need := auth.Read
 	if service == "git-receive-pack" {
 		need = auth.Write
 	}
-	switch {
-	case role < auth.Read:
-		return fatal(msgNotFound)
-	case role < need:
-		return fatal("gitdb: permission denied\n")
-	}
-	if repo.Tier != "hot" {
-		return fatal("gitdb: repository is archived; rehydration arrives with archiving\n")
+	ctx, repo, role, refused := r.sshAdmit(ctx, rawPath, p, need)
+	if refused != "" {
+		return fatal(refused)
 	}
 
 	if service == "git-receive-pack" {
 		return r.sshReceivePack(ctx, repo, p, role, gitProtocol, rw, stderr)
 	}
+	var err error
 	if strings.Contains(gitProtocol, "version=2") {
 		err = r.sshUploadPackV2(ctx, repo, gitProtocol, rw)
 	} else {
@@ -108,6 +85,84 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 		r.cfg.Log.WarnContext(ctx, "ssh: upload-pack", "err", err)
 		return fatal("gitdb: upload-pack failed\n")
 	}
+}
+
+// sshAdmit resolves an SSH command's repo and checks p's role on it. refused, when not empty, is
+// what to tell the client instead of going on.
+func (r *Router) sshAdmit(ctx context.Context, rawPath string, p *auth.Principal, need auth.Role) (_ context.Context, repo Repo, role auth.Role, refused string) {
+	repoPath, ok := normalizeRepoPath(strings.TrimPrefix(rawPath, "~"))
+	if !ok {
+		return ctx, repo, role, msgNotFound
+	}
+	repo, err := r.cfg.Store.ResolveRepo(ctx, repoPath)
+	if errors.Is(err, ErrNotFound) {
+		return ctx, repo, role, msgNotFound
+	}
+	if err != nil {
+		r.cfg.Log.ErrorContext(ctx, "ssh: resolve repo", "err", err)
+		return ctx, repo, role, internalMsg(err)
+	}
+	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaSSH, p)
+	role, err = r.role(ctx, repo, p)
+	if errors.Is(err, ErrAuthzUnavailable) {
+		r.cfg.Log.WarnContext(ctx, "ssh: authorize", "err", err)
+		return ctx, repo, role, msgAuthzRetry + "\n"
+	}
+	if err != nil {
+		r.cfg.Log.ErrorContext(ctx, "ssh: authorize", "err", err)
+		return ctx, repo, role, internalMsg(err)
+	}
+	switch {
+	case role < auth.Read:
+		return ctx, repo, role, msgNotFound
+	case role < need:
+		return ctx, repo, role, "gitdb: permission denied\n"
+	case repo.Tier != "hot":
+		return ctx, repo, role, "gitdb: repository is archived; rehydration arrives with archiving\n"
+	}
+	return ctx, repo, role, ""
+}
+
+// ServeLFSAuthenticate runs git-lfs-authenticate for an SSH session: the forge's LFS address and
+// a credential for it, which Git LFS then uses over HTTPS. gitdb has no LFS of its own, so
+// without a forge that does, there is no such command.
+func (r *Router) ServeLFSAuthenticate(ctx context.Context, rawPath, operation string, p *auth.Principal, stdout, stderr io.Writer) int {
+	fatal := func(msg string) int {
+		_, _ = io.WriteString(stderr, msg)
+		return exitFatal
+	}
+	none := func() int {
+		sshserver.NoCommand(stderr, sshserver.LFSAuthenticate)
+		return sshserver.ExitNoCommand
+	}
+	if r.cfg.Provider == nil {
+		return none()
+	}
+	need, op := auth.Read, authzprovider.Read
+	if operation == "upload" {
+		need, op = auth.Write, authzprovider.Write
+	}
+	ctx, repo, _, refused := r.sshAdmit(ctx, rawPath, p, need)
+	if refused != "" {
+		return fatal(refused)
+	}
+	a, err := r.cfg.Provider.LFSAuthenticate(ctx, providerRequest(ctx, repo, p, op, ""))
+	switch {
+	case errors.Is(err, authzprovider.ErrNoLFS):
+		return none()
+	case errors.Is(err, authzprovider.ErrDenied):
+		return fatal("gitdb: permission denied\n")
+	case err != nil:
+		return fatal(msgAuthzRetry + "\n")
+	}
+	if err := json.NewEncoder(stdout).Encode(struct {
+		Href      string            `json:"href"`
+		Header    map[string]string `json:"header"`
+		ExpiresIn int64             `json:"expires_in"`
+	}{a.Href, a.Header, int64(a.ExpiresIn.Seconds())}); err != nil {
+		return exitFatal
+	}
+	return exitOK
 }
 
 // sshUploadPackV2 serves protocol v2 as a series of stateless exchanges, one per command, all

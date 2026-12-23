@@ -54,6 +54,26 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
+func TestParseLFS(t *testing.T) {
+	for cmd, want := range map[string][2]string{
+		"git-lfs-authenticate /acme/api.git download":        {"/acme/api.git", "download"},
+		"git-lfs-authenticate 'acme/api.git' upload":         {"acme/api.git", "upload"},
+		"git-lfs-authenticate acme/api.git download 0123abc": {"acme/api.git", "download"},
+		"git-lfs-authenticate 'a b' upload":                  {"a b", "upload"},
+		"git-lfs-authenticate acme/api.git":                  {},
+		"git-lfs-authenticate acme/api.git delete":           {},
+		"git-lfs-authenticate acme/api.git upload a b":       {},
+		"git-lfs-authenticate '' upload":                     {},
+		"git-lfs-authenticate 'acme upload":                  {},
+		"git-lfs-authenticate":                               {},
+	} {
+		path, op, err := parseLFS(cmd)
+		if want == ([2]string{}) != (err != nil) || path != want[0] || op != want[1] {
+			t.Errorf("%q: got %q %q %v, want %q", cmd, path, op, err, want)
+		}
+	}
+}
+
 func TestSourceAllowed(t *testing.T) {
 	addr := &net.TCPAddr{IP: net.ParseIP("192.0.2.7"), Port: 1}
 	for list, want := range map[string]bool{

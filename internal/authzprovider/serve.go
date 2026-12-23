@@ -2,6 +2,7 @@ package authzprovider
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -16,6 +17,11 @@ import (
 // Handler decides requests, for a provider written in Go (and for tests): the forge's side.
 type Handler interface {
 	Check(ctx context.Context, r Request) (Decision, time.Duration, error)
+}
+
+// LFSHandler is a Handler that also serves Git LFS: LFSAuthenticate returns ErrDenied to refuse.
+type LFSHandler interface {
+	LFSAuthenticate(ctx context.Context, r Request) (LFSAuth, error)
 }
 
 // HandlerFunc adapts a function to Handler.
@@ -44,14 +50,34 @@ func Register(g grpc.ServiceRegistrar, h Handler) *Server {
 
 // Check implements authzv1.AuthzProviderServiceServer.
 func (s *Server) Check(ctx context.Context, req *authzv1.CheckRequest) (*authzv1.CheckResponse, error) {
-	d, ttl, err := s.h.Check(ctx, Request{Principal: req.GetPrincipalId(), Credential: req.GetCredentialId(),
-		AuthMethod: req.GetAuthMethod(), Org: req.GetOrgId(), Repo: req.GetRepositoryId(),
-		RepoPath: req.GetRepositoryPath(), Op: req.GetOp(), Ref: req.GetRef(), ActingFor: req.GetActingForPrincipalId(),
-		PrincipalName: req.GetPrincipalName(), Subject: req.GetSubject(), ActingForName: req.GetActingForPrincipalName(), ClientIP: req.GetClientIp()})
+	d, ttl, err := s.h.Check(ctx, fromProto(req))
 	if err != nil {
 		return nil, err
 	}
 	return &authzv1.CheckResponse{Allow: d.Allow, Reason: d.Reason, Ttl: durationpb.New(ttl)}, nil
+}
+
+func fromProto(req *authzv1.CheckRequest) Request {
+	return Request{Principal: req.GetPrincipalId(), Credential: req.GetCredentialId(),
+		AuthMethod: req.GetAuthMethod(), Org: req.GetOrgId(), Repo: req.GetRepositoryId(),
+		RepoPath: req.GetRepositoryPath(), Op: req.GetOp(), Ref: req.GetRef(), ActingFor: req.GetActingForPrincipalId(),
+		PrincipalName: req.GetPrincipalName(), Subject: req.GetSubject(), ActingForName: req.GetActingForPrincipalName(), ClientIP: req.GetClientIp()}
+}
+
+// LFSAuthenticate implements authzv1.AuthzProviderServiceServer.
+func (s *Server) LFSAuthenticate(ctx context.Context, req *authzv1.LFSAuthenticateRequest) (*authzv1.LFSAuthenticateResponse, error) {
+	h, ok := s.h.(LFSHandler)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "no Git LFS here")
+	}
+	a, err := h.LFSAuthenticate(ctx, fromProto(req.GetCheck()))
+	if errors.Is(err, ErrDenied) {
+		return nil, status.Error(codes.PermissionDenied, "permission denied")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &authzv1.LFSAuthenticateResponse{Href: a.Href, Header: a.Header, ExpiresIn: durationpb.New(a.ExpiresIn)}, nil
 }
 
 // Watch implements authzv1.AuthzProviderServiceServer.

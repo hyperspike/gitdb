@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AuthzProviderService_Check_FullMethodName = "/gitdb.authz.v1.AuthzProviderService/Check"
-	AuthzProviderService_Watch_FullMethodName = "/gitdb.authz.v1.AuthzProviderService/Watch"
+	AuthzProviderService_Check_FullMethodName           = "/gitdb.authz.v1.AuthzProviderService/Check"
+	AuthzProviderService_Watch_FullMethodName           = "/gitdb.authz.v1.AuthzProviderService/Watch"
+	AuthzProviderService_LFSAuthenticate_FullMethodName = "/gitdb.authz.v1.AuthzProviderService/LFSAuthenticate"
 )
 
 // AuthzProviderServiceClient is the client API for AuthzProviderService service.
@@ -43,6 +44,12 @@ type AuthzProviderServiceClient interface {
 	// revoked membership or grant applies before its TTL ends. On (re)connect the router
 	// drops everything, since events may have been missed.
 	Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error)
+	// LFSAuthenticate answers git-lfs-authenticate on the SSH door: where the forge serves the
+	// repo's Git LFS files, and a short-lived credential for them. The router has authenticated
+	// the key and found the caller may read or write the repo, but the forge decides again. It
+	// refuses with PERMISSION_DENIED. With UNIMPLEMENTED (a forge without LFS) the client is told
+	// there is no such command, and guesses an HTTPS address instead.
+	LFSAuthenticate(ctx context.Context, in *LFSAuthenticateRequest, opts ...grpc.CallOption) (*LFSAuthenticateResponse, error)
 }
 
 type authzProviderServiceClient struct {
@@ -82,6 +89,16 @@ func (c *authzProviderServiceClient) Watch(ctx context.Context, in *WatchRequest
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AuthzProviderService_WatchClient = grpc.ServerStreamingClient[WatchResponse]
 
+func (c *authzProviderServiceClient) LFSAuthenticate(ctx context.Context, in *LFSAuthenticateRequest, opts ...grpc.CallOption) (*LFSAuthenticateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LFSAuthenticateResponse)
+	err := c.cc.Invoke(ctx, AuthzProviderService_LFSAuthenticate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AuthzProviderServiceServer is the server API for AuthzProviderService service.
 // All implementations must embed UnimplementedAuthzProviderServiceServer
 // for forward compatibility.
@@ -102,6 +119,12 @@ type AuthzProviderServiceServer interface {
 	// revoked membership or grant applies before its TTL ends. On (re)connect the router
 	// drops everything, since events may have been missed.
 	Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error
+	// LFSAuthenticate answers git-lfs-authenticate on the SSH door: where the forge serves the
+	// repo's Git LFS files, and a short-lived credential for them. The router has authenticated
+	// the key and found the caller may read or write the repo, but the forge decides again. It
+	// refuses with PERMISSION_DENIED. With UNIMPLEMENTED (a forge without LFS) the client is told
+	// there is no such command, and guesses an HTTPS address instead.
+	LFSAuthenticate(context.Context, *LFSAuthenticateRequest) (*LFSAuthenticateResponse, error)
 	mustEmbedUnimplementedAuthzProviderServiceServer()
 }
 
@@ -117,6 +140,9 @@ func (UnimplementedAuthzProviderServiceServer) Check(context.Context, *CheckRequ
 }
 func (UnimplementedAuthzProviderServiceServer) Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error {
 	return status.Error(codes.Unimplemented, "method Watch not implemented")
+}
+func (UnimplementedAuthzProviderServiceServer) LFSAuthenticate(context.Context, *LFSAuthenticateRequest) (*LFSAuthenticateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LFSAuthenticate not implemented")
 }
 func (UnimplementedAuthzProviderServiceServer) mustEmbedUnimplementedAuthzProviderServiceServer() {}
 func (UnimplementedAuthzProviderServiceServer) testEmbeddedByValue()                              {}
@@ -168,6 +194,24 @@ func _AuthzProviderService_Watch_Handler(srv interface{}, stream grpc.ServerStre
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AuthzProviderService_WatchServer = grpc.ServerStreamingServer[WatchResponse]
 
+func _AuthzProviderService_LFSAuthenticate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LFSAuthenticateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthzProviderServiceServer).LFSAuthenticate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthzProviderService_LFSAuthenticate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthzProviderServiceServer).LFSAuthenticate(ctx, req.(*LFSAuthenticateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthzProviderService_ServiceDesc is the grpc.ServiceDesc for AuthzProviderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -178,6 +222,10 @@ var AuthzProviderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Check",
 			Handler:    _AuthzProviderService_Check_Handler,
+		},
+		{
+			MethodName: "LFSAuthenticate",
+			Handler:    _AuthzProviderService_LFSAuthenticate_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

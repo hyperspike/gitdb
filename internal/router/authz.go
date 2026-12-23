@@ -19,6 +19,8 @@ type AuthzProvider interface {
 	Check(ctx context.Context, r authzprovider.Request) (authzprovider.Decision, error)
 	// Fresh decides with the provider itself, for the commit-time re-check.
 	Fresh(ctx context.Context, r authzprovider.Request) (authzprovider.Decision, error)
+	// LFSAuthenticate is the caller's access to the repo's Git LFS files at the forge.
+	LFSAuthenticate(ctx context.Context, r authzprovider.Request) (authzprovider.LFSAuth, error)
 }
 
 // ErrAuthzUnavailable means the provider couldn't answer and nothing cached could. Callers report

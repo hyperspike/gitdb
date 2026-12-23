@@ -25,8 +25,10 @@ import (
 
 // Request is one git command a client asked to run.
 type Request struct {
-	// Service is "git-upload-pack" or "git-receive-pack".
+	// Service is "git-upload-pack", "git-receive-pack" or LFSAuthenticate.
 	Service string
+	// Operation is LFSAuthenticate's: "download" or "upload".
+	Operation string
 	// Path is the repository path as the client sent it, unquoted but not yet normalised.
 	Path string
 	// GitProtocol is the client's GIT_PROTOCOL environment variable, e.g. "version=2".
@@ -464,7 +466,22 @@ func (s *Server) session(ctx context.Context, c *conn, nch ssh.NewChannel) {
 }
 
 func (s *Server) exec(ctx context.Context, c *conn, ch ssh.Channel, command, gitProtocol string) {
-	service, path, err := ParseCommand(command)
+	req := Request{GitProtocol: gitProtocol}
+	var err error
+	name, _, _ := strings.Cut(command, " ")
+	switch name {
+	case LFSAuthenticate:
+		req.Service = LFSAuthenticate
+		req.Path, req.Operation, err = parseLFS(command)
+	case lfsTransfer:
+		// Git LFS wholly over SSH, which git-lfs asks for first. It goes on to
+		// git-lfs-authenticate when it's told there is no such command.
+		NoCommand(ch.Stderr(), name)
+		exit(ch, ExitNoCommand)
+		return
+	default:
+		req.Service, req.Path, err = ParseCommand(command)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(ch.Stderr(), "gitdb: %v\n", err)
 		exit(ch, 1)
@@ -474,7 +491,8 @@ func (s *Server) exec(ctx context.Context, c *conn, ch ssh.Channel, command, git
 	defer s.m.sessions.Dec()
 	p := *c.p
 	ctx = telemetry.WithClientAddr(ctx, c.sc.RemoteAddr().String())
-	status := s.cfg.Handler.ServeGit(ctx, Request{Service: service, Path: path, GitProtocol: gitProtocol, Principal: &p}, ch, ch.Stderr())
+	req.Principal = &p
+	status := s.cfg.Handler.ServeGit(ctx, req, ch, ch.Stderr())
 	if status < 0 {
 		_ = c.sc.Close() // the handler wants the client to see the connection die
 		return
@@ -502,6 +520,41 @@ func validGitProtocol(v string) bool {
 	return true
 }
 
+// LFSAuthenticate is the command git-lfs runs to learn where a repo's files are over HTTPS, and
+// what to send there.
+const LFSAuthenticate = "git-lfs-authenticate"
+
+const lfsTransfer = "git-lfs-transfer"
+
+// ExitNoCommand is a shell's status for a command that isn't there. git-lfs looks for it, or for
+// NoCommand's words, to go on without the command rather than fail.
+const ExitNoCommand = 127
+
+// NoCommand says there is no command name, as a shell does.
+func NoCommand(stderr io.Writer, name string) { _, _ = fmt.Fprintf(stderr, "%s: not found\n", name) }
+
+// parseLFS parses git-lfs-authenticate <path> <operation>, the path quoted or not. Old clients
+// add an object id, which is ignored.
+func parseLFS(cmd string) (path, operation string, err error) {
+	rest := strings.TrimSpace(strings.TrimPrefix(cmd, LFSAuthenticate))
+	end := strings.IndexByte(rest, ' ')
+	if strings.HasPrefix(rest, "'") {
+		end = strings.LastIndexByte(rest, '\'') + 1 // no operation or object id has a quote
+	}
+	if end <= 0 {
+		return "", "", fmt.Errorf("%s needs a repository and an operation", LFSAuthenticate)
+	}
+	path, err = unquote(rest[:end])
+	if err != nil || path == "" {
+		return "", "", fmt.Errorf("bad repository path in %q", LFSAuthenticate)
+	}
+	words := strings.Fields(rest[end:])
+	if len(words) == 0 || len(words) > 2 || words[0] != "download" && words[0] != "upload" {
+		return "", "", fmt.Errorf("%s: the operation is download or upload", LFSAuthenticate)
+	}
+	return path, words[0], nil
+}
+
 // ParseCommand parses the exec command git sends: git-upload-pack '<path>' or
 // git-receive-pack '<path>', also in the "git upload-pack" spelling, with the path quoted
 // the way git's sq_quote does it or not at all.
@@ -517,7 +570,7 @@ func ParseCommand(cmd string) (service, path string, err error) {
 			}
 		}
 	}
-	return "", "", errors.New("only git-upload-pack and git-receive-pack are supported")
+	return "", "", errors.New("only git-upload-pack, git-receive-pack and git-lfs-authenticate are supported")
 }
 
 // unquote undoes git's sq_quote: 'a'\”b' is a'b. An unquoted word is returned as is.

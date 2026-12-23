@@ -528,6 +528,9 @@ func splitList(s string) []string {
 type sshHandler struct{ r *router.Router }
 
 func (h sshHandler) ServeGit(ctx context.Context, req sshserver.Request, rw io.ReadWriter, stderr io.Writer) int {
+	if req.Service == sshserver.LFSAuthenticate {
+		return h.r.ServeLFSAuthenticate(ctx, req.Path, req.Operation, req.Principal, rw, stderr)
+	}
 	return h.r.ServeSSH(ctx, req.Service, req.Path, req.GitProtocol, req.Principal, rw, stderr)
 }
 

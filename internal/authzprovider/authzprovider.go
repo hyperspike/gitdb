@@ -20,8 +20,10 @@ import (
 
 	"github.com/jonboulle/clockwork"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	authzv1 "github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1"
 )
@@ -172,10 +174,7 @@ func (c *Client) ask(ctx context.Context, r Request, k key) (Decision, error) {
 	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.o.Timeout)
 	defer cancel()
-	resp, err := c.c.Check(ctx, &authzv1.CheckRequest{PrincipalId: r.Principal,
-		CredentialId: r.Credential, AuthMethod: r.AuthMethod, OrgId: r.Org, RepositoryId: r.Repo, RepositoryPath: r.RepoPath,
-		Op: r.Op, Ref: r.Ref, ActingForPrincipalId: r.ActingFor, PrincipalName: c.nameOf(ctx, r),
-		Subject: r.Subject, ActingForPrincipalName: r.ActingForName, ClientIp: r.ClientIP})
+	resp, err := c.c.Check(ctx, c.request(ctx, r))
 	if err != nil {
 		c.Errors.Add(1)
 		c.o.Log.WarnContext(ctx, "authz provider unreachable", "op", r.Op.String(), "repo", r.Repo, "err", err)
@@ -199,6 +198,48 @@ func (c *Client) ask(ctx context.Context, r Request, k key) (Decision, error) {
 		c.cache[k] = entry{d: d, exp: now.Add(ttl)}
 	}
 	return d, nil
+}
+
+func (c *Client) request(ctx context.Context, r Request) *authzv1.CheckRequest {
+	return &authzv1.CheckRequest{PrincipalId: r.Principal,
+		CredentialId: r.Credential, AuthMethod: r.AuthMethod, OrgId: r.Org, RepositoryId: r.Repo, RepositoryPath: r.RepoPath,
+		Op: r.Op, Ref: r.Ref, ActingForPrincipalId: r.ActingFor, PrincipalName: c.nameOf(ctx, r),
+		Subject: r.Subject, ActingForPrincipalName: r.ActingForName, ClientIp: r.ClientIP}
+}
+
+// LFSAuth is where a client finds a repo's Git LFS files, and what it sends there.
+type LFSAuth struct {
+	Href      string
+	Header    map[string]string
+	ExpiresIn time.Duration
+}
+
+// ErrNoLFS means the provider serves no Git LFS; ErrDenied, that it refused the caller.
+var (
+	ErrNoLFS  = errors.New("authzprovider: no Git LFS")
+	ErrDenied = errors.New("authzprovider: denied")
+)
+
+// LFSAuthenticate asks the provider for r's Git LFS access. It is never cached.
+func (c *Client) LFSAuthenticate(ctx context.Context, r Request) (LFSAuth, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.o.Timeout)
+	defer cancel()
+	resp, err := c.c.LFSAuthenticate(ctx, &authzv1.LFSAuthenticateRequest{Check: c.request(ctx, r)})
+	switch status.Code(err) {
+	case codes.OK:
+	case codes.Unimplemented:
+		return LFSAuth{}, ErrNoLFS
+	case codes.PermissionDenied, codes.NotFound:
+		return LFSAuth{}, ErrDenied
+	default:
+		c.Errors.Add(1)
+		c.o.Log.WarnContext(ctx, "authz provider: lfs authenticate", "repo", r.Repo, "err", err)
+		return LFSAuth{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if resp.GetHref() == "" {
+		return LFSAuth{}, ErrNoLFS
+	}
+	return LFSAuth{Href: resp.GetHref(), Header: resp.GetHeader(), ExpiresIn: resp.GetExpiresIn().AsDuration()}, nil
 }
 
 type nameEntry struct {

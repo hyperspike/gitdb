@@ -48,6 +48,7 @@ linters:
             # SSH tests drive the OpenSSH client, which is not git.
             - "!**/internal/sshserver/server_test.go"
             - "!**/internal/testcluster/ssh_integration_test.go"
+            - "!**/internal/testcluster/ssh_lfs_integration_test.go"
             - "!**/test/e2e/ssh_e2e_test.go"
             # ssh-keygen -Y verify checks the server's SSH signatures as git does (M6.G1).
             - "!**/internal/keys/signer_test.go"

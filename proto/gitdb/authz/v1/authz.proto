@@ -20,6 +20,12 @@ service AuthzProviderService {
   // revoked membership or grant applies before its TTL ends. On (re)connect the router
   // drops everything, since events may have been missed.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
+  // LFSAuthenticate answers git-lfs-authenticate on the SSH door: where the forge serves the
+  // repo's Git LFS files, and a short-lived credential for them. The router has authenticated
+  // the key and found the caller may read or write the repo, but the forge decides again. It
+  // refuses with PERMISSION_DENIED. With UNIMPLEMENTED (a forge without LFS) the client is told
+  // there is no such command, and guesses an HTTPS address instead.
+  rpc LFSAuthenticate(LFSAuthenticateRequest) returns (LFSAuthenticateResponse);
 }
 
 // Op is what the caller wants to do.
@@ -84,6 +90,20 @@ message CheckResponse {
   google.protobuf.Duration ttl = 2;
   // reason is shown to the caller on a deny.
   string reason = 3;
+}
+
+message LFSAuthenticateRequest {
+  // check is who asks, as Check is told: OP_READ to download, OP_WRITE to upload.
+  CheckRequest check = 1;
+}
+
+message LFSAuthenticateResponse {
+  // href is the repo's LFS server, such as https://git.example.com/org/repo.git/info/lfs.
+  string href = 1;
+  // header is what the client sends there with each request; it holds a secret.
+  map<string, string> header = 2;
+  // expires_in is how long header is good for.
+  google.protobuf.Duration expires_in = 3;
 }
 
 message WatchRequest {}
