@@ -7,7 +7,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks, transfers and protection, /api/v1/orgs/{org}/secret-findings, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -110,6 +110,27 @@ service AdminService {
   // authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
   // no live credential with that id. Who may: as for AddSSHKey.
   rpc RevokeSSHKey(RevokeSSHKeyRequest) returns (RevokeSSHKeyResponse);
+
+  // SetRepoProtection sets a repo's protection level (design §11.6), as PUT
+  // /api/v1/orgs/{org}/repos/{repo}/protection does: standard, restricted or regulated. A level
+  // that forbids public_read on a public repo is refused. Who may: an org admin.
+  rpc SetRepoProtection(SetRepoProtectionRequest) returns (SetRepoProtectionResponse);
+
+  // ListSecretFindings lists a repo's secret-scan findings (design §11.9), newest first, as GET
+  // /api/v1/orgs/{org}/secret-findings?repo= does. A finding never holds the secret. Who may: an
+  // org admin.
+  rpc ListSecretFindings(ListSecretFindingsRequest) returns (ListSecretFindingsResponse);
+
+  // ResolveSecretFinding closes an open or bypassed finding as resolved, false_positive,
+  // used_in_tests or revoked, as POST /api/v1/orgs/{org}/secret-findings/{id}/resolve does.
+  // FAILED_PRECONDITION when it is already closed (or was blocked). Who may: an org admin.
+  rpc ResolveSecretFinding(ResolveSecretFindingRequest) returns (ResolveSecretFindingResponse);
+
+  // CreateBypassApproval issues a single-use approval for one secret-scan bypass on a
+  // restricted or regulated repo (design §11.6), as POST
+  // /api/v1/orgs/{org}/repos/{repo}/bypass-approvals does. Another principal pushes with its
+  // push_option. Who may: an org admin.
+  rpc CreateBypassApproval(CreateBypassApprovalRequest) returns (CreateBypassApprovalResponse);
 
   // GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
   // gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
@@ -436,6 +457,71 @@ message RevokeSSHKeyRequest {
 }
 
 message RevokeSSHKeyResponse {}
+
+message SetRepoProtectionRequest {
+  gitdb.git.v1.Repository repository = 1;
+  // level: standard, restricted or regulated.
+  string level = 2;
+}
+
+message SetRepoProtectionResponse {
+  Repo repo = 1;
+}
+
+message ListSecretFindingsRequest {
+  gitdb.git.v1.Repository repository = 1;
+  // state narrows the list: blocked, bypassed, open, resolved, false_positive, used_in_tests or
+  // revoked; empty lists them all.
+  string state = 2;
+}
+
+message ListSecretFindingsResponse {
+  repeated SecretFinding findings = 1;
+}
+
+// SecretFinding is a credential, or other sensitive data, the scan found (design §11.9).
+message SecretFinding {
+  int64 id = 1;
+  // rule_id is the rule that matched (Gitleaks' ids, and gitdb's own).
+  string rule_id = 2;
+  // category: credential, generic, pii, export_marker or gitdb_token.
+  string category = 3;
+  string path = 4;
+  int32 line = 5;
+  // commit is the commit's hex id, when known.
+  string commit = 6;
+  // state: blocked (the push was refused), bypassed, open (found later, or imported),
+  // resolved, false_positive, used_in_tests or revoked.
+  string state = 7;
+  // bypass_reason is the pusher's reason, for a bypassed finding.
+  string bypass_reason = 8;
+  // pusher is the pusher's login.
+  string pusher = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message ResolveSecretFindingRequest {
+  gitdb.git.v1.Repository repository = 1;
+  int64 id = 2;
+  // state: resolved, false_positive, used_in_tests or revoked.
+  string state = 3;
+}
+
+message ResolveSecretFindingResponse {}
+
+message CreateBypassApprovalRequest {
+  gitdb.git.v1.Repository repository = 1;
+  string note = 2;
+  // expires_in: 24 hours when unset, at most 7 days.
+  google.protobuf.Duration expires_in = 3;
+}
+
+message CreateBypassApprovalResponse {
+  string id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  // push_option is what to push with: gitdb.secret-bypass-approval=<id>.
+  string push_option = 3;
+}
 
 message GetIssuerRequest {
   // issuer is the issuer's URL.

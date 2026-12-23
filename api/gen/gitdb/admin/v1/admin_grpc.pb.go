@@ -19,36 +19,40 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AdminService_CreateOrg_FullMethodName           = "/gitdb.admin.v1.AdminService/CreateOrg"
-	AdminService_GetOrg_FullMethodName              = "/gitdb.admin.v1.AdminService/GetOrg"
-	AdminService_ListOrgs_FullMethodName            = "/gitdb.admin.v1.AdminService/ListOrgs"
-	AdminService_CreateRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/CreateRepo"
-	AdminService_GetRepo_FullMethodName             = "/gitdb.admin.v1.AdminService/GetRepo"
-	AdminService_ListRepos_FullMethodName           = "/gitdb.admin.v1.AdminService/ListRepos"
-	AdminService_RenameRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/RenameRepo"
-	AdminService_DeleteRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/DeleteRepo"
-	AdminService_RestoreRepo_FullMethodName         = "/gitdb.admin.v1.AdminService/RestoreRepo"
-	AdminService_ListDeletedRepos_FullMethodName    = "/gitdb.admin.v1.AdminService/ListDeletedRepos"
-	AdminService_ListSigningKeys_FullMethodName     = "/gitdb.admin.v1.AdminService/ListSigningKeys"
-	AdminService_RotateSigningKey_FullMethodName    = "/gitdb.admin.v1.AdminService/RotateSigningKey"
-	AdminService_SetOrgSigningMode_FullMethodName   = "/gitdb.admin.v1.AdminService/SetOrgSigningMode"
-	AdminService_SetOrgSigningFormat_FullMethodName = "/gitdb.admin.v1.AdminService/SetOrgSigningFormat"
-	AdminService_ForkRepo_FullMethodName            = "/gitdb.admin.v1.AdminService/ForkRepo"
-	AdminService_DetachFork_FullMethodName          = "/gitdb.admin.v1.AdminService/DetachFork"
-	AdminService_OfferTransfer_FullMethodName       = "/gitdb.admin.v1.AdminService/OfferTransfer"
-	AdminService_ListTransfers_FullMethodName       = "/gitdb.admin.v1.AdminService/ListTransfers"
-	AdminService_AcceptTransfer_FullMethodName      = "/gitdb.admin.v1.AdminService/AcceptTransfer"
-	AdminService_CancelTransfer_FullMethodName      = "/gitdb.admin.v1.AdminService/CancelTransfer"
-	AdminService_CreateUser_FullMethodName          = "/gitdb.admin.v1.AdminService/CreateUser"
-	AdminService_GetUser_FullMethodName             = "/gitdb.admin.v1.AdminService/GetUser"
-	AdminService_AddSSHKey_FullMethodName           = "/gitdb.admin.v1.AdminService/AddSSHKey"
-	AdminService_ListSSHKeys_FullMethodName         = "/gitdb.admin.v1.AdminService/ListSSHKeys"
-	AdminService_RevokeSSHKey_FullMethodName        = "/gitdb.admin.v1.AdminService/RevokeSSHKey"
-	AdminService_GetIssuer_FullMethodName           = "/gitdb.admin.v1.AdminService/GetIssuer"
-	AdminService_LinkIdentity_FullMethodName        = "/gitdb.admin.v1.AdminService/LinkIdentity"
-	AdminService_UnlinkIdentity_FullMethodName      = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
-	AdminService_EraseUser_FullMethodName           = "/gitdb.admin.v1.AdminService/EraseUser"
-	AdminService_EraseOrg_FullMethodName            = "/gitdb.admin.v1.AdminService/EraseOrg"
+	AdminService_CreateOrg_FullMethodName            = "/gitdb.admin.v1.AdminService/CreateOrg"
+	AdminService_GetOrg_FullMethodName               = "/gitdb.admin.v1.AdminService/GetOrg"
+	AdminService_ListOrgs_FullMethodName             = "/gitdb.admin.v1.AdminService/ListOrgs"
+	AdminService_CreateRepo_FullMethodName           = "/gitdb.admin.v1.AdminService/CreateRepo"
+	AdminService_GetRepo_FullMethodName              = "/gitdb.admin.v1.AdminService/GetRepo"
+	AdminService_ListRepos_FullMethodName            = "/gitdb.admin.v1.AdminService/ListRepos"
+	AdminService_RenameRepo_FullMethodName           = "/gitdb.admin.v1.AdminService/RenameRepo"
+	AdminService_DeleteRepo_FullMethodName           = "/gitdb.admin.v1.AdminService/DeleteRepo"
+	AdminService_RestoreRepo_FullMethodName          = "/gitdb.admin.v1.AdminService/RestoreRepo"
+	AdminService_ListDeletedRepos_FullMethodName     = "/gitdb.admin.v1.AdminService/ListDeletedRepos"
+	AdminService_ListSigningKeys_FullMethodName      = "/gitdb.admin.v1.AdminService/ListSigningKeys"
+	AdminService_RotateSigningKey_FullMethodName     = "/gitdb.admin.v1.AdminService/RotateSigningKey"
+	AdminService_SetOrgSigningMode_FullMethodName    = "/gitdb.admin.v1.AdminService/SetOrgSigningMode"
+	AdminService_SetOrgSigningFormat_FullMethodName  = "/gitdb.admin.v1.AdminService/SetOrgSigningFormat"
+	AdminService_ForkRepo_FullMethodName             = "/gitdb.admin.v1.AdminService/ForkRepo"
+	AdminService_DetachFork_FullMethodName           = "/gitdb.admin.v1.AdminService/DetachFork"
+	AdminService_OfferTransfer_FullMethodName        = "/gitdb.admin.v1.AdminService/OfferTransfer"
+	AdminService_ListTransfers_FullMethodName        = "/gitdb.admin.v1.AdminService/ListTransfers"
+	AdminService_AcceptTransfer_FullMethodName       = "/gitdb.admin.v1.AdminService/AcceptTransfer"
+	AdminService_CancelTransfer_FullMethodName       = "/gitdb.admin.v1.AdminService/CancelTransfer"
+	AdminService_CreateUser_FullMethodName           = "/gitdb.admin.v1.AdminService/CreateUser"
+	AdminService_GetUser_FullMethodName              = "/gitdb.admin.v1.AdminService/GetUser"
+	AdminService_AddSSHKey_FullMethodName            = "/gitdb.admin.v1.AdminService/AddSSHKey"
+	AdminService_ListSSHKeys_FullMethodName          = "/gitdb.admin.v1.AdminService/ListSSHKeys"
+	AdminService_RevokeSSHKey_FullMethodName         = "/gitdb.admin.v1.AdminService/RevokeSSHKey"
+	AdminService_SetRepoProtection_FullMethodName    = "/gitdb.admin.v1.AdminService/SetRepoProtection"
+	AdminService_ListSecretFindings_FullMethodName   = "/gitdb.admin.v1.AdminService/ListSecretFindings"
+	AdminService_ResolveSecretFinding_FullMethodName = "/gitdb.admin.v1.AdminService/ResolveSecretFinding"
+	AdminService_CreateBypassApproval_FullMethodName = "/gitdb.admin.v1.AdminService/CreateBypassApproval"
+	AdminService_GetIssuer_FullMethodName            = "/gitdb.admin.v1.AdminService/GetIssuer"
+	AdminService_LinkIdentity_FullMethodName         = "/gitdb.admin.v1.AdminService/LinkIdentity"
+	AdminService_UnlinkIdentity_FullMethodName       = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
+	AdminService_EraseUser_FullMethodName            = "/gitdb.admin.v1.AdminService/EraseUser"
+	AdminService_EraseOrg_FullMethodName             = "/gitdb.admin.v1.AdminService/EraseOrg"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -56,7 +60,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks, transfers and protection, /api/v1/orgs/{org}/secret-findings, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -153,6 +157,23 @@ type AdminServiceClient interface {
 	// authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
 	// no live credential with that id. Who may: as for AddSSHKey.
 	RevokeSSHKey(ctx context.Context, in *RevokeSSHKeyRequest, opts ...grpc.CallOption) (*RevokeSSHKeyResponse, error)
+	// SetRepoProtection sets a repo's protection level (design §11.6), as PUT
+	// /api/v1/orgs/{org}/repos/{repo}/protection does: standard, restricted or regulated. A level
+	// that forbids public_read on a public repo is refused. Who may: an org admin.
+	SetRepoProtection(ctx context.Context, in *SetRepoProtectionRequest, opts ...grpc.CallOption) (*SetRepoProtectionResponse, error)
+	// ListSecretFindings lists a repo's secret-scan findings (design §11.9), newest first, as GET
+	// /api/v1/orgs/{org}/secret-findings?repo= does. A finding never holds the secret. Who may: an
+	// org admin.
+	ListSecretFindings(ctx context.Context, in *ListSecretFindingsRequest, opts ...grpc.CallOption) (*ListSecretFindingsResponse, error)
+	// ResolveSecretFinding closes an open or bypassed finding as resolved, false_positive,
+	// used_in_tests or revoked, as POST /api/v1/orgs/{org}/secret-findings/{id}/resolve does.
+	// FAILED_PRECONDITION when it is already closed (or was blocked). Who may: an org admin.
+	ResolveSecretFinding(ctx context.Context, in *ResolveSecretFindingRequest, opts ...grpc.CallOption) (*ResolveSecretFindingResponse, error)
+	// CreateBypassApproval issues a single-use approval for one secret-scan bypass on a
+	// restricted or regulated repo (design §11.6), as POST
+	// /api/v1/orgs/{org}/repos/{repo}/bypass-approvals does. Another principal pushes with its
+	// push_option. Who may: an org admin.
+	CreateBypassApproval(ctx context.Context, in *CreateBypassApprovalRequest, opts ...grpc.CallOption) (*CreateBypassApprovalResponse, error)
 	// GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
 	// gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
 	// gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
@@ -439,6 +460,46 @@ func (c *adminServiceClient) RevokeSSHKey(ctx context.Context, in *RevokeSSHKeyR
 	return out, nil
 }
 
+func (c *adminServiceClient) SetRepoProtection(ctx context.Context, in *SetRepoProtectionRequest, opts ...grpc.CallOption) (*SetRepoProtectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetRepoProtectionResponse)
+	err := c.cc.Invoke(ctx, AdminService_SetRepoProtection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListSecretFindings(ctx context.Context, in *ListSecretFindingsRequest, opts ...grpc.CallOption) (*ListSecretFindingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSecretFindingsResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListSecretFindings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ResolveSecretFinding(ctx context.Context, in *ResolveSecretFindingRequest, opts ...grpc.CallOption) (*ResolveSecretFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveSecretFindingResponse)
+	err := c.cc.Invoke(ctx, AdminService_ResolveSecretFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) CreateBypassApproval(ctx context.Context, in *CreateBypassApprovalRequest, opts ...grpc.CallOption) (*CreateBypassApprovalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateBypassApprovalResponse)
+	err := c.cc.Invoke(ctx, AdminService_CreateBypassApproval_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) GetIssuer(ctx context.Context, in *GetIssuerRequest, opts ...grpc.CallOption) (*GetIssuerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetIssuerResponse)
@@ -494,7 +555,7 @@ func (c *adminServiceClient) EraseOrg(ctx context.Context, in *EraseOrgRequest, 
 // for forward compatibility.
 //
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks, transfers and protection, /api/v1/orgs/{org}/secret-findings, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -591,6 +652,23 @@ type AdminServiceServer interface {
 	// authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
 	// no live credential with that id. Who may: as for AddSSHKey.
 	RevokeSSHKey(context.Context, *RevokeSSHKeyRequest) (*RevokeSSHKeyResponse, error)
+	// SetRepoProtection sets a repo's protection level (design §11.6), as PUT
+	// /api/v1/orgs/{org}/repos/{repo}/protection does: standard, restricted or regulated. A level
+	// that forbids public_read on a public repo is refused. Who may: an org admin.
+	SetRepoProtection(context.Context, *SetRepoProtectionRequest) (*SetRepoProtectionResponse, error)
+	// ListSecretFindings lists a repo's secret-scan findings (design §11.9), newest first, as GET
+	// /api/v1/orgs/{org}/secret-findings?repo= does. A finding never holds the secret. Who may: an
+	// org admin.
+	ListSecretFindings(context.Context, *ListSecretFindingsRequest) (*ListSecretFindingsResponse, error)
+	// ResolveSecretFinding closes an open or bypassed finding as resolved, false_positive,
+	// used_in_tests or revoked, as POST /api/v1/orgs/{org}/secret-findings/{id}/resolve does.
+	// FAILED_PRECONDITION when it is already closed (or was blocked). Who may: an org admin.
+	ResolveSecretFinding(context.Context, *ResolveSecretFindingRequest) (*ResolveSecretFindingResponse, error)
+	// CreateBypassApproval issues a single-use approval for one secret-scan bypass on a
+	// restricted or regulated repo (design §11.6), as POST
+	// /api/v1/orgs/{org}/repos/{repo}/bypass-approvals does. Another principal pushes with its
+	// push_option. Who may: an org admin.
+	CreateBypassApproval(context.Context, *CreateBypassApprovalRequest) (*CreateBypassApprovalResponse, error)
 	// GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
 	// gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
 	// gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
@@ -701,6 +779,18 @@ func (UnimplementedAdminServiceServer) ListSSHKeys(context.Context, *ListSSHKeys
 }
 func (UnimplementedAdminServiceServer) RevokeSSHKey(context.Context, *RevokeSSHKeyRequest) (*RevokeSSHKeyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevokeSSHKey not implemented")
+}
+func (UnimplementedAdminServiceServer) SetRepoProtection(context.Context, *SetRepoProtectionRequest) (*SetRepoProtectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetRepoProtection not implemented")
+}
+func (UnimplementedAdminServiceServer) ListSecretFindings(context.Context, *ListSecretFindingsRequest) (*ListSecretFindingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSecretFindings not implemented")
+}
+func (UnimplementedAdminServiceServer) ResolveSecretFinding(context.Context, *ResolveSecretFindingRequest) (*ResolveSecretFindingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveSecretFinding not implemented")
+}
+func (UnimplementedAdminServiceServer) CreateBypassApproval(context.Context, *CreateBypassApprovalRequest) (*CreateBypassApprovalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateBypassApproval not implemented")
 }
 func (UnimplementedAdminServiceServer) GetIssuer(context.Context, *GetIssuerRequest) (*GetIssuerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetIssuer not implemented")
@@ -1188,6 +1278,78 @@ func _AdminService_RevokeSSHKey_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_SetRepoProtection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetRepoProtectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SetRepoProtection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SetRepoProtection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SetRepoProtection(ctx, req.(*SetRepoProtectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListSecretFindings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSecretFindingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListSecretFindings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListSecretFindings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListSecretFindings(ctx, req.(*ListSecretFindingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ResolveSecretFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveSecretFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ResolveSecretFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ResolveSecretFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ResolveSecretFinding(ctx, req.(*ResolveSecretFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_CreateBypassApproval_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateBypassApprovalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CreateBypassApproval(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CreateBypassApproval_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CreateBypassApproval(ctx, req.(*CreateBypassApprovalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_GetIssuer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetIssuerRequest)
 	if err := dec(in); err != nil {
@@ -1384,6 +1546,22 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeSSHKey",
 			Handler:    _AdminService_RevokeSSHKey_Handler,
+		},
+		{
+			MethodName: "SetRepoProtection",
+			Handler:    _AdminService_SetRepoProtection_Handler,
+		},
+		{
+			MethodName: "ListSecretFindings",
+			Handler:    _AdminService_ListSecretFindings_Handler,
+		},
+		{
+			MethodName: "ResolveSecretFinding",
+			Handler:    _AdminService_ResolveSecretFinding_Handler,
+		},
+		{
+			MethodName: "CreateBypassApproval",
+			Handler:    _AdminService_CreateBypassApproval_Handler,
 		},
 		{
 			MethodName: "GetIssuer",

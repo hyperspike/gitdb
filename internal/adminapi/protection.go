@@ -84,16 +84,29 @@ func (a *API) createBypassApproval(r *request) (any, error) {
 			return nil, bad("bad expires_in %q", in.ExpiresIn)
 		}
 	}
+	id, expires, err := a.CreateBypassApproval(r.ctx, r.actor, o.ID, rp.ID, in.Note, ttl)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id, "expires_at": expires, "push_option": BypassApprovalOption + id}, nil
+}
+
+// BypassApprovalOption is the push option a bypass approval is pushed with, before its id.
+const BypassApprovalOption = "gitdb.secret-bypass-approval=" // #nosec G101 -- a push option's name, not a credential
+
+// CreateBypassApproval issues a bypass approval for repo, living ttl, for the REST and gRPC
+// APIs alike; it gives the approval's id and expiry.
+func (a *API) CreateBypassApproval(ctx context.Context, actor *auth.Principal, org, repo int64, note string, ttl time.Duration) (string, time.Time, error) {
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return nil, err
+		return "", time.Time{}, err
 	}
 	id := "apr_" + hex.EncodeToString(b[:])
 	expires := a.cfg.Clock.Now().Add(ttl).UTC()
-	if err := a.cfg.Store.CreateBypassApproval(r.ctx, r.actor, o.ID, rp.ID, id, in.Note, expires); err != nil {
-		return nil, err
+	if err := a.cfg.Store.CreateBypassApproval(ctx, actor, org, repo, id, note, expires); err != nil {
+		return "", time.Time{}, err
 	}
-	return map[string]any{"id": id, "expires_at": expires, "push_option": "gitdb.secret-bypass-approval=" + id}, nil
+	return id, expires, nil
 }
 
 func (a *API) listSecretFindings(r *request) (any, error) {

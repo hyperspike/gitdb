@@ -10,6 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
+	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/store"
 )
 
@@ -169,6 +174,52 @@ func TestSecretScan(t *testing.T) {
 	api.commit(map[string]string{"README.md": "# changed\n"})
 	if out, err := api.push(); err != nil {
 		t.Fatalf("clean push: %v\n%s", err, out)
+	}
+
+	// Over gRPC, as a forge does it (root here is dev, the org's admin): list a repo's findings, resolve one, set a level, approve
+	// a bypass.
+	adm := adminv1.NewAdminServiceClient(c.APIConn(0))
+	rootCtx := bearer(tctx(t), root)
+	apiRepo := &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/api"}}
+	ls, err := adm.ListSecretFindings(rootCtx, &adminv1.ListSecretFindingsRequest{Repository: apiRepo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]*adminv1.SecretFinding{}
+	for _, f := range ls.GetFindings() {
+		byKey[f.GetRuleId()+":"+f.GetPath()+":"+f.GetState()] = f
+	}
+	ssn, blocked := byKey["us-ssn:people.json:open"], byKey["aws-access-token:config.env:blocked"]
+	if ssn == nil || blocked == nil || ssn.GetCategory() != "pii" || ssn.GetLine() != 1 || ssn.GetCommit() == "" ||
+		ssn.GetCreatedAt() == nil || byKey["aws-access-token:config.env:bypassed"].GetBypassReason() != "false_positive" {
+		t.Fatalf("findings over gRPC: %v", ls.GetFindings())
+	}
+	if open, _ := adm.ListSecretFindings(rootCtx, &adminv1.ListSecretFindingsRequest{Repository: apiRepo, State: "open"}); len(open.GetFindings()) != 2 {
+		t.Fatalf("open findings: %v", open.GetFindings())
+	}
+	if v, _ := adm.ListSecretFindings(rootCtx, &adminv1.ListSecretFindingsRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/vault"}}}); len(v.GetFindings()) == 0 {
+		t.Fatal("vault has no findings")
+	}
+	if _, err := adm.ResolveSecretFinding(rootCtx, &adminv1.ResolveSecretFindingRequest{Repository: apiRepo, Id: ssn.GetId(), State: "false_positive"}); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if _, err := adm.ResolveSecretFinding(rootCtx, &adminv1.ResolveSecretFindingRequest{Repository: apiRepo, Id: blocked.GetId(), State: "resolved"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("resolving a blocked finding: %v", err)
+	}
+	if _, err := adm.ResolveSecretFinding(rootCtx, &adminv1.ResolveSecretFindingRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/vault"}},
+		Id: ssn.GetId(), State: "resolved"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("resolving another repo's finding: %v", err)
+	}
+	pr, err := adm.SetRepoProtection(rootCtx, &adminv1.SetRepoProtectionRequest{Repository: apiRepo, Level: "restricted"})
+	if err != nil || pr.GetRepo().GetProtectionLevel() != "restricted" {
+		t.Fatalf("protect: %v %v", pr, err)
+	}
+	if _, err := adm.SetRepoProtection(rootCtx, &adminv1.SetRepoProtectionRequest{Repository: apiRepo, Level: "max"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a bad level: %v", err)
+	}
+	ap, err := adm.CreateBypassApproval(rootCtx, &adminv1.CreateBypassApprovalRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Path{Path: "acme/vault"}}, Note: "export notice"})
+	if err != nil || !strings.HasPrefix(ap.GetId(), "apr_") || ap.GetPushOption() != "gitdb.secret-bypass-approval="+ap.GetId() || ap.GetExpiresAt() == nil {
+		t.Fatalf("approval: %v %v", ap, err)
 	}
 }
 
