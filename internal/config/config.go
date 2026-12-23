@@ -215,6 +215,10 @@ type Router struct {
 	AuthzProviderCAFile  string   `key:"authz_provider_ca_file" help:"CA for the authz provider's TLS certificate; unset dials in plaintext (unix sockets)"`
 	AuthzProviderTimeout Duration `key:"authz_provider_timeout" default:"2s" help:"bound on one authz provider call"`
 	AuthzProviderMaxTTL  Duration `key:"authz_provider_max_ttl" default:"5m" help:"cap on how long an authz provider answer is cached"`
+	// A forge that proxies git over HTTPS (Hagane does) names its addresses here, so the
+	// router takes the client's address from X-Forwarded-For: for the access log, and for
+	// CheckRequest.client_ip, which a forge's IP allowlist decides on.
+	TrustedProxies string `key:"trusted_proxies" help:"comma-separated CIDRs whose X-Forwarded-For git over HTTPS believes"`
 }
 
 // Node configures gitdb-node (design §3, §5.1, §7.1, §8, §11.9).

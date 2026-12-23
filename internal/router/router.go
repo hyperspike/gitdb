@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -37,8 +38,10 @@ type Config struct {
 	Authz *auth.Authorizer
 	// Provider, when set, decides authorization instead of Authz and ref rules (M5.A1).
 	Provider AuthzProvider
-	Clock    clockwork.Clock
-	Log      *slog.Logger
+	// TrustedProxies are the addresses whose X-Forwarded-For git over HTTPS believes.
+	TrustedProxies []netip.Prefix
+	Clock          clockwork.Clock
+	Log            *slog.Logger
 	// AccessLog receives one record per read exchange (M4.O3); nil logs none.
 	AccessLog *slog.Logger
 	// Registerer receives the router's metrics; nil skips them.

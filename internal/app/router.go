@@ -27,6 +27,7 @@ import (
 	"github.com/hyperspike/gitdb/internal/authzprovider"
 	"github.com/hyperspike/gitdb/internal/certs"
 	"github.com/hyperspike/gitdb/internal/config"
+	"github.com/hyperspike/gitdb/internal/egress"
 	"github.com/hyperspike/gitdb/internal/failpoint"
 	"github.com/hyperspike/gitdb/internal/keys"
 	"github.com/hyperspike/gitdb/internal/router"
@@ -568,6 +569,9 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	}
 	if provider != nil {
 		cfgR.Provider = provider
+	}
+	if cfgR.TrustedProxies, err = egress.ParsePrefixes(cfg.TrustedProxies); err != nil {
+		return frontDoor{}, fmt.Errorf("trusted_proxies: %w", err)
 	}
 	git := router.New(cfgR)
 	mux := http.NewServeMux()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/authzprovider"
+	"github.com/hyperspike/gitdb/internal/telemetry"
 )
 
 // AuthzProvider is the forge's authorization (M5.A1); *authzprovider.Client satisfies it.
@@ -24,8 +25,9 @@ type AuthzProvider interface {
 // it as retryable, never as a decision.
 var ErrAuthzUnavailable = errors.New("router: authorization provider unavailable")
 
-func providerRequest(repo Repo, p *auth.Principal, op authzprovider.Op, ref string) authzprovider.Request {
-	r := authzprovider.Request{Org: repo.Org, Repo: int64(repo.ID), RepoPath: repo.Path, Op: op, Ref: ref}
+func providerRequest(ctx context.Context, repo Repo, p *auth.Principal, op authzprovider.Op, ref string) authzprovider.Request {
+	r := authzprovider.Request{Org: repo.Org, Repo: int64(repo.ID), RepoPath: repo.Path, Op: op, Ref: ref,
+		ClientIP: telemetry.ClientAddr(ctx)}
 	if p != nil {
 		r.Principal, r.Credential, r.AuthMethod, r.ActingFor = p.ID, p.CredentialID, p.Method, p.ActingFor
 		r.Subject, r.ActingForName = p.Subject, p.ActingForName
@@ -52,7 +54,7 @@ func (r *Router) role(ctx context.Context, repo Repo, p *auth.Principal) (auth.R
 		op   authzprovider.Op
 		role auth.Role
 	}{{authzprovider.Admin, auth.Admin}, {authzprovider.Write, auth.Write}, {authzprovider.Read, auth.Read}} {
-		d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, x.op, ""))
+		d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, x.op, ""))
 		if err != nil {
 			return auth.NoAccess, errors.Join(ErrAuthzUnavailable, err)
 		}
@@ -78,7 +80,7 @@ func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal
 			c.Result = msgRefScope
 			continue
 		}
-		d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, authzprovider.Write, c.Name))
+		d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, authzprovider.Write, c.Name))
 		if err != nil {
 			return nil, nil, errors.Join(ErrAuthzUnavailable, err)
 		}
@@ -88,7 +90,7 @@ func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal
 		}
 		switch {
 		case c.isDelete():
-			d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, authzprovider.DeleteRef, c.Name))
+			d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, authzprovider.DeleteRef, c.Name))
 			if err != nil {
 				return nil, nil, errors.Join(ErrAuthzUnavailable, err)
 			}
@@ -96,7 +98,7 @@ func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal
 				deny(c, d, msgRefNoDelete)
 			}
 		case !c.isCreate():
-			d, err := r.cfg.Provider.Check(ctx, providerRequest(repo, p, authzprovider.ForcePush, c.Name))
+			d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, authzprovider.ForcePush, c.Name))
 			if err != nil {
 				return nil, nil, errors.Join(ErrAuthzUnavailable, err)
 			}
@@ -114,7 +116,7 @@ func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal
 // answer. allowed is false on a deny; an unreachable provider is an error.
 func (r *Router) providerRecheck(ctx context.Context, repo Repo, p *auth.Principal, refs []string) (allowed bool, err error) {
 	for _, ref := range refs {
-		d, err := r.cfg.Provider.Fresh(ctx, providerRequest(repo, p, authzprovider.Write, ref))
+		d, err := r.cfg.Provider.Fresh(ctx, providerRequest(ctx, repo, p, authzprovider.Write, ref))
 		if err != nil {
 			return false, errors.Join(ErrAuthzUnavailable, err)
 		}
@@ -131,7 +133,7 @@ func (r *Router) importAllowed(ctx context.Context, repo Repo, p *auth.Principal
 	if r.cfg.Provider == nil || p == nil || (p.OrgLimit != 0 && p.OrgLimit != repo.Org) {
 		return false, nil
 	}
-	d, err := r.cfg.Provider.Fresh(ctx, providerRequest(repo, p, authzprovider.Import, ""))
+	d, err := r.cfg.Provider.Fresh(ctx, providerRequest(ctx, repo, p, authzprovider.Import, ""))
 	if err != nil {
 		return false, errors.Join(ErrAuthzUnavailable, err)
 	}

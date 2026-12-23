@@ -553,7 +553,7 @@ func (s repositoryServer) SetHead(ctx context.Context, req *gitv1.SetHeadRequest
 	hreq := HeadRequest{Repo: repo, Principal: p, Head: head, Expected: req.GetExpectedHead(), IdempotencyKey: w.key}
 	if r.cfg.Provider != nil {
 		// The commit-time re-check (design §11.4), asked of the provider afresh.
-		d, err := r.cfg.Provider.Fresh(ctx, providerRequest(repo, p, authzprovider.Admin, ""))
+		d, err := r.cfg.Provider.Fresh(ctx, providerRequest(ctx, repo, p, authzprovider.Admin, ""))
 		if err != nil {
 			r.cfg.Log.WarnContext(ctx, "api: re-check access", "err", err)
 			return nil, status.Error(codes.Unavailable, "authorization is unavailable; retry")

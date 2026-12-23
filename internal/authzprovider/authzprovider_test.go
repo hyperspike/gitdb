@@ -184,6 +184,15 @@ func TestNamesAndSubject(t *testing.T) {
 	if got[1].Subject != "spiffe://h/agent" || lookups.Load() != 1 {
 		t.Fatalf("second: %+v, %d lookups", got[1], lookups.Load())
 	}
+	// Answers are per client address too, and the provider is told it.
+	r3 := r2
+	r3.ClientIP = "203.0.113.9"
+	if _, err := c.Check(ctx, r3); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[2].ClientIP != "203.0.113.9" {
+		t.Fatalf("a new address: %d asks, %+v", len(got), got[len(got)-1])
+	}
 	c.ForgetName(1)
 	if _, err := c.Fresh(ctx, r); err != nil || lookups.Load() != 2 {
 		t.Fatalf("after ForgetName: %v, %d lookups", err, lookups.Load())

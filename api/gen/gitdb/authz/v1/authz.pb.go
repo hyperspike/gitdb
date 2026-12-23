@@ -123,8 +123,12 @@ type CheckRequest struct {
 	Subject string `protobuf:"bytes,11,opt,name=subject,proto3" json:"subject,omitempty"`
 	// acting_for_principal_name is the acting-for user's login, as the caller named it.
 	ActingForPrincipalName string `protobuf:"bytes,12,opt,name=acting_for_principal_name,json=actingForPrincipalName,proto3" json:"acting_for_principal_name,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// client_ip is the caller's address as the router saw it (over HTTPS, behind
+	// trusted_proxies, the one X-Forwarded-For gives), for a forge's IP allowlist; empty when
+	// unknown. Answers are cached per address.
+	ClientIp      string `protobuf:"bytes,13,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckRequest) Reset() {
@@ -237,6 +241,13 @@ func (x *CheckRequest) GetSubject() string {
 func (x *CheckRequest) GetActingForPrincipalName() string {
 	if x != nil {
 		return x.ActingForPrincipalName
+	}
+	return ""
+}
+
+func (x *CheckRequest) GetClientIp() string {
+	if x != nil {
+		return x.ClientIp
 	}
 	return ""
 }
@@ -458,7 +469,7 @@ var File_gitdb_authz_v1_authz_proto protoreflect.FileDescriptor
 
 const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\n" +
-	"\x1agitdb/authz/v1/authz.proto\x12\x0egitdb.authz.v1\x1a\x1egoogle/protobuf/duration.proto\"\xc5\x03\n" +
+	"\x1agitdb/authz/v1/authz.proto\x12\x0egitdb.authz.v1\x1a\x1egoogle/protobuf/duration.proto\"\xe2\x03\n" +
 	"\fCheckRequest\x12!\n" +
 	"\fprincipal_id\x18\x01 \x01(\x03R\vprincipalId\x12#\n" +
 	"\rcredential_id\x18\x02 \x01(\x03R\fcredentialId\x12\x1f\n" +
@@ -473,7 +484,8 @@ const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\x0eprincipal_name\x18\n" +
 	" \x01(\tR\rprincipalName\x12\x18\n" +
 	"\asubject\x18\v \x01(\tR\asubject\x129\n" +
-	"\x19acting_for_principal_name\x18\f \x01(\tR\x16actingForPrincipalName\"j\n" +
+	"\x19acting_for_principal_name\x18\f \x01(\tR\x16actingForPrincipalName\x12\x1b\n" +
+	"\tclient_ip\x18\r \x01(\tR\bclientIp\"j\n" +
 	"\rCheckResponse\x12\x14\n" +
 	"\x05allow\x18\x01 \x01(\bR\x05allow\x12+\n" +
 	"\x03ttl\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x16\n" +

@@ -56,6 +56,8 @@ type Request struct {
 	// through Options.Names when it's empty.
 	PrincipalName string
 	Subject       string
+	// ClientIP is the caller's address, as CheckRequest.client_ip.
+	ClientIP      string
 	ActingForName string
 }
 
@@ -68,7 +70,7 @@ type Decision struct {
 type key struct {
 	principal, credential, actingFor, org, repo int64
 	op                                          Op
-	ref, subject                                string
+	ref, subject, clientIP                      string
 }
 
 type entry struct {
@@ -139,7 +141,7 @@ func (c *Client) Close() error { return c.conn.Close() }
 
 func keyOf(r Request) key {
 	return key{principal: r.Principal, credential: r.Credential, actingFor: r.ActingFor, org: r.Org, repo: r.Repo, op: r.Op, ref: r.Ref,
-		subject: r.Subject}
+		subject: r.Subject, clientIP: r.ClientIP}
 }
 
 // Check decides r, from the cache when an answer there is still valid.
@@ -173,7 +175,7 @@ func (c *Client) ask(ctx context.Context, r Request, k key) (Decision, error) {
 	resp, err := c.c.Check(ctx, &authzv1.CheckRequest{PrincipalId: r.Principal,
 		CredentialId: r.Credential, AuthMethod: r.AuthMethod, OrgId: r.Org, RepositoryId: r.Repo, RepositoryPath: r.RepoPath,
 		Op: r.Op, Ref: r.Ref, ActingForPrincipalId: r.ActingFor, PrincipalName: c.nameOf(ctx, r),
-		Subject: r.Subject, ActingForPrincipalName: r.ActingForName})
+		Subject: r.Subject, ActingForPrincipalName: r.ActingForName, ClientIp: r.ClientIP})
 	if err != nil {
 		c.Errors.Add(1)
 		c.o.Log.WarnContext(ctx, "authz provider unreachable", "op", r.Op.String(), "repo", r.Repo, "err", err)

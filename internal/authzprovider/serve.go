@@ -47,7 +47,7 @@ func (s *Server) Check(ctx context.Context, req *authzv1.CheckRequest) (*authzv1
 	d, ttl, err := s.h.Check(ctx, Request{Principal: req.GetPrincipalId(), Credential: req.GetCredentialId(),
 		AuthMethod: req.GetAuthMethod(), Org: req.GetOrgId(), Repo: req.GetRepositoryId(),
 		RepoPath: req.GetRepositoryPath(), Op: req.GetOp(), Ref: req.GetRef(), ActingFor: req.GetActingForPrincipalId(),
-		PrincipalName: req.GetPrincipalName(), Subject: req.GetSubject(), ActingForName: req.GetActingForPrincipalName()})
+		PrincipalName: req.GetPrincipalName(), Subject: req.GetSubject(), ActingForName: req.GetActingForPrincipalName(), ClientIP: req.GetClientIp()})
 	if err != nil {
 		return nil, err
 	}

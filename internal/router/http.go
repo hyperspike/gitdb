@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 
@@ -72,7 +74,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	ctx := telemetry.WithClientAddr(req.Context(), req.RemoteAddr)
+	ctx := telemetry.WithClientAddr(req.Context(), r.clientAddr(req))
 
 	// Authenticate, resolve, authorize. A repo the caller can't read is 404 rather than 403,
 	// so names don't leak (M1.I2); an anonymous caller is asked for credentials first.
@@ -249,4 +251,45 @@ func internalMsg(err error) string {
 		return msgUnavailable + "\n"
 	}
 	return "gitdb: internal error\n"
+}
+
+// clientAddr is req's client: its peer, or, when the peer is a trusted proxy, the address
+// X-Forwarded-For gives before the trusted proxies it lists, right to left.
+func (r *Router) clientAddr(req *http.Request) string {
+	trusted := func(a string) bool {
+		if h, _, err := net.SplitHostPort(a); err == nil {
+			a = h
+		}
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			return false
+		}
+		ip = ip.Unmap()
+		for _, p := range r.cfg.TrustedProxies {
+			if p.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(r.cfg.TrustedProxies) == 0 || !trusted(req.RemoteAddr) {
+		return req.RemoteAddr
+	}
+	var hops []string
+	for _, v := range req.Header.Values("X-Forwarded-For") {
+		for h := range strings.SplitSeq(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hops = append(hops, h)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		if !trusted(hops[i]) {
+			if _, err := netip.ParseAddr(hops[i]); err != nil {
+				return req.RemoteAddr // a malformed hop: believe nothing past it
+			}
+			return hops[i]
+		}
+	}
+	return req.RemoteAddr
 }

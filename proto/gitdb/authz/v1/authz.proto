@@ -71,6 +71,10 @@ message CheckRequest {
   string subject = 11;
   // acting_for_principal_name is the acting-for user's login, as the caller named it.
   string acting_for_principal_name = 12;
+  // client_ip is the caller's address as the router saw it (over HTTPS, behind
+  // trusted_proxies, the one X-Forwarded-For gives), for a forge's IP allowlist; empty when
+  // unknown. Answers are cached per address.
+  string client_ip = 13;
 }
 
 message CheckResponse {
