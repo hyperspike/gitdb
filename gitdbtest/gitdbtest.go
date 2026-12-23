@@ -25,6 +25,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +74,14 @@ type Options struct {
 	// whole suite, a node's repo create can take longer, and the router then rolls it back
 	// and answers 503.
 	ControlRPCTimeout time.Duration
+	// MirrorPorts lets MirrorService fetch from and push to plain-HTTP servers on 127.0.0.1
+	// at these ports, such as an httptest.Server's. Empty keeps production's egress policy,
+	// which refuses the loopback.
+	MirrorPorts []int
+	// MirrorSecretDir is where a mirror's credential references are read from: secret_ref
+	// "mirrors/x#token" is field token of the JSON object in mirrors/x under it. Empty
+	// refuses mirrors with credentials.
+	MirrorSecretDir string
 }
 
 // GitDB is a running single-node gitdb.
@@ -147,6 +157,16 @@ func Start(t testing.TB, o Options) *GitDB {
 	}
 	if o.SigningKeyDir != "" {
 		env = append(env, "GITDB_SIGNING_KEYS=file:"+o.SigningKeyDir)
+	}
+	if len(o.MirrorPorts) > 0 {
+		ports := make([]string, len(o.MirrorPorts))
+		for i, p := range o.MirrorPorts {
+			ports[i] = strconv.Itoa(p)
+		}
+		env = append(env, "GITDB_MIRROR_ALLOW=127.0.0.1", "GITDB_MIRROR_ALLOW_HTTP=true", "GITDB_MIRROR_PORTS="+strings.Join(ports, ","))
+	}
+	if o.MirrorSecretDir != "" {
+		env = append(env, "GITDB_MIRROR_SECRETS=file:"+o.MirrorSecretDir, "GITDB_MIRROR_SECRET_PREFIX=mirrors")
 	}
 	c := testcluster.New(t, testcluster.Options{Nodes: 1, Routers: 1, Postgres: server(t, o.PostgresDSN), RealTime: true, Reconciler: o.Reconciler, Env: env})
 	ctx := context.Background()
