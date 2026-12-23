@@ -55,7 +55,9 @@ func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest
 	begin := c.s.begin
 	switch h.GetOp().(type) {
 	case *nodev1.ComputeHeader_MirrorFetch, *nodev1.ComputeHeader_MirrorPush:
-		begin = c.s.beginMirror
+		begin = func(ctx context.Context) (context.Context, func(), error) {
+			return c.s.beginMirror(ctx, h.GetMirrorFetch().GetTimeout().AsDuration())
+		}
 	}
 	ctx, done, err := begin(st.Context())
 	if err != nil {

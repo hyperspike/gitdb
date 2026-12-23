@@ -93,7 +93,7 @@ func txnStateToPB(s transport.TxnState) nodev1.TxnState {
 func prepareHeaderToPB(h transport.PrepareHeader) *nodev1.PrepareHeader {
 	return &nodev1.PrepareHeader{
 		RepoId: int64(h.Repo), Txid: h.Tx[:], Commands: commandsToPB(h.Commands),
-		ObjectFormat: objectFormatToPB(h.ObjectFormat), MaxInputSize: h.MaxInputSize,
+		ObjectFormat: objectFormatToPB(h.ObjectFormat), MaxInputSize: h.MaxInputSize, ImportHistory: h.Import,
 	}
 }
 
@@ -103,6 +103,7 @@ func hookRequestToPB(r transport.HookRequest) *nodev1.RunHooksRequest {
 		BlockForce: r.BlockForce, ProtectionLevel: protectionToPB(r.ProtectionLevel), KnownTips: r.KnownTips,
 		PushOptions: r.PushOptions, Pusher: r.Pusher, RepoPath: r.RepoPath, Via: r.Via, AuthMethod: r.AuthMethod,
 		ActingFor: r.ActingFor, CredentialId: r.CredentialID, DeployKey: r.DeployKey, PullRequest: pullRequestToPB(r.PullRequest),
+		ImportHistory: r.Import,
 	}
 }
 
@@ -112,6 +113,7 @@ func hookRequestFromPB(r *nodev1.RunHooksRequest, tx transport.TxID) transport.H
 		BlockForce: r.GetBlockForce(), ProtectionLevel: protectionFromPB(r.GetProtectionLevel()), KnownTips: r.GetKnownTips(),
 		PushOptions: r.GetPushOptions(), Pusher: r.GetPusher(), RepoPath: r.GetRepoPath(), Via: r.GetVia(), AuthMethod: r.GetAuthMethod(),
 		ActingFor: r.GetActingFor(), CredentialID: r.GetCredentialId(), DeployKey: r.GetDeployKey(), PullRequest: pullRequestFromPB(r.GetPullRequest()),
+		Import: r.GetImportHistory(),
 	}
 }
 

@@ -90,6 +90,8 @@ type Config struct {
 	PrepareWorkers int
 	// MaxInputSize caps one pack (max_pack_input_size) unless the header sets a lower one.
 	MaxInputSize int64
+	// MirrorMaxInputSize caps an import's pack instead (mirror_max_input_size).
+	MirrorMaxInputSize int64
 	// Peers dials sibling nodes for Heal. Without it, Heal fails with ErrUnavailable.
 	Peers Peers
 	// Policy is the operator's custom hook (policy_hook_addr); nil runs none.
@@ -370,6 +372,9 @@ func (n *Node) Prepare(ctx context.Context, hdr transport.PrepareHeader, body io
 	}()
 	q := n.quarantine(repoDir, hdr.Tx)
 	limit := n.cfg.MaxInputSize
+	if hdr.Import {
+		limit = n.cfg.MirrorMaxInputSize
+	}
 	if hdr.MaxInputSize > 0 && (limit <= 0 || hdr.MaxInputSize < limit) {
 		limit = hdr.MaxInputSize
 	}

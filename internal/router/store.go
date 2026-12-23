@@ -138,7 +138,9 @@ type Store interface {
 	Refs(ctx context.Context, repo Repo) (transport.Generation, []Ref, error)
 	// Replicas returns the repo's replicas and the current repos.generation.
 	Replicas(ctx context.Context, repo Repo) (transport.Generation, []Replica, error)
-	BeginTxn(ctx context.Context, repo Repo, tx transport.TxID, routerID string, base transport.Generation) error
+	// ImportScan reports the secret scans of repo's imports.
+	ImportScan(ctx context.Context, repo Repo) (ImportScan, error)
+	BeginTxn(ctx context.Context, repo Repo, tx transport.TxID, routerID string, base transport.Generation, openFor time.Duration) error
 	MarkPromoted(ctx context.Context, repo Repo, tx transport.TxID, nodes []transport.NodeID) error
 	// FinishTxn closes a txn that didn't commit: state is "aborted" or "rejected".
 	FinishTxn(ctx context.Context, repo Repo, tx transport.TxID, state string) error
@@ -225,3 +227,22 @@ type GenerationUpdates struct {
 
 // ErrTooFarBack is more history than the caller allows.
 var ErrTooFarBack = errors.New("router: too many generations back")
+
+// ImportScan is how the secret scans of a repo's imports stand (gitdb.import_scan).
+type ImportScan struct {
+	Jobs, Pending int64
+	// Attempts, LastError and NextAttempt are the pending scan's that failed most often.
+	Attempts    int32
+	LastError   string
+	NextAttempt time.Time
+	// LiveTokens counts gitdb credentials in the repo that are still valid.
+	LiveTokens int64
+	Rules      []ImportScanRule
+}
+
+// ImportScanRule counts one rule's findings.
+type ImportScanRule struct {
+	Rule     string `json:"rule"`
+	Category string `json:"category"`
+	Findings int64  `json:"findings"`
+}

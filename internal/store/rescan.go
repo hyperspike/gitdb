@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/hyperspike/gitdb/internal/reconciler"
+	"github.com/hyperspike/gitdb/internal/router"
 	"github.com/hyperspike/gitdb/internal/transport"
 )
 
@@ -21,6 +22,8 @@ func (s ReconcilerStore) QueueBaselines(ctx context.Context, rulesVersion string
 			LEFT JOIN secret_scan_baselines b ON b.repo_id = r.id
 			LEFT JOIN refs f ON f.repo_id = r.id
 			WHERE r.deleted_at IS NULL AND (b.repo_id IS NULL OR b.rules_version <> $1)
+			  -- An import's own scan goes first, or this one would record its findings as open.
+			  AND NOT EXISTS (SELECT 1 FROM secret_scan_queue q WHERE q.repo_id = r.id AND q.reason = 'import' AND q.done_at IS NULL)
 			GROUP BY r.id ORDER BY r.id LIMIT $2`, rulesVersion, limit)
 		if err != nil {
 			return err
@@ -56,15 +59,18 @@ func (s ReconcilerStore) QueueBaselines(ctx context.Context, rulesVersion string
 }
 
 // PendingScans implements reconciler.ScanStore.
-func (s ReconcilerStore) PendingScans(ctx context.Context, alive time.Duration, limit int) ([]reconciler.ScanJob, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT q.id, q.org_id, q.repo_id, q.generation, q.tips, q.exclude, q.exclude IS NULL, q.attempts,
+func (s ReconcilerStore) PendingScans(ctx context.Context, imports bool, alive time.Duration, limit int) ([]reconciler.ScanJob, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT q.id, q.org_id, q.repo_id, q.generation, q.tips, q.exclude, q.exclude IS NULL, q.reason = 'import', q.attempts,
 		coalesce(array_agg(rp.node_id ORDER BY rp.applied_generation DESC, rp.node_id) FILTER (WHERE rp.node_id IS NOT NULL), '{}')
 		FROM secret_scan_queue q
 		LEFT JOIN replicas rp ON rp.repo_id = q.repo_id AND rp.state <> 'removing' AND rp.applied_generation >= q.generation
 		     AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = rp.node_id AND n.state <> 'dead'
 		         AND n.last_heartbeat > now() - $1 * interval '1 microsecond')
-		WHERE q.done_at IS NULL AND q.next_at <= now()
-		GROUP BY q.id ORDER BY q.id LIMIT $2`, alive.Microseconds(), limit)
+		WHERE q.done_at IS NULL AND q.next_at <= now() AND (q.reason = 'import') = $3
+		  -- A baseline queued before an import would record the import's findings as open.
+		  AND NOT (q.reason = 'baseline' AND EXISTS (SELECT 1 FROM secret_scan_queue i
+		           WHERE i.repo_id = q.repo_id AND i.reason = 'import' AND i.done_at IS NULL))
+		GROUP BY q.id ORDER BY q.id LIMIT $2`, alive.Microseconds(), limit, imports)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +81,7 @@ func (s ReconcilerStore) PendingScans(ctx context.Context, alive time.Duration, 
 			gen      int64
 			replicas []string
 		)
-		if err := r.Scan(&j.ID, &j.Org, &repo, &gen, &j.Tips, &j.Exclude, &j.Full, &j.Attempts, &replicas); err != nil {
+		if err := r.Scan(&j.ID, &j.Org, &repo, &gen, &j.Tips, &j.Exclude, &j.Full, &j.Import, &j.Attempts, &replicas); err != nil {
 			return j, err
 		}
 		j.Repo, j.Generation = transport.RepoID(repo), transport.Generation(gen)
@@ -98,13 +104,26 @@ func (s ReconcilerStore) FinishScan(ctx context.Context, job reconciler.ScanJob,
 		}
 		for _, f := range findings {
 			var id int64
+			var cred *int64
+			if f.Category == "gitdb_token" {
+				if err := tx.QueryRow(ctx, `SELECT gitdb.lookup_leaked_credential($1)`, f.TokenLookup).Scan(&cred); err != nil {
+					return err
+				}
+			}
+			// Nobody could have fixed old history before it came, so an import's findings are
+			// bypassed. A live token still has to be dealt with.
+			state, reason := router.FindingOpen, (*string)(nil)
+			if job.Import && cred == nil {
+				imported := "imported"
+				state, reason = router.FindingBypassed, &imported
+			}
 			err := tx.QueryRow(ctx, `INSERT INTO secret_findings (org_id, repo_id, txid, generation, rule_id, category, fingerprint,
-				blob_oid, commit_oid, path, line, state, principal_id)
-				SELECT q.org_id, q.repo_id, q.txid, q.generation, $2, $3, $4, $5, $6, $7, $8, 'open', q.principal_id
+				blob_oid, commit_oid, path, line, state, bypass_reason, credential_id, principal_id)
+				SELECT q.org_id, q.repo_id, q.txid, q.generation, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, q.principal_id
 				  FROM secret_scan_queue q
 				 WHERE q.id = $1 AND NOT EXISTS (SELECT 1 FROM secret_findings x
 				       WHERE x.repo_id = q.repo_id AND x.blob_oid = $5 AND x.fingerprint = $4 AND x.state <> 'blocked')
-				RETURNING id`, job.ID, f.RuleID, f.Category, f.Fingerprint, f.BlobOID, nilIfEmpty(f.CommitOID), f.Path, f.Line).Scan(&id)
+				RETURNING id`, job.ID, f.RuleID, f.Category, f.Fingerprint, f.BlobOID, nilIfEmpty(f.CommitOID), f.Path, f.Line, state, reason, cred).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue // already recorded
 			}
@@ -112,20 +131,7 @@ func (s ReconcilerStore) FinishScan(ctx context.Context, job reconciler.ScanJob,
 				return err
 			}
 			added++
-			if f.Category != "gitdb_token" {
-				continue
-			}
-			var cred *int64
-			if err := tx.QueryRow(ctx, `SELECT gitdb.lookup_leaked_credential($1)`, f.TokenLookup).Scan(&cred); err != nil {
-				return err
-			}
-			if cred == nil {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `UPDATE secret_findings SET credential_id = $2 WHERE id = $1`, id, *cred); err != nil {
-				return err
-			}
-			if public {
+			if cred != nil && public {
 				var ok bool
 				if err := tx.QueryRow(ctx, `SELECT gitdb.revoke_leaked_credential($1)`, id).Scan(&ok); err != nil {
 					return err

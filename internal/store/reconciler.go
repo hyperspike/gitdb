@@ -47,7 +47,7 @@ func (s ReconcilerStore) MarkDead(ctx context.Context, age time.Duration) ([]str
 // AbortStale implements reconciler.Store.
 func (s ReconcilerStore) AbortStale(ctx context.Context, age time.Duration) (int64, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE txns SET state = 'aborted', finished_at = now()
-		WHERE state IN ('preparing', 'promoted') AND started_at < now() - $1 * interval '1 microsecond'`, age.Microseconds())
+		WHERE state IN ('preparing', 'promoted') AND started_at < now() - $1 * interval '1 microsecond' - open_for`, age.Microseconds())
 	return tag.RowsAffected(), err
 }
 

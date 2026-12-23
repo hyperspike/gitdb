@@ -36,6 +36,7 @@ const (
 	ForcePush = authzv1.Op_OP_FORCE_PUSH
 	DeleteRef = authzv1.Op_OP_DELETE_REF
 	Admin     = authzv1.Op_OP_ADMIN
+	Import    = authzv1.Op_OP_IMPORT
 )
 
 // ErrUnavailable means the provider couldn't answer and no cached answer is still valid.

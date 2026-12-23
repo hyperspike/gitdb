@@ -96,6 +96,9 @@ type write struct {
 	// contents forwards the caller's file contents to the compute stream, for CommitFiles
 	// and ResolveConflicts; nil for the rest.
 	contents func(send func(*gitv1.FileContent) error) error
+	// imported and openFor are pushRequest's Import and OpenFor.
+	imported bool
+	openFor  time.Duration
 }
 
 // run computes the write on a replica and sends it through the push path.
@@ -126,7 +129,8 @@ func (w *write) run(ctx context.Context, hdr *nodev1.ComputeHeader) (*nodev1.Com
 	if err := failpoint.Inject(r.scoped(ctx), failpoint.RouterAPIAfterCompute); err != nil {
 		return nil, nil, status.Error(codes.Unavailable, err.Error())
 	}
-	req := &pushRequest{Caps: pktline.Capabilities{"atomic": ""}, Via: "api", IdempotencyKey: w.key, PullRequest: w.pr, Pack: bytes.NewReader(nil)}
+	req := &pushRequest{Caps: pktline.Capabilities{"atomic": ""}, Via: "api", IdempotencyKey: w.key, PullRequest: w.pr, Pack: bytes.NewReader(nil),
+		Import: w.imported, OpenFor: w.openFor}
 	for _, c := range res.GetChanges() {
 		old, err1 := hex.DecodeString(c.GetOldTarget())
 		nw, err2 := hex.DecodeString(c.GetNewTarget())
@@ -331,6 +335,18 @@ func (r *Router) writeCall(ctx context.Context, method string, h *gitv1.WriteHea
 		return nil, nil, err
 	}
 	w := &write{r: r, repo: repo, p: p, role: role, key: h.GetIdempotencyKey(), pr: pullRequest(h.GetPullRequest()), contents: contents}
+	if f := hdr.GetMirrorFetch(); f != nil {
+		w.imported, w.openFor = f.GetImportHistory(), f.GetTimeout().AsDuration()
+		if w.openFor < 0 || w.openFor > maxMirrorTimeout {
+			return nil, nil, status.Errorf(codes.InvalidArgument, "timeout must be between 0 and %v", maxMirrorTimeout)
+		}
+		if w.imported {
+			// Before the node fetches gigabytes for a push that would refuse them.
+			if err := r.importOpen(ctx, repo, p); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	res, out, err = w.run(ctx, hdr)
 	out, err = w.finish(out, err)
 	if res == nil {

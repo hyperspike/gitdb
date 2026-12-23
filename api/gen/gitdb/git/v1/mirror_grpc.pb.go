@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MirrorService_FetchMirror_FullMethodName = "/gitdb.git.v1.MirrorService/FetchMirror"
-	MirrorService_PushMirror_FullMethodName  = "/gitdb.git.v1.MirrorService/PushMirror"
+	MirrorService_FetchMirror_FullMethodName   = "/gitdb.git.v1.MirrorService/FetchMirror"
+	MirrorService_PushMirror_FullMethodName    = "/gitdb.git.v1.MirrorService/PushMirror"
+	MirrorService_GetImportScan_FullMethodName = "/gitdb.git.v1.MirrorService/GetImportScan"
 )
 
 // MirrorServiceClient is the client API for MirrorService service.
@@ -40,6 +41,9 @@ type MirrorServiceClient interface {
 	// PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
 	// Needs admin: it sends the repository's contents outside.
 	PushMirror(ctx context.Context, in *PushMirrorRequest, opts ...grpc.CallOption) (*PushMirrorResponse, error)
+	// GetImportScan reports the secret scan of what FetchMirror imported with import_history.
+	// The authorization provider must allow OP_IMPORT.
+	GetImportScan(ctx context.Context, in *GetImportScanRequest, opts ...grpc.CallOption) (*GetImportScanResponse, error)
 }
 
 type mirrorServiceClient struct {
@@ -70,6 +74,16 @@ func (c *mirrorServiceClient) PushMirror(ctx context.Context, in *PushMirrorRequ
 	return out, nil
 }
 
+func (c *mirrorServiceClient) GetImportScan(ctx context.Context, in *GetImportScanRequest, opts ...grpc.CallOption) (*GetImportScanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetImportScanResponse)
+	err := c.cc.Invoke(ctx, MirrorService_GetImportScan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MirrorServiceServer is the server API for MirrorService service.
 // All implementations must embed UnimplementedMirrorServiceServer
 // for forward compatibility.
@@ -87,6 +101,9 @@ type MirrorServiceServer interface {
 	// PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
 	// Needs admin: it sends the repository's contents outside.
 	PushMirror(context.Context, *PushMirrorRequest) (*PushMirrorResponse, error)
+	// GetImportScan reports the secret scan of what FetchMirror imported with import_history.
+	// The authorization provider must allow OP_IMPORT.
+	GetImportScan(context.Context, *GetImportScanRequest) (*GetImportScanResponse, error)
 	mustEmbedUnimplementedMirrorServiceServer()
 }
 
@@ -102,6 +119,9 @@ func (UnimplementedMirrorServiceServer) FetchMirror(context.Context, *FetchMirro
 }
 func (UnimplementedMirrorServiceServer) PushMirror(context.Context, *PushMirrorRequest) (*PushMirrorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushMirror not implemented")
+}
+func (UnimplementedMirrorServiceServer) GetImportScan(context.Context, *GetImportScanRequest) (*GetImportScanResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetImportScan not implemented")
 }
 func (UnimplementedMirrorServiceServer) mustEmbedUnimplementedMirrorServiceServer() {}
 func (UnimplementedMirrorServiceServer) testEmbeddedByValue()                       {}
@@ -160,6 +180,24 @@ func _MirrorService_PushMirror_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MirrorService_GetImportScan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetImportScanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MirrorServiceServer).GetImportScan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MirrorService_GetImportScan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MirrorServiceServer).GetImportScan(ctx, req.(*GetImportScanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MirrorService_ServiceDesc is the grpc.ServiceDesc for MirrorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -174,6 +212,10 @@ var MirrorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PushMirror",
 			Handler:    _MirrorService_PushMirror_Handler,
+		},
+		{
+			MethodName: "GetImportScan",
+			Handler:    _MirrorService_GetImportScan_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

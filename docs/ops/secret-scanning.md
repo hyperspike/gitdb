@@ -28,6 +28,8 @@ On `restricted` repos a bypass also needs a single-use approval from a repo admi
 
 **Caps.** `secret_scan_max_paths` (3,150 new blobs), `secret_scan_max_lines` (350,000) and `secret_scan_budget` (20s) bound the push-time scan. A blob over `secret_scan_max_blob` (1 MiB) isn't scanned at all, on any level, at push time or by the rescan: large blobs are almost always generated or binary. On a `standard` repo, a push over a cap is accepted, audited as `secret_scan.skipped`, and queued; the reconciler rescans it within `30s` and records what it finds as `open`. A live GitDB token the rescan finds in a `public_read` repo is revoked at once (`credential.revoke_leaked`).
 
+**Imports.** History that a forge imports ([Mirrors](mirrors.md#imports)) isn't scanned as it lands, at any level. The reconciler scans all of it afterwards and records findings as `bypassed`, with the reason `imported`; a live GitDB token is recorded as `open`.
+
 **Rules.** The engine is Gitleaks (MIT) with its default rules, plus GitDB's: its own CRC-checked token format, labelled US SSNs and Luhn-checked card numbers (PII), and ITAR, EAR/ECCN, "export controlled" and CUI markings. When a release changes the rule set, the reconciler re-scans every repo's full history once; findings already recorded aren't recorded again.
 
 **Fingerprints.** A finding stores an HMAC-SHA256 of the secret, keyed by `secret_finding_key_file` on the nodes, so the same secret can be matched across repos and pushes without being stored. Every node must have the same key file; without one, a node uses a random key and its fingerprints match nothing else.

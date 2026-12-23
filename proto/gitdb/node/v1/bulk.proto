@@ -28,6 +28,8 @@ message PrepareHeader {
   ObjectFormat object_format = 4;
   // index-pack --max-input-size.
   int64 max_input_size = 5;
+  // An import: the node's mirror_max_input_size bounds the pack, not max_pack_input_size.
+  bool import_history = 6;
 }
 
 message PrepareRequest {

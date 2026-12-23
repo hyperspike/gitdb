@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/egress"
@@ -45,6 +46,9 @@ import (
 const (
 	maxRefspecs      = 32
 	maxMirrorChanges = 100000
+	// maxMirrorResult keeps the changes inside one gRPC message (4 MiB by default), here and
+	// in the public response: about 20,000 refs.
+	maxMirrorResult = 3 << 20
 )
 
 var defaultRefspecs = []string{"+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"}
@@ -184,6 +188,7 @@ type mirrorGit struct {
 	proxy  *egress.Proxy
 	bridge *egress.SSHBridge
 	config [][2]string
+	quota  *egress.Quota // nil: no bound on what the remote sends
 }
 
 // credential reads a mirror credential's secret, checking the reference.
@@ -208,12 +213,16 @@ func (s *Server) credential(ctx context.Context, c *gitv1.MirrorCredential) (str
 	return secret, nil
 }
 
-func (s *Server) mirrorGit(ctx context.Context, rem *gitv1.MirrorRemote) (*mirrorGit, error) {
+// mirrorGit sets up a way out to rem; limit bounds what it may send, 0 for no bound.
+func (s *Server) mirrorGit(ctx context.Context, rem *gitv1.MirrorRemote, limit int64) (*mirrorGit, error) {
 	r, err := s.mirrorRemote(rem)
 	if err != nil {
 		return nil, err
 	}
 	m := &mirrorGit{s: s, url: r.url}
+	if limit > 0 {
+		m.quota = &egress.Quota{Max: limit}
+	}
 	cfg := [][2]string{
 		{"protocol.allow", "never"},
 		{"http.followRedirects", "false"},
@@ -244,7 +253,7 @@ func (s *Server) mirrorGit(ctx context.Context, rem *gitv1.MirrorRemote) (*mirro
 		}
 		cfg = append(cfg, [2]string{"http.extraHeader", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+secret))})
 	}
-	p, err := egress.Start(egress.Dialer{Policy: s.cfg.Egress})
+	p, err := egress.Start(egress.Dialer{Policy: s.cfg.Egress, Quota: m.quota})
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +289,7 @@ func (m *mirrorGit) startSSH(ctx context.Context, rem *gitv1.MirrorRemote, t egr
 			return nil, precondition("credential.secret_ref isn't an unencrypted SSH private key")
 		}
 	}
-	b, err := egress.StartSSHBridge(egress.Dialer{Policy: s.cfg.Egress}, t, signer, hostKey)
+	b, err := egress.StartSSHBridge(egress.Dialer{Policy: s.cfg.Egress, Quota: m.quota}, t, signer, hostKey)
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +360,9 @@ func (m *mirrorGit) run(ctx context.Context, dir string, args ...string) ([]byte
 	}
 	if ctx.Err() != nil {
 		return out.Bytes(), ctx.Err()
+	}
+	if m.quota != nil && m.quota.Exceeded() {
+		return out.Bytes(), status.Errorf(codes.ResourceExhausted, "the remote has more than %d bytes to send (mirror_max_input_size)", m.quota.Max)
 	}
 	var ge *gitexec.Error
 	if errors.As(err, &ge) && ge.ExitCode > 0 {
@@ -427,7 +439,11 @@ func (o *op) mirrorFetch(ctx context.Context, gen transport.Generation, req *git
 	if err != nil {
 		return nil, err
 	}
-	m, err := o.s.mirrorGit(ctx, req.GetRemote())
+	var limit int64
+	if req.GetImportHistory() {
+		limit = o.s.cfg.MirrorMaxInputSize
+	}
+	m, err := o.s.mirrorGit(ctx, req.GetRemote(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -513,6 +529,9 @@ func (o *op) mirrorFetch(ctx context.Context, gen transport.Generation, req *git
 	if len(res.Changes) > maxMirrorChanges {
 		return nil, precondition("the fetch changes %d refs, over %d: narrow the refspecs", len(res.Changes), maxMirrorChanges)
 	}
+	if n := proto.Size(res); n > maxMirrorResult {
+		return nil, precondition("the fetch changes %d refs, too many for one call: narrow the refspecs", len(res.Changes))
+	}
 	if len(tips) > 0 {
 		// The objects the new targets need that the replica's refs don't reach.
 		out, err := o.s.cfg.Git.Output(ctx, gitexec.Cmd{Dir: sc, Class: gitexec.Bulk,
@@ -548,7 +567,7 @@ func (o *op) mirrorPush(ctx context.Context, gen transport.Generation, req *gitv
 	if err != nil {
 		return nil, err
 	}
-	m, err := o.s.mirrorGit(ctx, req.GetRemote())
+	m, err := o.s.mirrorGit(ctx, req.GetRemote(), 0)
 	if err != nil {
 		return nil, err
 	}

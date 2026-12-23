@@ -130,6 +130,9 @@ message RunHooksRequest {
   bool deploy_key = 14;
   // The forge pull request an API write merges (M6.H1); unset otherwise.
   PullRequestMerge pull_request = 15;
+  // An import (FetchMirrorRequest.import_history): don't scan for secrets now, report the scan
+  // as skipped ("import"), and the reconciler scans what was committed.
+  bool import_history = 16;
 }
 
 // PullRequestMerge mirrors gitdb.git.v1.PullRequestMerge.

@@ -245,10 +245,11 @@ func (s RouterStore) Replicas(ctx context.Context, repo router.Repo) (transport.
 }
 
 // BeginTxn implements router.Store.
-func (s RouterStore) BeginTxn(ctx context.Context, repo router.Repo, tx transport.TxID, routerID string, base transport.Generation) error {
+func (s RouterStore) BeginTxn(ctx context.Context, repo router.Repo, tx transport.TxID, routerID string, base transport.Generation, openFor time.Duration) error {
 	return SecureTx(ctx, s.Pool, repo.Org, func(t pgx.Tx) error {
-		_, err := t.Exec(ctx, `INSERT INTO txns (id, repo_id, org_id, router_id, state, base_generation)
-			VALUES ($1, $2, $3, $4, 'preparing', $5)`, uuidString(tx), int64(repo.ID), repo.Org, routerID, int64(base))
+		_, err := t.Exec(ctx, `INSERT INTO txns (id, repo_id, org_id, router_id, state, base_generation, open_for)
+			VALUES ($1, $2, $3, $4, 'preparing', $5, $6 * interval '1 microsecond')`, uuidString(tx), int64(repo.ID), repo.Org, routerID, int64(base),
+			openFor.Microseconds())
 		return err
 	})
 }

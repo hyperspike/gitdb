@@ -206,7 +206,8 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 			ID: transport.NodeID(cfg.NodeID), DataDir: cfg.DataDir, Git: git, Log: log,
 			Store:          newNodeStore(db.New(pool), cfg.NodeID).withViolations(d.Registry, log),
 			PrepareWorkers: cfg.PrepareWorkersPerDisk, MaxInputSize: int64(cfg.MaxPackInputSize),
-			Peers: peers{reg: reg}, Policy: policy, Scanner: scanner,
+			MirrorMaxInputSize: int64(cfg.MirrorMaxInputSize),
+			Peers:              peers{reg: reg}, Policy: policy, Scanner: scanner,
 			Maint:   node.MaintConfig{Workers: cfg.MaintWorkersPerDisk, PruneGrace: cfg.PruneGrace.D(), Clock: d.Clock},
 			Objects: objects,
 			OnScan:  scanMetrics(d.Registry),
@@ -237,7 +238,8 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 				ArchiveCacheBytes: int64(cfg.ArchiveCacheSize), ScratchDir: filepath.Join(cfg.DataDir, "scratch"),
 				Scope: cfg.NodeID, Signer: signer, SigningBestEffort: cfg.SigningMode == "best_effort", OnUnsigned: unsigned.Inc,
 				SigningFormat:     cfg.SigningFormat,
-				MirrorConcurrency: cfg.MirrorConcurrency, MirrorTimeout: cfg.MirrorTimeout.D(), Egress: policy,
+				MirrorConcurrency: cfg.MirrorConcurrency, MirrorTimeout: cfg.MirrorTimeout.D(),
+				MirrorMaxTimeout: cfg.MirrorMaxTimeout.D(), MirrorMaxInputSize: int64(cfg.MirrorMaxInputSize), Egress: policy,
 				Secrets: secrets, SecretPrefix: cfg.MirrorSecretPrefix})
 			if err != nil {
 				_, _ = ctl.Close(), bulk.Close()

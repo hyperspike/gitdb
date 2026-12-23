@@ -77,7 +77,9 @@ func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transpo
 
 	// Secret scan (design §11.9) of the blobs the standing commands bring in. The router
 	// decides what the findings mean for this repo's protection level.
-	if n.cfg.Scanner != nil {
+	if n.cfg.Scanner != nil && req.Import {
+		res.ScanSkipped, res.SkipReason = true, transport.SkipImport
+	} else if n.cfg.Scanner != nil {
 		var tips []string
 		for _, c := range req.Commands {
 			if u := reflog.FromRaw(c.Name, c.Old, c.New); !rejected[c.Name] && u.New != "" {
@@ -201,6 +203,10 @@ func (s *quarantineSource) close() {
 	}
 }
 
+// rescanAttribute is how long a rescan looks for the commits its findings came in with. Each
+// takes a walk of the history, and an import can have hundreds.
+const rescanAttribute = 10 * time.Minute
+
 // ScanRepo implements transport.NodeServer: the reconciler's rescan of committed objects
 // (design §11.9). The per-blob cap applies; the others are for the push path.
 func (n *Node) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
@@ -226,7 +232,7 @@ func (n *Node) ScanRepo(ctx context.Context, req transport.ScanRequest) (transpo
 		exclude = []string{} // everything reachable from tips, not "what no ref reaches"
 	}
 	s := *n.cfg.Scanner
-	s.Limits = scan.Limits{MaxBlob: s.Limits.MaxBlob}
+	s.Limits = scan.Limits{MaxBlob: s.Limits.MaxBlob, Attribute: rescanAttribute}
 	src := &scanSource{git: n.cfg.Git, repo: repoDir, tips: hexAll(req.Tips), exclude: exclude}
 	defer src.close()
 	res, err := s.Scan(ctx, src)

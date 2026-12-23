@@ -393,7 +393,7 @@ Spreading is a preference, never a refusal: with two hosts, a repo's three repli
 
 **Rebalancing for space.** In the same pass, Replace moves replicas off full nodes. It compares each active, alive node's share of its capacity in use with the cluster's (sum of `used_bytes` over sum of `capacity_bytes`). A node more than `rebalance_threshold` (0.1) above that mean gives up repos, fullest node first, largest repo first, and never more than takes it down to the mean. A repo goes only to a node that stays at or below the mean with it added, and only where the move leaves the repo spread at least as widely across zones and hosts (`placement.Swap`): space never buys a narrower spread. The new healing replica names the full node in `move_from`, and when it is current FinishSeed gives up that replica rather than the worst-placed one. A node's use counts what is in flight: repos it is seeding count as on it, and replicas it is giving up as gone, so the next pass doesn't move the same bytes twice. A repo's size is its largest replica's `bytes`, which each node writes after the weekly maintenance (§8.1). Repos with no size yet, a seed in flight, or a replica on a dead or draining node wait. `gitdb_reconciler_replicas_moved_total{reason="space"}` counts the moves; `rebalance_threshold: 0` turns them off.
 
-**Sweep transactions.** `txns` rows stuck in `preparing` or `promoted` longer than `txn_ttl` (default 1h) are marked `aborted`. Nodes delete `incoming/<txid>` for any txid that isn't live. Promoted but uncommitted objects are left for maintenance to prune once the grace period is up.
+**Sweep transactions.** `txns` rows stuck in `preparing` or `promoted` longer than `txn_ttl` (default 1h, plus `txns.open_for`: the timeout a mirror fetch asked for) are marked `aborted`. Nodes delete `incoming/<txid>` for any txid that isn't live. Promoted but uncommitted objects are left for maintenance to prune once the grace period is up.
 
 **Maintenance and pool scheduling.** See §8.
 
@@ -1020,6 +1020,7 @@ Secret scanning is a **built-in check on the hook runner** (§5.1 step 5), next 
 - **GitDB's own tokens** (`gdb_pat_`, `gdb_svc_`, `gdb_ses_`, with a CRC32 suffix) are detected with almost no false positives. The router checks `sha256(token)` against `credentials` to tell a live token from a dead one, with no outside calls. A live GitDB token always blocks. One found later by the rescan in a `public_read` repo is revoked automatically.
 - **Findings commit with the refs.** `RunHooks` returns findings to the router: rule id, blob OID, path, commit, and an HMAC fingerprint of the secret under a Restricted platform key, never the secret itself. The router inserts them into `secret_findings` inside the §4.1 CAS transaction, so a bypassed push and its bypass record are atomic.
 - **Bypass** is a push option: `-o gitdb.secret-bypass=<tests|false_positive|fix_later>`, plus `-o gitdb.secret-bypass-approval=<id>` on `restricted` repos. Every bypass is audited and owners are notified.
+- **Imports are scanned after they land, at every level.** A forge importing old history can't fix it first. `FetchMirror` with `import_history`, which only the authorization provider can allow (`OP_IMPORT`), skips the scan in the push path and queues an `import` rescan. Its findings are `bypassed` with the reason `imported`, except a live GitDB token, which is `open`. The forge keeps the repo closed until `GetImportScan` says the scan is done and no live token is left.
 - **Third-party validity checks never run from storage nodes**, because that sends customer secrets to external endpoints from inside the push path. If offered at all, they run in a separate worker with an egress allowlist, after the finding exists.
 - **The reconciler's rescan loop** scans each audited skip after commit, and runs a one-time baseline scan when scanning is enabled on a repo or the rules change. Findings land as `open`, and owners are notified asynchronously.
 
@@ -1135,6 +1136,8 @@ Replication factor is 3 and Q = 2.
 | `maint_workers_per_disk` | 2 |
 | `maint_pack_threads` | 1 (pack threads per maintenance repack) |
 | Max pack input size | 2 GiB (configurable per repo) |
+| `mirror_max_input_size` | 20 GiB (an import's pack, in place of the row above) |
+| `mirror_timeout` / `mirror_max_timeout` | 1h / 12h (the default, and the most a caller may ask for) |
 | Git version on nodes | ≥ 2.45 (reftable, geometric repack, cruft packs, MIDX bitmaps) |
 | Internal transport | gRPC/HTTP2, mTLS; separate control and bulk `ClientConn` per peer |
 | Bulk chunk size | 1 MiB (pooled buffers) |

@@ -375,7 +375,7 @@ func (s *bulkServer) Prepare(stream grpc.ClientStreamingServer[nodev1.PrepareReq
 	defer body.close()
 	p, err := s.h.Prepare(stream.Context(), transport.PrepareHeader{
 		Repo: transport.RepoID(h.GetRepoId()), Tx: tx, Commands: commandsFromPB(h.GetCommands()),
-		ObjectFormat: objectFormatFromPB(h.GetObjectFormat()), MaxInputSize: h.GetMaxInputSize(),
+		ObjectFormat: objectFormatFromPB(h.GetObjectFormat()), MaxInputSize: h.GetMaxInputSize(), Import: h.GetImportHistory(),
 	}, body)
 	if err != nil {
 		return toStatus(err)

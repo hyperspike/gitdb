@@ -36,6 +36,12 @@ enum Op {
   OP_DELETE_REF = 4;
   // OP_ADMIN: administer the repo (SetHead).
   OP_ADMIN = 5;
+  // OP_IMPORT: land another server's history (FetchMirrorRequest.import_history), whose secret
+  // findings are recorded rather than refused, and read how its scan went. One answer covers
+  // every ref of the fetch, in place of OP_WRITE and the rest on each. Allow it only to the
+  // forge's own service, and only while the repo is being imported: it is always asked
+  // afresh, when the import starts and again as it commits.
+  OP_IMPORT = 6;
 }
 
 message CheckRequest {

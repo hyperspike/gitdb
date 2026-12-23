@@ -147,6 +147,9 @@ public.secret_scan_baselines reconciler_all PERMISSIVE ALL {gitdb_reconciler}
 public.secret_scan_queue org_fence PERMISSIVE INSERT {gitdb_router}
   using: 
   check: (org_id = ( SELECT gitdb.current_org() AS current_org))
+public.secret_scan_queue owner_imports PERMISSIVE SELECT {gitdb_owner}
+  using: ((reason = 'import'::text) AND (org_id = ( SELECT gitdb.current_org() AS current_org)))
+  check: 
 public.secret_scan_queue reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true

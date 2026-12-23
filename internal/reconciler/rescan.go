@@ -17,6 +17,7 @@ type ScanJob struct {
 	Tips       [][]byte
 	Exclude    [][]byte
 	Full       bool
+	Import     bool // an import's history, which no push scanned
 	Attempts   int
 	// Replicas have applied Generation and sit on live nodes, best first.
 	Replicas []transport.NodeID
@@ -27,8 +28,8 @@ type ScanStore interface {
 	// QueueBaselines queues a full scan for up to limit repos not yet baselined with
 	// rulesVersion and records them as baselined, returning how many it queued.
 	QueueBaselines(ctx context.Context, rulesVersion string, limit int) (int, error)
-	// PendingScans returns up to limit jobs due now.
-	PendingScans(ctx context.Context, alive time.Duration, limit int) ([]ScanJob, error)
+	// PendingScans returns up to limit jobs due now: imports', or the rest.
+	PendingScans(ctx context.Context, imports bool, alive time.Duration, limit int) ([]ScanJob, error)
 	// FinishScan records a job's findings as open (skipping ones already recorded), revokes a
 	// live GitDB token found in a public repo, and marks the job done. It returns how many
 	// findings were new and how many credentials it revoked.
@@ -49,20 +50,72 @@ func (r *Reconciler) Rescan(ctx context.Context) error {
 			r.cfg.Log.InfoContext(ctx, "secret scan baselines queued", "repos", n, "rules", r.cfg.RulesVersion)
 		}
 	}
-	jobs, err := r.cfg.Store.PendingScans(ctx, r.cfg.HeartbeatTTL, 20)
+	jobs, err := r.cfg.Store.PendingScans(ctx, false, r.cfg.HeartbeatTTL, 20)
 	if err != nil {
 		return fmt.Errorf("pending scans: %w", err)
 	}
 	var firstErr error
 	for _, j := range jobs {
-		if err := r.rescan(ctx, j); err != nil && firstErr == nil {
+		if err := r.rescan(ctx, j, r.cfg.HealTimeout); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
 }
 
-func (r *Reconciler) rescan(ctx context.Context, j ScanJob) error {
+// importScans is how many imports are scanned at once.
+const importScans = 4
+
+// ScanImports scans the history that imports brought (FetchMirror's import_history). It is a
+// loop of its own, since one import can take hours and pushes' rescans mustn't wait for it. As
+// long as anything runs it keeps looking for more, so a small import doesn't wait for a large
+// one either.
+func (r *Reconciler) ScanImports(ctx context.Context) error {
+	running := map[int64]bool{}
+	type outcome struct {
+		job int64
+		err error
+	}
+	done := make(chan outcome)
+	poll := r.cfg.Clock.NewTicker(r.rescanInterval())
+	defer poll.Stop()
+	var firstErr error
+	for {
+		if firstErr == nil && ctx.Err() == nil && len(running) < importScans {
+			jobs, err := r.cfg.Store.PendingScans(ctx, true, r.cfg.HeartbeatTTL, 2*importScans)
+			if err != nil {
+				firstErr = fmt.Errorf("pending import scans: %w", err)
+			}
+			for _, j := range jobs {
+				if running[j.ID] || len(running) == importScans {
+					continue
+				}
+				running[j.ID] = true
+				go func() { done <- outcome{j.ID, r.rescan(ctx, j, r.cfg.ImportScanTimeout)} }()
+			}
+		}
+		if len(running) == 0 {
+			return firstErr
+		}
+		select {
+		case o := <-done:
+			delete(running, o.job)
+			if firstErr == nil {
+				firstErr = o.err
+			}
+		case <-poll.Chan():
+		}
+	}
+}
+
+func (r *Reconciler) rescanInterval() time.Duration {
+	if r.cfg.RescanInterval > 0 {
+		return r.cfg.RescanInterval
+	}
+	return 30 * time.Second
+}
+
+func (r *Reconciler) rescan(ctx context.Context, j ScanJob, timeout time.Duration) error {
 	fail := func(cause error) error {
 		backoff := min(time.Minute<<min(j.Attempts, 6), time.Hour)
 		r.m.rescans.WithLabelValues("error").Inc()
@@ -82,7 +135,7 @@ func (r *Reconciler) rescan(ctx context.Context, j ScanJob) error {
 		if cl, err = r.cfg.Nodes.Get(id); err != nil {
 			continue
 		}
-		sctx, cancel := context.WithTimeout(ctx, r.cfg.HealTimeout)
+		sctx, cancel := context.WithTimeout(ctx, timeout)
 		res, err = cl.ScanRepo(sctx, transport.ScanRequest{Repo: j.Repo, Generation: j.Generation, Tips: j.Tips, Exclude: j.Exclude, Full: j.Full})
 		cancel()
 		if err == nil {

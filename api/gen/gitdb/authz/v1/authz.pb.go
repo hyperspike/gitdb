@@ -38,6 +38,12 @@ const (
 	Op_OP_DELETE_REF Op = 4
 	// OP_ADMIN: administer the repo (SetHead).
 	Op_OP_ADMIN Op = 5
+	// OP_IMPORT: land another server's history (FetchMirrorRequest.import_history), whose secret
+	// findings are recorded rather than refused, and read how its scan went. One answer covers
+	// every ref of the fetch, in place of OP_WRITE and the rest on each. Allow it only to the
+	// forge's own service, and only while the repo is being imported: it is always asked
+	// afresh, when the import starts and again as it commits.
+	Op_OP_IMPORT Op = 6
 )
 
 // Enum value maps for Op.
@@ -49,6 +55,7 @@ var (
 		3: "OP_FORCE_PUSH",
 		4: "OP_DELETE_REF",
 		5: "OP_ADMIN",
+		6: "OP_IMPORT",
 	}
 	Op_value = map[string]int32{
 		"OP_UNSPECIFIED": 0,
@@ -57,6 +64,7 @@ var (
 		"OP_FORCE_PUSH":  3,
 		"OP_DELETE_REF":  4,
 		"OP_ADMIN":       5,
+		"OP_IMPORT":      6,
 	}
 )
 
@@ -477,14 +485,15 @@ const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\x03all\x18\x01 \x01(\bR\x03all\x12#\n" +
 	"\rprincipal_ids\x18\x02 \x03(\x03R\fprincipalIds\x12%\n" +
 	"\x0erepository_ids\x18\x03 \x03(\x03R\rrepositoryIds\x12\x17\n" +
-	"\aorg_ids\x18\x04 \x03(\x03R\x06orgIds*g\n" +
+	"\aorg_ids\x18\x04 \x03(\x03R\x06orgIds*v\n" +
 	"\x02Op\x12\x12\n" +
 	"\x0eOP_UNSPECIFIED\x10\x00\x12\v\n" +
 	"\aOP_READ\x10\x01\x12\f\n" +
 	"\bOP_WRITE\x10\x02\x12\x11\n" +
 	"\rOP_FORCE_PUSH\x10\x03\x12\x11\n" +
 	"\rOP_DELETE_REF\x10\x04\x12\f\n" +
-	"\bOP_ADMIN\x10\x052\xa4\x01\n" +
+	"\bOP_ADMIN\x10\x05\x12\r\n" +
+	"\tOP_IMPORT\x10\x062\xa4\x01\n" +
 	"\x14AuthzProviderService\x12D\n" +
 	"\x05Check\x12\x1c.gitdb.authz.v1.CheckRequest\x1a\x1d.gitdb.authz.v1.CheckResponse\x12F\n" +
 	"\x05Watch\x12\x1c.gitdb.authz.v1.WatchRequest\x1a\x1d.gitdb.authz.v1.WatchResponse0\x01B\xb6\x01\n" +

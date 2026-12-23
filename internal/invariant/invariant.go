@@ -136,7 +136,7 @@ var StuckTxns = Check{Name: "stuck-txns", Run: func(ctx context.Context, env Env
 	rows, err := env.DB.Query(ctx, `
 		SELECT repo_id, id::text, state, extract(epoch FROM now() - started_at)::float8
 		  FROM txns
-		 WHERE finished_at IS NULL AND started_at < now() - make_interval(secs => $1)
+		 WHERE finished_at IS NULL AND started_at < now() - make_interval(secs => $1) - open_for
 		   AND ($2 = 0 OR repo_id = $2)
 		 ORDER BY started_at`, ttl.Seconds(), env.Repo)
 	if err != nil {

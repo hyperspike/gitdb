@@ -45,7 +45,7 @@ func TestRouterStoreCommit(t *testing.T) {
 		t.Helper()
 		seq++
 		tx := transport.TxID{6: 0x40, 8: 0x80, 15: seq}
-		if err := s.BeginTxn(ctx, repo, tx, "r1", 0); err != nil {
+		if err := s.BeginTxn(ctx, repo, tx, "r1", 0, 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.MarkPromoted(ctx, repo, tx, []transport.NodeID{"n1", "n2"}); err != nil {

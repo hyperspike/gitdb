@@ -44,7 +44,7 @@ type SecretOutcome struct {
 	Findings []Finding
 	// Skipped is the cap the scan exceeded on a standard repo; the push is accepted, audited,
 	// and queued for the reconciler's rescan of Tips minus Exclude.
-	Skipped  string
+	Skipped  string // or transport.SkipImport, at any level
 	Tips     [][]byte
 	Exclude  [][]byte
 	Approval string // the bypass approval used, if any (restricted repos)
@@ -53,7 +53,7 @@ type SecretOutcome struct {
 // secretVerdict decides what the scan's findings mean for this repo (design §11.6): block
 // (the message for every command, and the findings to record), or proceed with the outcome
 // to commit.
-func (r *Router) secretVerdict(ctx context.Context, repo Repo, pusher int64, opts []string, hres transport.HookResult) (block string, out SecretOutcome, err error) {
+func (r *Router) secretVerdict(ctx context.Context, repo Repo, pusher int64, opts []string, hres transport.HookResult, imported bool) (block string, out SecretOutcome, err error) {
 	level := repo.ProtectionLevel
 	if level == "" {
 		level = LevelStandard
@@ -67,7 +67,7 @@ func (r *Router) secretVerdict(ctx context.Context, repo Repo, pusher int64, opt
 			approval = v
 		}
 	}
-	if hres.ScanSkipped && level != LevelStandard {
+	if hres.ScanSkipped && !imported && level != LevelStandard {
 		return fmt.Sprintf("gitdb: secret scan couldn't finish (%s) and this repo is %s; push in smaller parts", hres.SkipReason, level),
 			out, nil
 	}

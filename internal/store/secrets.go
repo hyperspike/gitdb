@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,6 +40,34 @@ func (s RouterStore) RecordBlockedFindings(ctx context.Context, repo router.Repo
 	return SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
 		return insertFindings(ctx, tx, repo, txid, nil, &pusher, findings)
 	})
+}
+
+// ImportScan implements router.Store.
+func (s RouterStore) ImportScan(ctx context.Context, repo router.Repo) (router.ImportScan, error) {
+	var (
+		out      router.ImportScan
+		attempts *int32
+		lastErr  *string
+		next     *time.Time
+		rules    []byte
+	)
+	err := SecureTx(ctx, s.Pool, repo.Org, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT jobs, pending, attempts, last_error, next_at, live_tokens, rules FROM gitdb.import_scan($1)`, int64(repo.ID)).
+			Scan(&out.Jobs, &out.Pending, &attempts, &lastErr, &next, &out.LiveTokens, &rules)
+	})
+	if err != nil {
+		return out, err
+	}
+	if attempts != nil {
+		out.Attempts = *attempts
+	}
+	if lastErr != nil {
+		out.LastError = *lastErr
+	}
+	if next != nil {
+		out.NextAttempt = *next
+	}
+	return out, json.Unmarshal(rules, &out.Rules)
 }
 
 // commitSecrets writes the secret scan's outcome inside the CAS transaction (design §11.9):
@@ -93,13 +122,17 @@ func commitSecrets(ctx context.Context, tx pgx.Tx, req router.CommitRequest, gen
 			"generation": gen, "reason": out.Skipped}); err != nil {
 			return err
 		}
+		reason := "skipped"
+		if out.Skipped == transport.SkipImport {
+			reason = "import"
+		}
 		exclude := out.Exclude
 		if exclude == nil {
 			exclude = [][]byte{}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO secret_scan_queue (org_id, repo_id, reason, generation, tips, exclude, txid, principal_id)
-			VALUES ($1, $2, 'skipped', $3, $4, $5, $6, $7)`,
-			req.Repo.Org, int64(req.Repo.ID), gen, out.Tips, exclude, uuidString(req.Tx), pusher); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			req.Repo.Org, int64(req.Repo.ID), reason, gen, out.Tips, exclude, uuidString(req.Tx), pusher); err != nil {
 			return err
 		}
 	}

@@ -221,7 +221,7 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
   - `egress.SSHBridge`: git's `core.sshCommand` is the running binary as a pipe. An `init` hook on `PipeArg` covers the node binary and test binaries, `gitdbtest` users included.
   - The bridge checks git's destination and command against the URL, dials through the `Dialer`, checks the host key with `knownhosts` and authenticates with the credential's private key.
   - Tests: `TestMirrorSSH` (fetch and push against an SSH git server; a wrong host key; a missing host key; bad URLs; the port and address policy) and `TestSSHBridgeRefuses`.
-- **Not yet**: pushing a pack bigger than the push path's limits in one call, for very large imports; scheduling (the forge calls the RPCs on its own schedule).
+- **Since**: imports with limits of their own; see below. **Not yet**: scheduling (the forge calls the RPCs on its own schedule).
 
 ### Since: asked for by Hagane's UI work
 
@@ -239,6 +239,17 @@ The largest item, needed by S5 (migration import from Forgejo, Gitea and GitHub)
   - `EraseUser` takes an id, not a name, since an erased user's name is free for someone else. `EraseOrg` returns the org's id; the reconciler carries out the rest (replicas, pools, backups, the KEK) as before, and `gitdb-admin org erasure <id>` follows it.
   - Repeating either is NOT_FOUND, which a forge's retry reads as done.
   - Tests: `TestAdminServiceErasure` (non-admins refused, the name reusable, the erased org's repos closed at once, repeats NOT_FOUND).
+
+### Since: asked for by Hagane's importers
+
+- **`import_history` and `timeout` on `FetchMirror`, and `GetImportScan` (2026-12-23)**, so a forge can bring in twenty years of history: a repo with a leaked key somewhere in it, or one over 2 GiB. How they behave is in [Mirrors](../ops/mirrors.md#imports).
+  - `OP_IMPORT` is new in the provider's API. A provider must deny operations it doesn't know, and must not compare them by number: 6 isn't "more than admin".
+  - Migration 0042: `import` jobs in `secret_scan_queue`; `txns.open_for`, since the sweep aborts a transaction by when it started, and replicating a large pack can outlast `txn_ttl`; `gitdb.import_scan`, since the router can't read the queue.
+  - The reconciler scans imports in a loop of its own, four at a time, with 12h each. The rescan loop is serial, so one import would have held up every push's rescan. A repo's baseline waits for its import's scan, or it would record the same findings as `open`.
+  - Finding the commit each finding came in with had 30s for the whole scan, and running out failed the scan. A rescan now has 10 minutes, and findings it doesn't get to keep no commit.
+  - The commit's deadline grows with the refs (30s, plus 5 ms each).
+  - One call's changes must fit a gRPC message, about 20,000 refs. The limit was 100,000, but the message failed first.
+  - Tests: `TestImportHistory` (each level; not importing, not the importer, and cancelled midway; findings and live tokens; a later push as strict as before), `TestImportLimits`, and `TestMeasureImport`, run by hand.
 
 ### Since: asked for by Hagane's signed commits and conflict editor
 

@@ -125,6 +125,8 @@ type Config struct {
 	RulesVersion string
 	// RescanInterval is how often the secret-scan queue is worked; 0 means 30s.
 	RescanInterval time.Duration
+	// ImportScanTimeout bounds the scan of one import's history; 0 means 12h.
+	ImportScanTimeout time.Duration
 	// MaintenanceEvery is how often each replica gets its cruft repack and prune (design
 	// §8.1); 0 means weekly. MaintenanceTimeout bounds one run and is the lease that keeps a
 	// repo's other replicas waiting; 0 means 2h.
@@ -223,6 +225,9 @@ func New(cfg Config) *Reconciler {
 	if cfg.HealTimeout <= 0 {
 		cfg.HealTimeout = time.Hour
 	}
+	if cfg.ImportScanTimeout <= 0 {
+		cfg.ImportScanTimeout = 12 * time.Hour
+	}
 	f := cfg.Registerer
 	m := metrics{
 		runs: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_reconciler_loop_runs_total",
@@ -312,11 +317,8 @@ func (r *Reconciler) Loops() []Loop {
 		{Name: "status", Interval: 15 * time.Second, Run: r.Status},
 		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
 	}
-	rescanEvery := r.cfg.RescanInterval
-	if rescanEvery <= 0 {
-		rescanEvery = 30 * time.Second
-	}
-	loops = append(loops, Loop{Name: "secret-rescan", Interval: rescanEvery, Run: r.Rescan},
+	loops = append(loops, Loop{Name: "secret-rescan", Interval: r.rescanInterval(), Run: r.Rescan},
+		Loop{Name: "import-scan", Interval: r.rescanInterval(), Run: r.ScanImports},
 		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain},
 		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools},
 		Loop{Name: "erasure", Interval: time.Minute, Run: r.Erasures},

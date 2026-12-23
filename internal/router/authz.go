@@ -125,6 +125,37 @@ func (r *Router) providerRecheck(ctx context.Context, repo Repo, p *auth.Princip
 	return true, nil
 }
 
+// importAllowed asks the provider, afresh, whether p may land an import in repo now. Without a
+// provider nobody may: only a forge can say that a repo is being imported.
+func (r *Router) importAllowed(ctx context.Context, repo Repo, p *auth.Principal) (bool, error) {
+	if r.cfg.Provider == nil || p == nil || (p.OrgLimit != 0 && p.OrgLimit != repo.Org) {
+		return false, nil
+	}
+	d, err := r.cfg.Provider.Fresh(ctx, providerRequest(repo, p, authzprovider.Import, ""))
+	if err != nil {
+		return false, errors.Join(ErrAuthzUnavailable, err)
+	}
+	return d.Allow, nil
+}
+
+// importAdmit is providerAdmit for an import: the provider's one answer covers every ref, and
+// only the credential's own ref patterns narrow it.
+func (r *Router) importAdmit(ctx context.Context, repo Repo, p *auth.Principal, cmds []*command) ([]*command, error) {
+	ok, err := r.importAllowed(ctx, repo, p)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cmds {
+		switch {
+		case !ok:
+			c.Result = msgForbidden
+		case len(p.Scope.RefPatterns) > 0 && !auth.MatchAnyRef(p.Scope.RefPatterns, c.Name):
+			c.Result = msgRefScope
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" }), nil
+}
+
 // reservedRefs are the namespaces only the forge writes (M5.M1): pull request heads and
 // merges, and merge-queue candidates.
 var reservedRefs = []string{"refs/pull/", "refs/merge-queue/"}

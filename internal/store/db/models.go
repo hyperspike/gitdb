@@ -399,4 +399,5 @@ type Txn struct {
 	PromotedNodes    []string
 	StartedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	OpenFor          pgtype.Interval
 }

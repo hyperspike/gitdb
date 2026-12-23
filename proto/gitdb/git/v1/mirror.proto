@@ -4,6 +4,8 @@ package gitdb.git.v1;
 
 import "gitdb/git/v1/common.proto";
 import "gitdb/git/v1/write.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
 
 // MirrorService fetches from and pushes to git servers outside gitdb (M6.X1): pull and push
 // mirrors, and imports from other forges. The node that runs the transfer dials out only
@@ -18,6 +20,9 @@ service MirrorService {
   // PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
   // Needs admin: it sends the repository's contents outside.
   rpc PushMirror(PushMirrorRequest) returns (PushMirrorResponse);
+  // GetImportScan reports the secret scan of what FetchMirror imported with import_history.
+  // The authorization provider must allow OP_IMPORT.
+  rpc GetImportScan(GetImportScanRequest) returns (GetImportScanResponse);
 }
 
 // MirrorRemote is where to fetch from or push to.
@@ -56,6 +61,53 @@ message FetchMirrorRequest {
   repeated string refspecs = 3;
   // prune deletes local refs a refspec's local side matches that the remote no longer has.
   bool prune = 4;
+  // import_history lands a repository's existing history, which can't be fixed by whoever
+  // brings it, instead of mirroring one. Needs an authorization provider that allows
+  // OP_IMPORT, besides write. It differs from a mirror's fetch in this:
+  //   - The secret scan never refuses it, at any protection level. It runs afterwards, on
+  //     everything the fetch brought, and records what it finds; see GetImportScan.
+  //   - OP_IMPORT stands for every ref, so refs/pull/ and protected branches may be written.
+  //   - mirror_max_input_size bounds it, not max_pack_input_size.
+  // PolicyHook still runs.
+  bool import_history = 5;
+  // timeout bounds the fetch, up to the node's mirror_max_timeout; unset is its
+  // mirror_timeout. Set it for a large import, so that its transaction is kept as long.
+  google.protobuf.Duration timeout = 6;
+}
+
+message GetImportScanRequest {
+  Repository repository = 1;
+}
+
+// GetImportScanResponse covers every import_history fetch into the repository so far.
+message GetImportScanResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // STATE_NONE: nothing imported needed a scan.
+    STATE_NONE = 1;
+    // STATE_PENDING: a scan is waiting, running or being retried.
+    STATE_PENDING = 2;
+    STATE_DONE = 3;
+  }
+  State state = 1;
+  // attempts, last_error and next_attempt are the pending scan's that failed most often.
+  int32 attempts = 2;
+  string last_error = 3;
+  google.protobuf.Timestamp next_attempt = 4;
+  // findings counts what the scans found, all of it.
+  int64 findings = 5;
+  // live_tokens counts the gitdb credentials found in the repository, by any scan, that are
+  // still valid. An import isn't safe to open to readers until it is 0: revoke them.
+  int64 live_tokens = 6;
+  // rules counts the findings by rule, most first.
+  repeated ImportScanRule rules = 7;
+}
+
+message ImportScanRule {
+  string rule_id = 1;
+  // category is credential, generic, pii, export_marker or gitdb_token.
+  string category = 2;
+  int64 findings = 3;
 }
 
 message FetchMirrorResponse {

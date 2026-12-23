@@ -6,7 +6,31 @@
 
 - **FetchMirror** is an API write. A current replica fetches into a scratch repo that borrows the replica's objects. It answers with the ref changes and the objects they need. The router then lands those through the push path, as an atomic push with `via=api`. Ref rules, the force-push check, the secret scan and PolicyHook all apply, and the write is replicated like any push. A refspec without `+` doesn't move a ref that wouldn't fast-forward; the ref is listed as rejected instead. `prune` deletes local refs the remote no longer has. It needs write on the repo.
 - **PushMirror** pushes a current replica's refs from a scratch repo. Nothing in gitdb changes. It needs admin on the repo, since it sends the repo's contents out.
-- The two refuse rather than queue past `mirror_concurrency` (4) on a node (`RESOURCE_EXHAUSTED`). This admission is separate from the reads', so an import can't starve fetches. `mirror_timeout` (1h) bounds one transfer. `mirror_concurrency: 0` turns mirrors off on that node (`UNIMPLEMENTED`).
+- The two refuse rather than queue past `mirror_concurrency` (4) on a node (`RESOURCE_EXHAUSTED`). This admission is separate from the reads', so an import can't starve fetches. `mirror_timeout` (1h) bounds one transfer; a fetch may ask for longer with `timeout`, up to `mirror_max_timeout` (12h). `mirror_concurrency: 0` turns mirrors off on that node (`UNIMPLEMENTED`).
+
+## Imports
+
+`FetchMirror` with `import_history` brings in a repo's existing history from another forge. Whoever brings it can't fix what is already in it, so it differs from a mirror's fetch:
+
+- **Who may.** The authorization provider must allow `OP_IMPORT` for the caller, besides write. It is always asked afresh, when the fetch starts and again as it commits, so cancelling an import stops one under way. Without a provider nobody may import. A provider should allow it only to the forge's own service, and only while the repo is being imported. Its one answer covers every ref, `refs/pull/` and protected branches included; a credential's own ref patterns still apply.
+- **Secrets** are recorded, not refused, at every protection level. The scan runs after the commit, in the reconciler's `import-scan` loop, over everything the fetch brought. Findings are stored as `bypassed` with the reason `imported`. A gitdb token that still works is stored as `open`, and is revoked if the repo is `public_read`.
+- **`GetImportScan`** tells the forge how the scan went: its state, what it found by rule, and `live_tokens`. The forge should not open the repo to readers until the state is `DONE` (or `NONE`) and `live_tokens` is 0. `gitdb secret-finding list` has the findings themselves. A scan that fails is retried with a growing delay; `last_error` says why.
+- **Size.** `mirror_max_input_size` (20 GiB) bounds the pack instead of `max_pack_input_size`, and also what the remote may send, so a hostile remote can't fill the disk. Set the same value on every node.
+- **PolicyHook** still runs, and can refuse the import.
+
+An import of about 20,000 refs is the most one call can carry (`FAILED_PRECONDITION` past that). Split a larger one by refspec, for example `refs/pull/1*:refs/pull/1*`.
+
+**What one costs.** Measured with three replicas on one laptop, over loopback, with packs of random data (`TestMeasureImport`):
+
+| Pack | Time | Disk at peak, on the node that fetches | On the other replicas |
+|---|---|---|---|
+| 1 GiB | 19 s | 2 GiB | 1 GiB |
+| 3 GiB | 60 s | 6 GiB | 3 GiB |
+| 6 GiB | 128 s | 12 GiB | 6 GiB |
+
+Both grow in step with the pack, so 10 GiB is about 3.5 minutes and 20 GiB of disk on the fetching node, plus however long the remote takes to send it. Refs cost about 4 ms each: 19,000 took 83 s. The scan comes on top, at roughly 10 MB of text a second for each import.
+
+Keep twice `mirror_max_input_size` free on every node for each import you expect at once (`mirror_concurrency` bounds them), or lower it.
 
 ## Egress policy
 

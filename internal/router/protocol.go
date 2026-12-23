@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/hyperspike/gitdb/internal/pktline"
 	"github.com/hyperspike/gitdb/internal/transport"
@@ -78,6 +79,11 @@ type pushRequest struct {
 	IdempotencyKey string
 	// PullRequest is the forge pull request an API write merges (M6.H1).
 	PullRequest *transport.PullRequest
+	// Import is FetchMirror's import_history: the provider's OP_IMPORT stands for every ref,
+	// and the secret scan is the rescan's. OpenFor is how much longer than txn_ttl the
+	// transaction may take, for a mirror fetch given a long timeout.
+	Import  bool
+	OpenFor time.Duration
 }
 
 var errProtocol = errors.New("protocol error")

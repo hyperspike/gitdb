@@ -557,7 +557,10 @@ type RunHooksRequest struct {
 	CredentialId int64 `protobuf:"varint,13,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
 	DeployKey    bool  `protobuf:"varint,14,opt,name=deploy_key,json=deployKey,proto3" json:"deploy_key,omitempty"`
 	// The forge pull request an API write merges (M6.H1); unset otherwise.
-	PullRequest   *PullRequestMerge `protobuf:"bytes,15,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	PullRequest *PullRequestMerge `protobuf:"bytes,15,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	// An import (FetchMirrorRequest.import_history): don't scan for secrets now, report the scan
+	// as skipped ("import"), and the reconciler scans what was committed.
+	ImportHistory bool `protobuf:"varint,16,opt,name=import_history,json=importHistory,proto3" json:"import_history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -695,6 +698,13 @@ func (x *RunHooksRequest) GetPullRequest() *PullRequestMerge {
 		return x.PullRequest
 	}
 	return nil
+}
+
+func (x *RunHooksRequest) GetImportHistory() bool {
+	if x != nil {
+		return x.ImportHistory
+	}
+	return false
 }
 
 // PullRequestMerge mirrors gitdb.git.v1.PullRequestMerge.
@@ -2175,7 +2185,7 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\x11target_generation\x18\x02 \x01(\x03R\x10targetGeneration\x12!\n" +
 	"\fsibling_hint\x18\x03 \x01(\tR\vsiblingHint\"=\n" +
 	"\fHealResponse\x12-\n" +
-	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\xb2\x04\n" +
+	"\x12applied_generation\x18\x01 \x01(\x03R\x11appliedGeneration\"\xd9\x04\n" +
 	"\x0fRunHooksRequest\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x12\n" +
 	"\x04txid\x18\x02 \x01(\fR\x04txid\x125\n" +
@@ -2197,7 +2207,8 @@ const file_gitdb_node_v1_control_proto_rawDesc = "" +
 	"\rcredential_id\x18\r \x01(\x03R\fcredentialId\x12\x1d\n" +
 	"\n" +
 	"deploy_key\x18\x0e \x01(\bR\tdeployKey\x12B\n" +
-	"\fpull_request\x18\x0f \x01(\v2\x1f.gitdb.node.v1.PullRequestMergeR\vpullRequest\"\x8e\x01\n" +
+	"\fpull_request\x18\x0f \x01(\v2\x1f.gitdb.node.v1.PullRequestMergeR\vpullRequest\x12%\n" +
+	"\x0eimport_history\x18\x10 \x01(\bR\rimportHistory\"\x8e\x01\n" +
 	"\x10PullRequestMerge\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x19\n" +
 	"\bhead_oid\x18\x02 \x01(\tR\aheadOid\x12\x19\n" +

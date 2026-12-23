@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	gitv1 "github.com/hyperspike/gitdb/api/gen/gitdb/git/v1"
 	"github.com/hyperspike/gitdb/internal/auth"
@@ -21,6 +22,60 @@ type mirrorServer struct {
 }
 
 const mirrorPrefix = "/gitdb.git.v1.MirrorService/"
+
+// maxMirrorTimeout caps FetchMirrorRequest.timeout: txns.open_for's limit (0042). A node's
+// mirror_max_timeout is usually lower.
+const maxMirrorTimeout = 24 * time.Hour
+
+// importOpen is importAllowed as an API status.
+func (r *Router) importOpen(ctx context.Context, repo Repo, p *auth.Principal) error {
+	ok, err := r.importAllowed(ctx, repo, p)
+	switch {
+	case err != nil:
+		r.cfg.Log.WarnContext(ctx, "api: authorize import", "err", err)
+		return status.Error(codes.Unavailable, "authorization is unavailable; retry")
+	case !ok:
+		return status.Error(codes.PermissionDenied, "the authorization provider doesn't allow an import into this repository")
+	}
+	return nil
+}
+
+// GetImportScan implements gitv1.MirrorServiceServer.
+func (s mirrorServer) GetImportScan(ctx context.Context, req *gitv1.GetImportScanRequest) (resp *gitv1.GetImportScanResponse, err error) {
+	start := time.Now()
+	defer func() { s.r.observeAPI(ctx, mirrorPrefix+"GetImportScan", start, err, "") }()
+	ctx, p, err := s.r.apiAuthenticate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, status.Error(codes.Unauthenticated, "credentials required")
+	}
+	ctx, repo, err := s.r.apiRepo(ctx, p, req.GetRepository(), auth.Write)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.r.importOpen(ctx, repo, p); err != nil {
+		return nil, err
+	}
+	sc, err := s.r.cfg.Store.ImportScan(ctx, repo)
+	if err != nil {
+		return nil, s.r.apiInternal(ctx, "import scan", err)
+	}
+	resp = &gitv1.GetImportScanResponse{State: gitv1.GetImportScanResponse_STATE_DONE, LiveTokens: sc.LiveTokens}
+	switch {
+	case sc.Jobs == 0:
+		resp.State = gitv1.GetImportScanResponse_STATE_NONE
+	case sc.Pending > 0:
+		resp.State, resp.Attempts, resp.LastError = gitv1.GetImportScanResponse_STATE_PENDING, sc.Attempts, sc.LastError
+		resp.NextAttempt = timestamppb.New(sc.NextAttempt)
+	}
+	for _, x := range sc.Rules {
+		resp.Rules = append(resp.Rules, &gitv1.ImportScanRule{RuleId: x.Rule, Category: x.Category, Findings: x.Findings})
+		resp.Findings += x.Findings
+	}
+	return resp, nil
+}
 
 // FetchMirror implements gitv1.MirrorServiceServer.
 func (s mirrorServer) FetchMirror(ctx context.Context, req *gitv1.FetchMirrorRequest) (*gitv1.FetchMirrorResponse, error) {

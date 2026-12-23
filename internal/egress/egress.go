@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -115,6 +116,7 @@ type Dialer struct {
 	Policy   Policy
 	Resolver *net.Resolver
 	Timeout  time.Duration
+	Quota    *Quota // nil: no bound on what is received
 }
 
 // DialContext dials addr ("host:port") over tcp.
@@ -151,6 +153,9 @@ func (d Dialer) DialContext(ctx context.Context, addr string) (net.Conn, error) 
 		}
 		c, err := nd.DialContext(ctx, "tcp", netip.AddrPortFrom(a.Unmap(), uint16(port)).String()) // #nosec G115 -- port parsed above
 		if err == nil {
+			if d.Quota != nil {
+				c = &quotaConn{Conn: c, q: d.Quota}
+			}
 			return c, nil
 		}
 		refused = err
@@ -159,6 +164,32 @@ func (d Dialer) DialContext(ctx context.Context, addr string) (net.Conn, error) 
 		refused = fmt.Errorf("egress: %s has no addresses", host)
 	}
 	return nil, fmt.Errorf("egress: %s: %w", host, refused)
+}
+
+// Quota bounds the bytes received over a Dialer's connections, in all: a remote could
+// otherwise fill the node's disk before anyone looks at what it sent.
+type Quota struct {
+	Max int64
+	n   atomic.Int64
+}
+
+// ErrQuota ends a read past the Quota.
+var ErrQuota = errors.New("egress: the remote sent too much")
+
+// Exceeded says whether a read was refused.
+func (q *Quota) Exceeded() bool { return q.n.Load() > q.Max }
+
+type quotaConn struct {
+	net.Conn
+	q *Quota
+}
+
+func (c *quotaConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if c.q.n.Add(int64(n)) > c.q.Max {
+		return 0, ErrQuota
+	}
+	return n, err
 }
 
 // Proxy is an HTTP proxy on the loopback for one caller: git's http.proxy. It takes CONNECT

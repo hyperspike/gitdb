@@ -236,11 +236,15 @@ func (c *Client) RunMaintenance(ctx context.Context, repo transport.RepoID, task
 	return c.wrap("run maintenance", err)
 }
 
+// maxScanResult bounds a rescan's findings, some 300 bytes each: gRPC's default of 4 MiB is
+// about 14,000, which an old repo's history can pass, and its scan would then never finish.
+const maxScanResult = 64 << 20
+
 // ScanRepo implements transport.NodeClient. Like maintenance it has no default deadline: a
 // baseline of a large repo takes as long as it takes.
 func (c *Client) ScanRepo(ctx context.Context, req transport.ScanRequest) (transport.ScanResult, error) {
 	r, err := c.ctrl.ScanRepo(ctx, &nodev1.ScanRepoRequest{RepoId: int64(req.Repo), Generation: int64(req.Generation),
-		Tips: req.Tips, Exclude: req.Exclude, Full: req.Full})
+		Tips: req.Tips, Exclude: req.Exclude, Full: req.Full}, grpc.MaxCallRecvMsgSize(maxScanResult))
 	if err != nil {
 		return transport.ScanResult{}, c.wrap("scan repo", err)
 	}

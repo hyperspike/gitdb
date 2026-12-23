@@ -27,6 +27,9 @@ var Defaults = map[string]string{
 	"maint_workers_per_disk":     "2",
 	"maint_pack_threads":         "1",
 	"max_pack_input_size":        "2 GiB",
+	"mirror_max_input_size":      "20 GiB",
+	"mirror_timeout":             "1h",
+	"mirror_max_timeout":         "12h",
 	"bulk_chunk_size":            "1 MiB",
 	"tee_replica_buffer":         "8 MiB",
 	"tee_drop_after":             "5s",
@@ -243,7 +246,9 @@ type Node struct {
 	// Mirrors (M6.X1): admission, time bound, where they may dial (on the resolved address),
 	// and where their credentials are read from.
 	MirrorConcurrency      int      `key:"mirror_concurrency" default:"4" help:"mirror fetches and pushes running at once on this node; 0 turns mirrors off"`
-	MirrorTimeout          Duration `key:"mirror_timeout" default:"1h" help:"bound on one mirror fetch or push"`
+	MirrorTimeout          Duration `key:"mirror_timeout" design:"mirror_timeout" help:"bound on one mirror fetch or push"`
+	MirrorMaxTimeout       Duration `key:"mirror_max_timeout" design:"mirror_max_timeout" help:"the longest a caller may ask one mirror fetch to take"`
+	MirrorMaxInputSize     Size     `key:"mirror_max_input_size" design:"mirror_max_input_size" help:"bound on one import's pack, in place of max_pack_input_size"`
 	MirrorAllow            string   `key:"mirror_allow" help:"comma-separated CIDRs mirrors may reach although they're private, loopback or link-local"`
 	MirrorDeny             string   `key:"mirror_deny" help:"comma-separated CIDRs mirrors may never reach; wins over mirror_allow"`
 	MirrorAllowHTTP        bool     `key:"mirror_allow_http" help:"let mirrors use plain http:// (port 80, or mirror_ports)"`

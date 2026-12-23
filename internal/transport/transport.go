@@ -36,6 +36,7 @@ type PrepareHeader struct {
 	Commands     []Command
 	ObjectFormat string // "sha1" or "sha256"
 	MaxInputSize int64
+	Import       bool // an import: mirror_max_input_size bounds the pack
 }
 
 // Prepared is a node's PREPARED reply: the hash and size of the bytes it received.
@@ -72,6 +73,7 @@ type HookRequest struct {
 	CredentialID    int64    // the pusher's credential, 0 when none
 	DeployKey       bool     // that credential is an SSH key scoped to repos
 	PullRequest     *PullRequest
+	Import          bool // an import: leave the secret scan to the rescan
 }
 
 // PullRequest is the forge pull request an API write merges (M6.H1), as the forge checked
@@ -83,12 +85,15 @@ type PullRequest struct {
 	HeadRepositoryID int64  `json:"head_repository_id,omitempty"`
 }
 
+// SkipImport is HookResult.SkipReason for an import: its scan is the reconciler's.
+const SkipImport = "import"
+
 // HookResult is the hook runner's verdict. No rejections means every command passed.
 type HookResult struct {
 	Rejections  []HookRejection
 	Findings    []SecretFinding
 	ScanSkipped bool
-	SkipReason  string // max_paths, max_lines or budget
+	SkipReason  string // max_paths, max_lines, budget or import
 }
 
 // HookRejection rejects one ref, or the whole push when Ref is empty.

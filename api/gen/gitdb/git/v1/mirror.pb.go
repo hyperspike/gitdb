@@ -9,6 +9,8 @@ package gitv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -20,6 +22,60 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+type GetImportScanResponse_State int32
+
+const (
+	GetImportScanResponse_STATE_UNSPECIFIED GetImportScanResponse_State = 0
+	// STATE_NONE: nothing imported needed a scan.
+	GetImportScanResponse_STATE_NONE GetImportScanResponse_State = 1
+	// STATE_PENDING: a scan is waiting, running or being retried.
+	GetImportScanResponse_STATE_PENDING GetImportScanResponse_State = 2
+	GetImportScanResponse_STATE_DONE    GetImportScanResponse_State = 3
+)
+
+// Enum value maps for GetImportScanResponse_State.
+var (
+	GetImportScanResponse_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_NONE",
+		2: "STATE_PENDING",
+		3: "STATE_DONE",
+	}
+	GetImportScanResponse_State_value = map[string]int32{
+		"STATE_UNSPECIFIED": 0,
+		"STATE_NONE":        1,
+		"STATE_PENDING":     2,
+		"STATE_DONE":        3,
+	}
+)
+
+func (x GetImportScanResponse_State) Enum() *GetImportScanResponse_State {
+	p := new(GetImportScanResponse_State)
+	*p = x
+	return p
+}
+
+func (x GetImportScanResponse_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (GetImportScanResponse_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_gitdb_git_v1_mirror_proto_enumTypes[0].Descriptor()
+}
+
+func (GetImportScanResponse_State) Type() protoreflect.EnumType {
+	return &file_gitdb_git_v1_mirror_proto_enumTypes[0]
+}
+
+func (x GetImportScanResponse_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use GetImportScanResponse_State.Descriptor instead.
+func (GetImportScanResponse_State) EnumDescriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{4, 0}
+}
 
 type MirrorRefStatus_Status int32
 
@@ -66,11 +122,11 @@ func (x MirrorRefStatus_Status) String() string {
 }
 
 func (MirrorRefStatus_Status) Descriptor() protoreflect.EnumDescriptor {
-	return file_gitdb_git_v1_mirror_proto_enumTypes[0].Descriptor()
+	return file_gitdb_git_v1_mirror_proto_enumTypes[1].Descriptor()
 }
 
 func (MirrorRefStatus_Status) Type() protoreflect.EnumType {
-	return &file_gitdb_git_v1_mirror_proto_enumTypes[0]
+	return &file_gitdb_git_v1_mirror_proto_enumTypes[1]
 }
 
 func (x MirrorRefStatus_Status) Number() protoreflect.EnumNumber {
@@ -79,7 +135,7 @@ func (x MirrorRefStatus_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MirrorRefStatus_Status.Descriptor instead.
 func (MirrorRefStatus_Status) EnumDescriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{6, 0}
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{9, 0}
 }
 
 // MirrorRemote is where to fetch from or push to.
@@ -219,7 +275,19 @@ type FetchMirrorRequest struct {
 	// "+refs/heads/*:refs/heads/*" and "+refs/tags/*:refs/tags/*". At most 32.
 	Refspecs []string `protobuf:"bytes,3,rep,name=refspecs,proto3" json:"refspecs,omitempty"`
 	// prune deletes local refs a refspec's local side matches that the remote no longer has.
-	Prune         bool `protobuf:"varint,4,opt,name=prune,proto3" json:"prune,omitempty"`
+	Prune bool `protobuf:"varint,4,opt,name=prune,proto3" json:"prune,omitempty"`
+	// import_history lands a repository's existing history, which can't be fixed by whoever
+	// brings it, instead of mirroring one. Needs an authorization provider that allows
+	// OP_IMPORT, besides write. It differs from a mirror's fetch in this:
+	//   - The secret scan never refuses it, at any protection level. It runs afterwards, on
+	//     everything the fetch brought, and records what it finds; see GetImportScan.
+	//   - OP_IMPORT stands for every ref, so refs/pull/ and protected branches may be written.
+	//   - mirror_max_input_size bounds it, not max_pack_input_size.
+	// PolicyHook still runs.
+	ImportHistory bool `protobuf:"varint,5,opt,name=import_history,json=importHistory,proto3" json:"import_history,omitempty"`
+	// timeout bounds the fetch, up to the node's mirror_max_timeout; unset is its
+	// mirror_timeout. Set it for a large import, so that its transaction is kept as long.
+	Timeout       *durationpb.Duration `protobuf:"bytes,6,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -282,6 +350,223 @@ func (x *FetchMirrorRequest) GetPrune() bool {
 	return false
 }
 
+func (x *FetchMirrorRequest) GetImportHistory() bool {
+	if x != nil {
+		return x.ImportHistory
+	}
+	return false
+}
+
+func (x *FetchMirrorRequest) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.Timeout
+	}
+	return nil
+}
+
+type GetImportScanRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repository    *Repository            `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetImportScanRequest) Reset() {
+	*x = GetImportScanRequest{}
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetImportScanRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetImportScanRequest) ProtoMessage() {}
+
+func (x *GetImportScanRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetImportScanRequest.ProtoReflect.Descriptor instead.
+func (*GetImportScanRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetImportScanRequest) GetRepository() *Repository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+// GetImportScanResponse covers every import_history fetch into the repository so far.
+type GetImportScanResponse struct {
+	state protoimpl.MessageState      `protogen:"open.v1"`
+	State GetImportScanResponse_State `protobuf:"varint,1,opt,name=state,proto3,enum=gitdb.git.v1.GetImportScanResponse_State" json:"state,omitempty"`
+	// attempts, last_error and next_attempt are the pending scan's that failed most often.
+	Attempts    int32                  `protobuf:"varint,2,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	LastError   string                 `protobuf:"bytes,3,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	NextAttempt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next_attempt,json=nextAttempt,proto3" json:"next_attempt,omitempty"`
+	// findings counts what the scans found, all of it.
+	Findings int64 `protobuf:"varint,5,opt,name=findings,proto3" json:"findings,omitempty"`
+	// live_tokens counts the gitdb credentials found in the repository, by any scan, that are
+	// still valid. An import isn't safe to open to readers until it is 0: revoke them.
+	LiveTokens int64 `protobuf:"varint,6,opt,name=live_tokens,json=liveTokens,proto3" json:"live_tokens,omitempty"`
+	// rules counts the findings by rule, most first.
+	Rules         []*ImportScanRule `protobuf:"bytes,7,rep,name=rules,proto3" json:"rules,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetImportScanResponse) Reset() {
+	*x = GetImportScanResponse{}
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetImportScanResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetImportScanResponse) ProtoMessage() {}
+
+func (x *GetImportScanResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetImportScanResponse.ProtoReflect.Descriptor instead.
+func (*GetImportScanResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GetImportScanResponse) GetState() GetImportScanResponse_State {
+	if x != nil {
+		return x.State
+	}
+	return GetImportScanResponse_STATE_UNSPECIFIED
+}
+
+func (x *GetImportScanResponse) GetAttempts() int32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *GetImportScanResponse) GetLastError() string {
+	if x != nil {
+		return x.LastError
+	}
+	return ""
+}
+
+func (x *GetImportScanResponse) GetNextAttempt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NextAttempt
+	}
+	return nil
+}
+
+func (x *GetImportScanResponse) GetFindings() int64 {
+	if x != nil {
+		return x.Findings
+	}
+	return 0
+}
+
+func (x *GetImportScanResponse) GetLiveTokens() int64 {
+	if x != nil {
+		return x.LiveTokens
+	}
+	return 0
+}
+
+func (x *GetImportScanResponse) GetRules() []*ImportScanRule {
+	if x != nil {
+		return x.Rules
+	}
+	return nil
+}
+
+type ImportScanRule struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	RuleId string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
+	// category is credential, generic, pii, export_marker or gitdb_token.
+	Category      string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
+	Findings      int64  `protobuf:"varint,3,opt,name=findings,proto3" json:"findings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImportScanRule) Reset() {
+	*x = ImportScanRule{}
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImportScanRule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImportScanRule) ProtoMessage() {}
+
+func (x *ImportScanRule) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImportScanRule.ProtoReflect.Descriptor instead.
+func (*ImportScanRule) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ImportScanRule) GetRuleId() string {
+	if x != nil {
+		return x.RuleId
+	}
+	return ""
+}
+
+func (x *ImportScanRule) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *ImportScanRule) GetFindings() int64 {
+	if x != nil {
+		return x.Findings
+	}
+	return 0
+}
+
 type FetchMirrorResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Header *WriteResponseHeader   `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
@@ -295,7 +580,7 @@ type FetchMirrorResponse struct {
 
 func (x *FetchMirrorResponse) Reset() {
 	*x = FetchMirrorResponse{}
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[3]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -307,7 +592,7 @@ func (x *FetchMirrorResponse) String() string {
 func (*FetchMirrorResponse) ProtoMessage() {}
 
 func (x *FetchMirrorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[3]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -320,7 +605,7 @@ func (x *FetchMirrorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchMirrorResponse.ProtoReflect.Descriptor instead.
 func (*FetchMirrorResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{3}
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *FetchMirrorResponse) GetHeader() *WriteResponseHeader {
@@ -359,7 +644,7 @@ type PushMirrorRequest struct {
 
 func (x *PushMirrorRequest) Reset() {
 	*x = PushMirrorRequest{}
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[4]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +656,7 @@ func (x *PushMirrorRequest) String() string {
 func (*PushMirrorRequest) ProtoMessage() {}
 
 func (x *PushMirrorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[4]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +669,7 @@ func (x *PushMirrorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushMirrorRequest.ProtoReflect.Descriptor instead.
 func (*PushMirrorRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{4}
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PushMirrorRequest) GetRepository() *Repository {
@@ -428,7 +713,7 @@ type PushMirrorResponse struct {
 
 func (x *PushMirrorResponse) Reset() {
 	*x = PushMirrorResponse{}
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[5]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -440,7 +725,7 @@ func (x *PushMirrorResponse) String() string {
 func (*PushMirrorResponse) ProtoMessage() {}
 
 func (x *PushMirrorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[5]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -453,7 +738,7 @@ func (x *PushMirrorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushMirrorResponse.ProtoReflect.Descriptor instead.
 func (*PushMirrorResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{5}
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PushMirrorResponse) GetGeneration() int64 {
@@ -483,7 +768,7 @@ type MirrorRefStatus struct {
 
 func (x *MirrorRefStatus) Reset() {
 	*x = MirrorRefStatus{}
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[6]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -495,7 +780,7 @@ func (x *MirrorRefStatus) String() string {
 func (*MirrorRefStatus) ProtoMessage() {}
 
 func (x *MirrorRefStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[6]
+	mi := &file_gitdb_git_v1_mirror_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -508,7 +793,7 @@ func (x *MirrorRefStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorRefStatus.ProtoReflect.Descriptor instead.
 func (*MirrorRefStatus) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{6}
+	return file_gitdb_git_v1_mirror_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *MirrorRefStatus) GetName() string {
@@ -536,7 +821,7 @@ var File_gitdb_git_v1_mirror_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_mirror_proto_rawDesc = "" +
 	"\n" +
-	"\x19gitdb/git/v1/mirror.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x18gitdb/git/v1/write.proto\"\x81\x01\n" +
+	"\x19gitdb/git/v1/mirror.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x18gitdb/git/v1/write.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x81\x01\n" +
 	"\fMirrorRemote\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12>\n" +
 	"\n" +
@@ -547,12 +832,39 @@ const file_gitdb_git_v1_mirror_proto_rawDesc = "" +
 	"\x10MirrorCredential\x12\x1d\n" +
 	"\n" +
 	"secret_ref\x18\x01 \x01(\tR\tsecretRef\x12\x1a\n" +
-	"\busername\x18\x02 \x01(\tR\busername\"\xad\x01\n" +
+	"\busername\x18\x02 \x01(\tR\busername\"\x89\x02\n" +
 	"\x12FetchMirrorRequest\x121\n" +
 	"\x06header\x18\x01 \x01(\v2\x19.gitdb.git.v1.WriteHeaderR\x06header\x122\n" +
 	"\x06remote\x18\x02 \x01(\v2\x1a.gitdb.git.v1.MirrorRemoteR\x06remote\x12\x1a\n" +
 	"\brefspecs\x18\x03 \x03(\tR\brefspecs\x12\x14\n" +
-	"\x05prune\x18\x04 \x01(\bR\x05prune\"\xbe\x01\n" +
+	"\x05prune\x18\x04 \x01(\bR\x05prune\x12%\n" +
+	"\x0eimport_history\x18\x05 \x01(\bR\rimportHistory\x123\n" +
+	"\atimeout\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"P\n" +
+	"\x14GetImportScanRequest\x128\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x18.gitdb.git.v1.RepositoryR\n" +
+	"repository\"\x96\x03\n" +
+	"\x15GetImportScanResponse\x12?\n" +
+	"\x05state\x18\x01 \x01(\x0e2).gitdb.git.v1.GetImportScanResponse.StateR\x05state\x12\x1a\n" +
+	"\battempts\x18\x02 \x01(\x05R\battempts\x12\x1d\n" +
+	"\n" +
+	"last_error\x18\x03 \x01(\tR\tlastError\x12=\n" +
+	"\fnext_attempt\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vnextAttempt\x12\x1a\n" +
+	"\bfindings\x18\x05 \x01(\x03R\bfindings\x12\x1f\n" +
+	"\vlive_tokens\x18\x06 \x01(\x03R\n" +
+	"liveTokens\x122\n" +
+	"\x05rules\x18\a \x03(\v2\x1c.gitdb.git.v1.ImportScanRuleR\x05rules\"Q\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"STATE_NONE\x10\x01\x12\x11\n" +
+	"\rSTATE_PENDING\x10\x02\x12\x0e\n" +
+	"\n" +
+	"STATE_DONE\x10\x03\"a\n" +
+	"\x0eImportScanRule\x12\x17\n" +
+	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1a\n" +
+	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x1a\n" +
+	"\bfindings\x18\x03 \x01(\x03R\bfindings\"\xbe\x01\n" +
 	"\x13FetchMirrorResponse\x129\n" +
 	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\x121\n" +
 	"\achanges\x18\x02 \x03(\v2\x17.gitdb.git.v1.RefChangeR\achanges\x129\n" +
@@ -580,11 +892,12 @@ const file_gitdb_git_v1_mirror_proto_rawDesc = "" +
 	"\x0eSTATUS_CREATED\x10\x03\x12\x12\n" +
 	"\x0eSTATUS_DELETED\x10\x04\x12\x15\n" +
 	"\x11STATUS_UP_TO_DATE\x10\x05\x12\x13\n" +
-	"\x0fSTATUS_REJECTED\x10\x062\xb4\x01\n" +
+	"\x0fSTATUS_REJECTED\x10\x062\x8e\x02\n" +
 	"\rMirrorService\x12R\n" +
 	"\vFetchMirror\x12 .gitdb.git.v1.FetchMirrorRequest\x1a!.gitdb.git.v1.FetchMirrorResponse\x12O\n" +
 	"\n" +
-	"PushMirror\x12\x1f.gitdb.git.v1.PushMirrorRequest\x1a .gitdb.git.v1.PushMirrorResponseB\xa9\x01\n" +
+	"PushMirror\x12\x1f.gitdb.git.v1.PushMirrorRequest\x1a .gitdb.git.v1.PushMirrorResponse\x12X\n" +
+	"\rGetImportScan\x12\".gitdb.git.v1.GetImportScanRequest\x1a#.gitdb.git.v1.GetImportScanResponseB\xa9\x01\n" +
 	"\x10com.gitdb.git.v1B\vMirrorProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
 var (
@@ -599,42 +912,55 @@ func file_gitdb_git_v1_mirror_proto_rawDescGZIP() []byte {
 	return file_gitdb_git_v1_mirror_proto_rawDescData
 }
 
-var file_gitdb_git_v1_mirror_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gitdb_git_v1_mirror_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_gitdb_git_v1_mirror_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_gitdb_git_v1_mirror_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_gitdb_git_v1_mirror_proto_goTypes = []any{
-	(MirrorRefStatus_Status)(0), // 0: gitdb.git.v1.MirrorRefStatus.Status
-	(*MirrorRemote)(nil),        // 1: gitdb.git.v1.MirrorRemote
-	(*MirrorCredential)(nil),    // 2: gitdb.git.v1.MirrorCredential
-	(*FetchMirrorRequest)(nil),  // 3: gitdb.git.v1.FetchMirrorRequest
-	(*FetchMirrorResponse)(nil), // 4: gitdb.git.v1.FetchMirrorResponse
-	(*PushMirrorRequest)(nil),   // 5: gitdb.git.v1.PushMirrorRequest
-	(*PushMirrorResponse)(nil),  // 6: gitdb.git.v1.PushMirrorResponse
-	(*MirrorRefStatus)(nil),     // 7: gitdb.git.v1.MirrorRefStatus
-	(*WriteHeader)(nil),         // 8: gitdb.git.v1.WriteHeader
-	(*WriteResponseHeader)(nil), // 9: gitdb.git.v1.WriteResponseHeader
-	(*RefChange)(nil),           // 10: gitdb.git.v1.RefChange
-	(*Repository)(nil),          // 11: gitdb.git.v1.Repository
+	(GetImportScanResponse_State)(0), // 0: gitdb.git.v1.GetImportScanResponse.State
+	(MirrorRefStatus_Status)(0),      // 1: gitdb.git.v1.MirrorRefStatus.Status
+	(*MirrorRemote)(nil),             // 2: gitdb.git.v1.MirrorRemote
+	(*MirrorCredential)(nil),         // 3: gitdb.git.v1.MirrorCredential
+	(*FetchMirrorRequest)(nil),       // 4: gitdb.git.v1.FetchMirrorRequest
+	(*GetImportScanRequest)(nil),     // 5: gitdb.git.v1.GetImportScanRequest
+	(*GetImportScanResponse)(nil),    // 6: gitdb.git.v1.GetImportScanResponse
+	(*ImportScanRule)(nil),           // 7: gitdb.git.v1.ImportScanRule
+	(*FetchMirrorResponse)(nil),      // 8: gitdb.git.v1.FetchMirrorResponse
+	(*PushMirrorRequest)(nil),        // 9: gitdb.git.v1.PushMirrorRequest
+	(*PushMirrorResponse)(nil),       // 10: gitdb.git.v1.PushMirrorResponse
+	(*MirrorRefStatus)(nil),          // 11: gitdb.git.v1.MirrorRefStatus
+	(*WriteHeader)(nil),              // 12: gitdb.git.v1.WriteHeader
+	(*durationpb.Duration)(nil),      // 13: google.protobuf.Duration
+	(*Repository)(nil),               // 14: gitdb.git.v1.Repository
+	(*timestamppb.Timestamp)(nil),    // 15: google.protobuf.Timestamp
+	(*WriteResponseHeader)(nil),      // 16: gitdb.git.v1.WriteResponseHeader
+	(*RefChange)(nil),                // 17: gitdb.git.v1.RefChange
 }
 var file_gitdb_git_v1_mirror_proto_depIdxs = []int32{
-	2,  // 0: gitdb.git.v1.MirrorRemote.credential:type_name -> gitdb.git.v1.MirrorCredential
-	8,  // 1: gitdb.git.v1.FetchMirrorRequest.header:type_name -> gitdb.git.v1.WriteHeader
-	1,  // 2: gitdb.git.v1.FetchMirrorRequest.remote:type_name -> gitdb.git.v1.MirrorRemote
-	9,  // 3: gitdb.git.v1.FetchMirrorResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
-	10, // 4: gitdb.git.v1.FetchMirrorResponse.changes:type_name -> gitdb.git.v1.RefChange
-	7,  // 5: gitdb.git.v1.FetchMirrorResponse.rejected:type_name -> gitdb.git.v1.MirrorRefStatus
-	11, // 6: gitdb.git.v1.PushMirrorRequest.repository:type_name -> gitdb.git.v1.Repository
-	1,  // 7: gitdb.git.v1.PushMirrorRequest.remote:type_name -> gitdb.git.v1.MirrorRemote
-	7,  // 8: gitdb.git.v1.PushMirrorResponse.updates:type_name -> gitdb.git.v1.MirrorRefStatus
-	0,  // 9: gitdb.git.v1.MirrorRefStatus.status:type_name -> gitdb.git.v1.MirrorRefStatus.Status
-	3,  // 10: gitdb.git.v1.MirrorService.FetchMirror:input_type -> gitdb.git.v1.FetchMirrorRequest
-	5,  // 11: gitdb.git.v1.MirrorService.PushMirror:input_type -> gitdb.git.v1.PushMirrorRequest
-	4,  // 12: gitdb.git.v1.MirrorService.FetchMirror:output_type -> gitdb.git.v1.FetchMirrorResponse
-	6,  // 13: gitdb.git.v1.MirrorService.PushMirror:output_type -> gitdb.git.v1.PushMirrorResponse
-	12, // [12:14] is the sub-list for method output_type
-	10, // [10:12] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	3,  // 0: gitdb.git.v1.MirrorRemote.credential:type_name -> gitdb.git.v1.MirrorCredential
+	12, // 1: gitdb.git.v1.FetchMirrorRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	2,  // 2: gitdb.git.v1.FetchMirrorRequest.remote:type_name -> gitdb.git.v1.MirrorRemote
+	13, // 3: gitdb.git.v1.FetchMirrorRequest.timeout:type_name -> google.protobuf.Duration
+	14, // 4: gitdb.git.v1.GetImportScanRequest.repository:type_name -> gitdb.git.v1.Repository
+	0,  // 5: gitdb.git.v1.GetImportScanResponse.state:type_name -> gitdb.git.v1.GetImportScanResponse.State
+	15, // 6: gitdb.git.v1.GetImportScanResponse.next_attempt:type_name -> google.protobuf.Timestamp
+	7,  // 7: gitdb.git.v1.GetImportScanResponse.rules:type_name -> gitdb.git.v1.ImportScanRule
+	16, // 8: gitdb.git.v1.FetchMirrorResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	17, // 9: gitdb.git.v1.FetchMirrorResponse.changes:type_name -> gitdb.git.v1.RefChange
+	11, // 10: gitdb.git.v1.FetchMirrorResponse.rejected:type_name -> gitdb.git.v1.MirrorRefStatus
+	14, // 11: gitdb.git.v1.PushMirrorRequest.repository:type_name -> gitdb.git.v1.Repository
+	2,  // 12: gitdb.git.v1.PushMirrorRequest.remote:type_name -> gitdb.git.v1.MirrorRemote
+	11, // 13: gitdb.git.v1.PushMirrorResponse.updates:type_name -> gitdb.git.v1.MirrorRefStatus
+	1,  // 14: gitdb.git.v1.MirrorRefStatus.status:type_name -> gitdb.git.v1.MirrorRefStatus.Status
+	4,  // 15: gitdb.git.v1.MirrorService.FetchMirror:input_type -> gitdb.git.v1.FetchMirrorRequest
+	9,  // 16: gitdb.git.v1.MirrorService.PushMirror:input_type -> gitdb.git.v1.PushMirrorRequest
+	5,  // 17: gitdb.git.v1.MirrorService.GetImportScan:input_type -> gitdb.git.v1.GetImportScanRequest
+	8,  // 18: gitdb.git.v1.MirrorService.FetchMirror:output_type -> gitdb.git.v1.FetchMirrorResponse
+	10, // 19: gitdb.git.v1.MirrorService.PushMirror:output_type -> gitdb.git.v1.PushMirrorResponse
+	6,  // 20: gitdb.git.v1.MirrorService.GetImportScan:output_type -> gitdb.git.v1.GetImportScanResponse
+	18, // [18:21] is the sub-list for method output_type
+	15, // [15:18] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_mirror_proto_init() }
@@ -649,8 +975,8 @@ func file_gitdb_git_v1_mirror_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_mirror_proto_rawDesc), len(file_gitdb_git_v1_mirror_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   7,
+			NumEnums:      2,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

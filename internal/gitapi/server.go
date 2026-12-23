@@ -94,9 +94,13 @@ type Config struct {
 	// they may dial; Secrets resolves credential references, only under SecretPrefix.
 	MirrorConcurrency int
 	MirrorTimeout     time.Duration
-	Egress            egress.Policy
-	Secrets           keys.Secrets
-	SecretPrefix      string
+	// MirrorMaxTimeout caps the timeout a fetch may ask for, and MirrorMaxInputSize what an
+	// import may receive (0: no limit).
+	MirrorMaxTimeout   time.Duration
+	MirrorMaxInputSize int64
+	Egress             egress.Policy
+	Secrets            keys.Secrets
+	SecretPrefix       string
 }
 
 // Server serves the read services of gitdb.git.v1.
@@ -207,14 +211,19 @@ func (r *repo) emptyTree() string {
 // begin admits a request and bounds its time. Call the returned func when done.
 // beginMirror admits a mirror transfer: its own limit, refused rather than queued, so an
 // import can't hold the reads' admission or wait out a caller's deadline in line.
-func (s *Server) beginMirror(ctx context.Context) (context.Context, func(), error) {
+func (s *Server) beginMirror(ctx context.Context, timeout time.Duration) (context.Context, func(), error) {
 	if s.cfg.MirrorConcurrency <= 0 {
 		return nil, nil, status.Error(codes.Unimplemented, "mirrors are off on this node (mirror_concurrency)")
 	}
 	if !s.mirrors.TryAcquire(1) {
 		return nil, nil, status.Error(codes.ResourceExhausted, "mirror admission: the node runs its most transfers; retry later")
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.cfg.MirrorTimeout)
+	if timeout <= 0 {
+		timeout = s.cfg.MirrorTimeout
+	} else if s.cfg.MirrorMaxTimeout > 0 {
+		timeout = min(timeout, max(s.cfg.MirrorMaxTimeout, s.cfg.MirrorTimeout))
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	return ctx, func() { cancel(); s.mirrors.Release(1) }, nil
 }
 

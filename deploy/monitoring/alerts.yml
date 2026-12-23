@@ -174,7 +174,8 @@ groups:
 
       - alert: GitDBReconcilerLoopStale
         # The slowest regular loops run hourly; a loop that hasn't succeeded in 3h is stuck.
-        expr: time() - max by (loop) (gitdb_reconciler_loop_last_success_timestamp_seconds) > 10800
+        # import-scan is left out: one import's history can take hours (GetImportScan reports it).
+        expr: time() - max by (loop) (gitdb_reconciler_loop_last_success_timestamp_seconds{loop!="import-scan"}) > 10800
         for: 10m
         labels: {severity: warning}
         annotations:

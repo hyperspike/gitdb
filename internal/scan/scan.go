@@ -5,6 +5,7 @@ package scan
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -54,6 +55,9 @@ type Limits struct {
 	MaxPaths int           // more new blobs than this skips the scan (secret_scan_max_paths)
 	MaxLines int           // more lines in total skips the scan (secret_scan_max_lines)
 	Budget   time.Duration // a longer scan is skipped (secret_scan_budget)
+	// Attribute bounds finding the commits hits came in with; 0 is 30s. Hits it doesn't get to
+	// keep no commit.
+	Attribute time.Duration
 }
 
 // Skip reasons.
@@ -201,7 +205,7 @@ func (s *Scanner) Scan(parent context.Context, src Source) (Result, error) {
 		}
 	}
 	// Attribution only for hits, on a fresh deadline: a scan over budget still names its hits.
-	actx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+	actx, cancel := context.WithTimeout(context.WithoutCancel(parent), cmp.Or(s.Limits.Attribute, 30*time.Second))
 	defer cancel()
 	commits := map[string]string{}
 	for i := range res.Findings {
@@ -209,6 +213,9 @@ func (s *Scanner) Scan(parent context.Context, src Source) (Result, error) {
 		c, ok := commits[f.BlobOID]
 		if !ok {
 			if c, err = src.Commit(actx, f.BlobOID); err != nil {
+				if actx.Err() != nil && parent.Err() == nil {
+					break
+				}
 				return res, err
 			}
 			commits[f.BlobOID] = c

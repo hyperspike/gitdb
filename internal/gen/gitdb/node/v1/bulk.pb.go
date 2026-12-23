@@ -29,7 +29,9 @@ type PrepareHeader struct {
 	Commands     []*RefCommand `protobuf:"bytes,3,rep,name=commands,proto3" json:"commands,omitempty"`
 	ObjectFormat ObjectFormat  `protobuf:"varint,4,opt,name=object_format,json=objectFormat,proto3,enum=gitdb.node.v1.ObjectFormat" json:"object_format,omitempty"`
 	// index-pack --max-input-size.
-	MaxInputSize  int64 `protobuf:"varint,5,opt,name=max_input_size,json=maxInputSize,proto3" json:"max_input_size,omitempty"`
+	MaxInputSize int64 `protobuf:"varint,5,opt,name=max_input_size,json=maxInputSize,proto3" json:"max_input_size,omitempty"`
+	// An import: the node's mirror_max_input_size bounds the pack, not max_pack_input_size.
+	ImportHistory bool `protobuf:"varint,6,opt,name=import_history,json=importHistory,proto3" json:"import_history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -97,6 +99,13 @@ func (x *PrepareHeader) GetMaxInputSize() int64 {
 		return x.MaxInputSize
 	}
 	return 0
+}
+
+func (x *PrepareHeader) GetImportHistory() bool {
+	if x != nil {
+		return x.ImportHistory
+	}
+	return false
 }
 
 type PrepareRequest struct {
@@ -634,13 +643,14 @@ var File_gitdb_node_v1_bulk_proto protoreflect.FileDescriptor
 
 const file_gitdb_node_v1_bulk_proto_rawDesc = "" +
 	"\n" +
-	"\x18gitdb/node/v1/bulk.proto\x12\rgitdb.node.v1\x1a\x1agitdb/node/v1/common.proto\"\xdb\x01\n" +
+	"\x18gitdb/node/v1/bulk.proto\x12\rgitdb.node.v1\x1a\x1agitdb/node/v1/common.proto\"\x82\x02\n" +
 	"\rPrepareHeader\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\x03R\x06repoId\x12\x12\n" +
 	"\x04txid\x18\x02 \x01(\fR\x04txid\x125\n" +
 	"\bcommands\x18\x03 \x03(\v2\x19.gitdb.node.v1.RefCommandR\bcommands\x12@\n" +
 	"\robject_format\x18\x04 \x01(\x0e2\x1b.gitdb.node.v1.ObjectFormatR\fobjectFormat\x12$\n" +
-	"\x0emax_input_size\x18\x05 \x01(\x03R\fmaxInputSize\"i\n" +
+	"\x0emax_input_size\x18\x05 \x01(\x03R\fmaxInputSize\x12%\n" +
+	"\x0eimport_history\x18\x06 \x01(\bR\rimportHistory\"i\n" +
 	"\x0ePrepareRequest\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.node.v1.PrepareHeaderH\x00R\x06header\x12\x16\n" +
 	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\a\n" +

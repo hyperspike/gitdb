@@ -156,7 +156,12 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 			return failAll(msgInternal)
 		}
 		live = precheck(repo, req.Commands, refs)
-		if r.cfg.Provider == nil {
+		if req.Import {
+			if live, err = r.importAdmit(actx, repo, p, live); err != nil {
+				r.cfg.Log.WarnContext(ctx, "push: authorize import", "err", err)
+				return failAll(msgAuthzRetry)
+			}
+		} else if r.cfg.Provider == nil {
 			live, blockForce = admitRefs(rules, role, p, live)
 			if live, err = r.admitReserved(actx, p, live); err != nil {
 				r.cfg.Log.ErrorContext(ctx, "push: reserved refs", "err", err)
@@ -206,7 +211,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	if err != nil {
 		return failAll(msgInternal)
 	}
-	if err := r.cfg.Store.BeginTxn(ctx, repo, tx, r.cfg.ID, gen); err != nil {
+	if err := r.cfg.Store.BeginTxn(ctx, repo, tx, r.cfg.ID, gen, req.OpenFor); err != nil {
 		r.cfg.Log.ErrorContext(ctx, "push: begin txn", "err", err)
 		return failAll(msgInternal)
 	}
@@ -232,6 +237,9 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	pctx, prep := tracer.Start(ctx, "push.prepare")
 	defer prep.End()
 	hdr := transport.PrepareHeader{Repo: repo.ID, Tx: tx, Commands: cmds, ObjectFormat: repo.ObjectFormat, MaxInputSize: r.cfg.MaxPackInputSize}
+	if req.Import {
+		hdr.Import, hdr.MaxInputSize = true, 0 // the nodes' mirror_max_input_size
+	}
 	var teeReps []tee.Replica
 	for _, rep := range cur {
 		cl, err := r.cfg.Nodes.Get(rep.Node)
@@ -290,7 +298,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	hres, ok := r.runHooks(hctx, transport.HookRequest{Repo: repo.ID, Tx: tx, Commands: cmds, BlockForce: blockForce, KnownTips: known,
 		ProtectionLevel: repo.ProtectionLevel, PushOptions: req.Options, Pusher: p.ID, RepoPath: repo.Path,
 		Via: req.Via, AuthMethod: p.Method, ActingFor: p.ActingFor, CredentialID: p.CredentialID, DeployKey: deployKey(p),
-		PullRequest: req.PullRequest}, prepared)
+		PullRequest: req.PullRequest, Import: req.Import}, prepared)
 	hooks.SetAttributes(attribute.Int("gitdb.rejections", len(hres.Rejections)))
 	hooks.End()
 	if !ok {
@@ -331,7 +339,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 
 	// The secret scan's verdict for this repo's protection level (design §11.6, §11.9).
 	sctx, verdict := tracer.Start(ctx, "push.secret_verdict")
-	block, secrets, err := r.secretVerdict(sctx, repo, p.ID, req.Options, hres)
+	block, secrets, err := r.secretVerdict(sctx, repo, p.ID, req.Options, hres, req.Import)
 	verdict.End()
 	if err != nil {
 		r.cfg.Log.ErrorContext(ctx, "push: secret verdict", "err", err)
@@ -399,7 +407,13 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		for i, c := range live {
 			names[i] = c.Name
 		}
-		ok, err := r.providerRecheck(ctx, repo, p, names)
+		var ok bool
+		var err error
+		if req.Import {
+			ok, err = r.importAllowed(ctx, repo, p)
+		} else {
+			ok, err = r.providerRecheck(ctx, repo, p, names)
+		}
 		switch {
 		case err != nil:
 			r.cfg.Log.WarnContext(ctx, "push: re-check access", "err", err)
@@ -412,7 +426,8 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	cstart := r.cfg.Clock.Now()
 	// Past promote, a client hanging up must not leave the commit's outcome undecided: the
 	// commit runs to completion on its own deadline.
-	cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.scoped(ctx)), 30*time.Second)
+	cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.scoped(ctx)),
+		30*time.Second+time.Duration(len(live))*5*time.Millisecond) // a mirror may bring 100,000 refs
 	cctx, commit := tracer.Start(cctx, "push.commit")
 	cres, err := r.cfg.Store.Commit(cctx, creq)
 	if err == nil {
