@@ -69,7 +69,7 @@ var forwarded = func() map[string]bool {
 // fall through to the forwarding handler.
 var localRepositoryDesc = func() grpc.ServiceDesc {
 	d := gitv1.RepositoryService_ServiceDesc
-	d.Methods = nil
+	d.Methods, d.Streams = nil, nil
 	for _, m := range gitv1.RepositoryService_ServiceDesc.Methods {
 		if m.MethodName == "Exists" || m.MethodName == "ObjectFormat" || m.MethodName == "SetHead" {
 			d.Methods = append(d.Methods, m)

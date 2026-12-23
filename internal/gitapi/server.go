@@ -108,6 +108,7 @@ type Server struct {
 	cfg       Config
 	sem       *semaphore.Weighted
 	mirrors   *semaphore.Weighted
+	lfsWalks  *semaphore.Weighted
 	archives  *archiveCache
 	langs     *lruCache[[]*gitv1.Language]
 	mergeable *lruCache[*gitv1.CheckMergeableResponse]
@@ -147,7 +148,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.MirrorTimeout <= 0 {
 		cfg.MirrorTimeout = time.Hour
 	}
-	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), mirrors: semaphore.NewWeighted(int64(max(cfg.MirrorConcurrency, 0))), langs: newLRU[[]*gitv1.Language](1024),
+	s := &Server{cfg: cfg, sem: semaphore.NewWeighted(int64(cfg.Concurrency)), mirrors: semaphore.NewWeighted(int64(max(cfg.MirrorConcurrency, 0))), lfsWalks: semaphore.NewWeighted(lfsWalks), langs: newLRU[[]*gitv1.Language](1024),
 		mergeable: newLRU[*gitv1.CheckMergeableResponse](4096), lastCommitCache: newLRU[[]string](4096)}
 	if cfg.ArchiveDir != "" {
 		a, err := newArchiveCache(cfg.ArchiveDir, cfg.ArchiveCacheBytes)

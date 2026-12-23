@@ -19,11 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RepositoryService_Exists_FullMethodName       = "/gitdb.git.v1.RepositoryService/Exists"
-	RepositoryService_ObjectFormat_FullMethodName = "/gitdb.git.v1.RepositoryService/ObjectFormat"
-	RepositoryService_Size_FullMethodName         = "/gitdb.git.v1.RepositoryService/Size"
-	RepositoryService_Languages_FullMethodName    = "/gitdb.git.v1.RepositoryService/Languages"
-	RepositoryService_SetHead_FullMethodName      = "/gitdb.git.v1.RepositoryService/SetHead"
+	RepositoryService_Exists_FullMethodName          = "/gitdb.git.v1.RepositoryService/Exists"
+	RepositoryService_ObjectFormat_FullMethodName    = "/gitdb.git.v1.RepositoryService/ObjectFormat"
+	RepositoryService_Size_FullMethodName            = "/gitdb.git.v1.RepositoryService/Size"
+	RepositoryService_Languages_FullMethodName       = "/gitdb.git.v1.RepositoryService/Languages"
+	RepositoryService_ListLFSPointers_FullMethodName = "/gitdb.git.v1.RepositoryService/ListLFSPointers"
+	RepositoryService_SetHead_FullMethodName         = "/gitdb.git.v1.RepositoryService/SetHead"
 )
 
 // RepositoryServiceClient is the client API for RepositoryService service.
@@ -37,6 +38,11 @@ type RepositoryServiceClient interface {
 	ObjectFormat(ctx context.Context, in *ObjectFormatRequest, opts ...grpc.CallOption) (*ObjectFormatResponse, error)
 	Size(ctx context.Context, in *SizeRequest, opts ...grpc.CallOption) (*SizeResponse, error)
 	Languages(ctx context.Context, in *LanguagesRequest, opts ...grpc.CallOption) (*LanguagesResponse, error)
+	// ListLFSPointers streams the Git LFS files the repository names, each once: those of every
+	// commit any ref reaches, not only the tips. It walks the whole history, so it may take
+	// minutes on a large repository; a node runs a few at a time and answers RESOURCE_EXHAUSTED
+	// beyond that. The files themselves are the forge's.
+	ListLFSPointers(ctx context.Context, in *ListLFSPointersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListLFSPointersResponse], error)
 	// SetHead changes the default branch (M5.W2). HEAD is part of the repo's state in
 	// PostgreSQL: the change commits a generation of its own, which replicas apply like a ref
 	// update, so clones and FindDefaultBranch see it at that generation. It needs the admin
@@ -92,6 +98,25 @@ func (c *repositoryServiceClient) Languages(ctx context.Context, in *LanguagesRe
 	return out, nil
 }
 
+func (c *repositoryServiceClient) ListLFSPointers(ctx context.Context, in *ListLFSPointersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListLFSPointersResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &RepositoryService_ServiceDesc.Streams[0], RepositoryService_ListLFSPointers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ListLFSPointersRequest, ListLFSPointersResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RepositoryService_ListLFSPointersClient = grpc.ServerStreamingClient[ListLFSPointersResponse]
+
 func (c *repositoryServiceClient) SetHead(ctx context.Context, in *SetHeadRequest, opts ...grpc.CallOption) (*SetHeadResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetHeadResponse)
@@ -113,6 +138,11 @@ type RepositoryServiceServer interface {
 	ObjectFormat(context.Context, *ObjectFormatRequest) (*ObjectFormatResponse, error)
 	Size(context.Context, *SizeRequest) (*SizeResponse, error)
 	Languages(context.Context, *LanguagesRequest) (*LanguagesResponse, error)
+	// ListLFSPointers streams the Git LFS files the repository names, each once: those of every
+	// commit any ref reaches, not only the tips. It walks the whole history, so it may take
+	// minutes on a large repository; a node runs a few at a time and answers RESOURCE_EXHAUSTED
+	// beyond that. The files themselves are the forge's.
+	ListLFSPointers(*ListLFSPointersRequest, grpc.ServerStreamingServer[ListLFSPointersResponse]) error
 	// SetHead changes the default branch (M5.W2). HEAD is part of the repo's state in
 	// PostgreSQL: the change commits a generation of its own, which replicas apply like a ref
 	// update, so clones and FindDefaultBranch see it at that generation. It needs the admin
@@ -139,6 +169,9 @@ func (UnimplementedRepositoryServiceServer) Size(context.Context, *SizeRequest) 
 }
 func (UnimplementedRepositoryServiceServer) Languages(context.Context, *LanguagesRequest) (*LanguagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Languages not implemented")
+}
+func (UnimplementedRepositoryServiceServer) ListLFSPointers(*ListLFSPointersRequest, grpc.ServerStreamingServer[ListLFSPointersResponse]) error {
+	return status.Error(codes.Unimplemented, "method ListLFSPointers not implemented")
 }
 func (UnimplementedRepositoryServiceServer) SetHead(context.Context, *SetHeadRequest) (*SetHeadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetHead not implemented")
@@ -236,6 +269,17 @@ func _RepositoryService_Languages_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RepositoryService_ListLFSPointers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ListLFSPointersRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(RepositoryServiceServer).ListLFSPointers(m, &grpc.GenericServerStream[ListLFSPointersRequest, ListLFSPointersResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RepositoryService_ListLFSPointersServer = grpc.ServerStreamingServer[ListLFSPointersResponse]
+
 func _RepositoryService_SetHead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetHeadRequest)
 	if err := dec(in); err != nil {
@@ -282,6 +326,12 @@ var RepositoryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RepositoryService_SetHead_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ListLFSPointers",
+			Handler:       _RepositoryService_ListLFSPointers_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "gitdb/git/v1/repository.proto",
 }

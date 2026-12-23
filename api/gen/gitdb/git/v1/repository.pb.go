@@ -136,6 +136,174 @@ func (x *SetHeadResponse) GetHead() string {
 	return ""
 }
 
+type ListLFSPointersRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Header        *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLFSPointersRequest) Reset() {
+	*x = ListLFSPointersRequest{}
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLFSPointersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLFSPointersRequest) ProtoMessage() {}
+
+func (x *ListLFSPointersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLFSPointersRequest.ProtoReflect.Descriptor instead.
+func (*ListLFSPointersRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ListLFSPointersRequest) GetHeader() *ReadHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+type ListLFSPointersResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// header is on the first message only.
+	Header   *ResponseHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	Pointers []*LFSPointer   `protobuf:"bytes,2,rep,name=pointers,proto3" json:"pointers,omitempty"`
+	// truncated, on the last message, says there were over a million files, and not all are here.
+	Truncated     bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLFSPointersResponse) Reset() {
+	*x = ListLFSPointersResponse{}
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLFSPointersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLFSPointersResponse) ProtoMessage() {}
+
+func (x *ListLFSPointersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLFSPointersResponse.ProtoReflect.Descriptor instead.
+func (*ListLFSPointersResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListLFSPointersResponse) GetHeader() *ResponseHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *ListLFSPointersResponse) GetPointers() []*LFSPointer {
+	if x != nil {
+		return x.Pointers
+	}
+	return nil
+}
+
+func (x *ListLFSPointersResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type LFSPointer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// oid is the file's SHA-256, in hex.
+	Oid  string `protobuf:"bytes,1,opt,name=oid,proto3" json:"oid,omitempty"`
+	Size int64  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	// path is one the file has, or had, in some commit.
+	Path          []byte `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LFSPointer) Reset() {
+	*x = LFSPointer{}
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LFSPointer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LFSPointer) ProtoMessage() {}
+
+func (x *LFSPointer) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LFSPointer.ProtoReflect.Descriptor instead.
+func (*LFSPointer) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *LFSPointer) GetOid() string {
+	if x != nil {
+		return x.Oid
+	}
+	return ""
+}
+
+func (x *LFSPointer) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *LFSPointer) GetPath() []byte {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
 type ExistsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Header        *ReadHeader            `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
@@ -145,7 +313,7 @@ type ExistsRequest struct {
 
 func (x *ExistsRequest) Reset() {
 	*x = ExistsRequest{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[2]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -157,7 +325,7 @@ func (x *ExistsRequest) String() string {
 func (*ExistsRequest) ProtoMessage() {}
 
 func (x *ExistsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[2]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -170,7 +338,7 @@ func (x *ExistsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExistsRequest.ProtoReflect.Descriptor instead.
 func (*ExistsRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{2}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ExistsRequest) GetHeader() *ReadHeader {
@@ -192,7 +360,7 @@ type ExistsResponse struct {
 
 func (x *ExistsResponse) Reset() {
 	*x = ExistsResponse{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[3]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -204,7 +372,7 @@ func (x *ExistsResponse) String() string {
 func (*ExistsResponse) ProtoMessage() {}
 
 func (x *ExistsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[3]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -217,7 +385,7 @@ func (x *ExistsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExistsResponse.ProtoReflect.Descriptor instead.
 func (*ExistsResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{3}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ExistsResponse) GetHeader() *ResponseHeader {
@@ -243,7 +411,7 @@ type ObjectFormatRequest struct {
 
 func (x *ObjectFormatRequest) Reset() {
 	*x = ObjectFormatRequest{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[4]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -255,7 +423,7 @@ func (x *ObjectFormatRequest) String() string {
 func (*ObjectFormatRequest) ProtoMessage() {}
 
 func (x *ObjectFormatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[4]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -268,7 +436,7 @@ func (x *ObjectFormatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObjectFormatRequest.ProtoReflect.Descriptor instead.
 func (*ObjectFormatRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{4}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ObjectFormatRequest) GetHeader() *ReadHeader {
@@ -289,7 +457,7 @@ type ObjectFormatResponse struct {
 
 func (x *ObjectFormatResponse) Reset() {
 	*x = ObjectFormatResponse{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[5]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -301,7 +469,7 @@ func (x *ObjectFormatResponse) String() string {
 func (*ObjectFormatResponse) ProtoMessage() {}
 
 func (x *ObjectFormatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[5]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -314,7 +482,7 @@ func (x *ObjectFormatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObjectFormatResponse.ProtoReflect.Descriptor instead.
 func (*ObjectFormatResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{5}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ObjectFormatResponse) GetHeader() *ResponseHeader {
@@ -340,7 +508,7 @@ type SizeRequest struct {
 
 func (x *SizeRequest) Reset() {
 	*x = SizeRequest{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[6]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +520,7 @@ func (x *SizeRequest) String() string {
 func (*SizeRequest) ProtoMessage() {}
 
 func (x *SizeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[6]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +533,7 @@ func (x *SizeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SizeRequest.ProtoReflect.Descriptor instead.
 func (*SizeRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{6}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SizeRequest) GetHeader() *ReadHeader {
@@ -387,7 +555,7 @@ type SizeResponse struct {
 
 func (x *SizeResponse) Reset() {
 	*x = SizeResponse{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[7]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -399,7 +567,7 @@ func (x *SizeResponse) String() string {
 func (*SizeResponse) ProtoMessage() {}
 
 func (x *SizeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[7]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -412,7 +580,7 @@ func (x *SizeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SizeResponse.ProtoReflect.Descriptor instead.
 func (*SizeResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{7}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SizeResponse) GetHeader() *ResponseHeader {
@@ -440,7 +608,7 @@ type LanguagesRequest struct {
 
 func (x *LanguagesRequest) Reset() {
 	*x = LanguagesRequest{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[8]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +620,7 @@ func (x *LanguagesRequest) String() string {
 func (*LanguagesRequest) ProtoMessage() {}
 
 func (x *LanguagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[8]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +633,7 @@ func (x *LanguagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LanguagesRequest.ProtoReflect.Descriptor instead.
 func (*LanguagesRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{8}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *LanguagesRequest) GetHeader() *ReadHeader {
@@ -494,7 +662,7 @@ type LanguagesResponse struct {
 
 func (x *LanguagesResponse) Reset() {
 	*x = LanguagesResponse{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[9]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +674,7 @@ func (x *LanguagesResponse) String() string {
 func (*LanguagesResponse) ProtoMessage() {}
 
 func (x *LanguagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[9]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +687,7 @@ func (x *LanguagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LanguagesResponse.ProtoReflect.Descriptor instead.
 func (*LanguagesResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{9}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *LanguagesResponse) GetHeader() *ResponseHeader {
@@ -548,7 +716,7 @@ type Language struct {
 
 func (x *Language) Reset() {
 	*x = Language{}
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[10]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -560,7 +728,7 @@ func (x *Language) String() string {
 func (*Language) ProtoMessage() {}
 
 func (x *Language) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_git_v1_repository_proto_msgTypes[10]
+	mi := &file_gitdb_git_v1_repository_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -573,7 +741,7 @@ func (x *Language) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Language.ProtoReflect.Descriptor instead.
 func (*Language) Descriptor() ([]byte, []int) {
-	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{10}
+	return file_gitdb_git_v1_repository_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Language) GetName() string {
@@ -608,7 +776,18 @@ const file_gitdb_git_v1_repository_proto_rawDesc = "" +
 	"\rexpected_head\x18\x03 \x01(\tR\fexpectedHead\"`\n" +
 	"\x0fSetHeadResponse\x129\n" +
 	"\x06header\x18\x01 \x01(\v2!.gitdb.git.v1.WriteResponseHeaderR\x06header\x12\x12\n" +
-	"\x04head\x18\x02 \x01(\tR\x04head\"A\n" +
+	"\x04head\x18\x02 \x01(\tR\x04head\"J\n" +
+	"\x16ListLFSPointersRequest\x120\n" +
+	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\"\xa3\x01\n" +
+	"\x17ListLFSPointersResponse\x124\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.gitdb.git.v1.ResponseHeaderR\x06header\x124\n" +
+	"\bpointers\x18\x02 \x03(\v2\x18.gitdb.git.v1.LFSPointerR\bpointers\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"F\n" +
+	"\n" +
+	"LFSPointer\x12\x10\n" +
+	"\x03oid\x18\x01 \x01(\tR\x03oid\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\fR\x04path\"A\n" +
 	"\rExistsRequest\x120\n" +
 	"\x06header\x18\x01 \x01(\v2\x18.gitdb.git.v1.ReadHeaderR\x06header\"^\n" +
 	"\x0eExistsResponse\x124\n" +
@@ -633,12 +812,13 @@ const file_gitdb_git_v1_repository_proto_rawDesc = "" +
 	"\bLanguage\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05bytes\x18\x02 \x01(\x03R\x05bytes\x12\x14\n" +
-	"\x05share\x18\x03 \x01(\x01R\x05share2\x84\x03\n" +
+	"\x05share\x18\x03 \x01(\x01R\x05share2\xe6\x03\n" +
 	"\x11RepositoryService\x12C\n" +
 	"\x06Exists\x12\x1b.gitdb.git.v1.ExistsRequest\x1a\x1c.gitdb.git.v1.ExistsResponse\x12U\n" +
 	"\fObjectFormat\x12!.gitdb.git.v1.ObjectFormatRequest\x1a\".gitdb.git.v1.ObjectFormatResponse\x12=\n" +
 	"\x04Size\x12\x19.gitdb.git.v1.SizeRequest\x1a\x1a.gitdb.git.v1.SizeResponse\x12L\n" +
-	"\tLanguages\x12\x1e.gitdb.git.v1.LanguagesRequest\x1a\x1f.gitdb.git.v1.LanguagesResponse\x12F\n" +
+	"\tLanguages\x12\x1e.gitdb.git.v1.LanguagesRequest\x1a\x1f.gitdb.git.v1.LanguagesResponse\x12`\n" +
+	"\x0fListLFSPointers\x12$.gitdb.git.v1.ListLFSPointersRequest\x1a%.gitdb.git.v1.ListLFSPointersResponse0\x01\x12F\n" +
 	"\aSetHead\x12\x1c.gitdb.git.v1.SetHeadRequest\x1a\x1d.gitdb.git.v1.SetHeadResponseB\xad\x01\n" +
 	"\x10com.gitdb.git.v1B\x0fRepositoryProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
@@ -654,51 +834,59 @@ func file_gitdb_git_v1_repository_proto_rawDescGZIP() []byte {
 	return file_gitdb_git_v1_repository_proto_rawDescData
 }
 
-var file_gitdb_git_v1_repository_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_gitdb_git_v1_repository_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_gitdb_git_v1_repository_proto_goTypes = []any{
-	(*SetHeadRequest)(nil),       // 0: gitdb.git.v1.SetHeadRequest
-	(*SetHeadResponse)(nil),      // 1: gitdb.git.v1.SetHeadResponse
-	(*ExistsRequest)(nil),        // 2: gitdb.git.v1.ExistsRequest
-	(*ExistsResponse)(nil),       // 3: gitdb.git.v1.ExistsResponse
-	(*ObjectFormatRequest)(nil),  // 4: gitdb.git.v1.ObjectFormatRequest
-	(*ObjectFormatResponse)(nil), // 5: gitdb.git.v1.ObjectFormatResponse
-	(*SizeRequest)(nil),          // 6: gitdb.git.v1.SizeRequest
-	(*SizeResponse)(nil),         // 7: gitdb.git.v1.SizeResponse
-	(*LanguagesRequest)(nil),     // 8: gitdb.git.v1.LanguagesRequest
-	(*LanguagesResponse)(nil),    // 9: gitdb.git.v1.LanguagesResponse
-	(*Language)(nil),             // 10: gitdb.git.v1.Language
-	(*WriteHeader)(nil),          // 11: gitdb.git.v1.WriteHeader
-	(*WriteResponseHeader)(nil),  // 12: gitdb.git.v1.WriteResponseHeader
-	(*ReadHeader)(nil),           // 13: gitdb.git.v1.ReadHeader
-	(*ResponseHeader)(nil),       // 14: gitdb.git.v1.ResponseHeader
+	(*SetHeadRequest)(nil),          // 0: gitdb.git.v1.SetHeadRequest
+	(*SetHeadResponse)(nil),         // 1: gitdb.git.v1.SetHeadResponse
+	(*ListLFSPointersRequest)(nil),  // 2: gitdb.git.v1.ListLFSPointersRequest
+	(*ListLFSPointersResponse)(nil), // 3: gitdb.git.v1.ListLFSPointersResponse
+	(*LFSPointer)(nil),              // 4: gitdb.git.v1.LFSPointer
+	(*ExistsRequest)(nil),           // 5: gitdb.git.v1.ExistsRequest
+	(*ExistsResponse)(nil),          // 6: gitdb.git.v1.ExistsResponse
+	(*ObjectFormatRequest)(nil),     // 7: gitdb.git.v1.ObjectFormatRequest
+	(*ObjectFormatResponse)(nil),    // 8: gitdb.git.v1.ObjectFormatResponse
+	(*SizeRequest)(nil),             // 9: gitdb.git.v1.SizeRequest
+	(*SizeResponse)(nil),            // 10: gitdb.git.v1.SizeResponse
+	(*LanguagesRequest)(nil),        // 11: gitdb.git.v1.LanguagesRequest
+	(*LanguagesResponse)(nil),       // 12: gitdb.git.v1.LanguagesResponse
+	(*Language)(nil),                // 13: gitdb.git.v1.Language
+	(*WriteHeader)(nil),             // 14: gitdb.git.v1.WriteHeader
+	(*WriteResponseHeader)(nil),     // 15: gitdb.git.v1.WriteResponseHeader
+	(*ReadHeader)(nil),              // 16: gitdb.git.v1.ReadHeader
+	(*ResponseHeader)(nil),          // 17: gitdb.git.v1.ResponseHeader
 }
 var file_gitdb_git_v1_repository_proto_depIdxs = []int32{
-	11, // 0: gitdb.git.v1.SetHeadRequest.header:type_name -> gitdb.git.v1.WriteHeader
-	12, // 1: gitdb.git.v1.SetHeadResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
-	13, // 2: gitdb.git.v1.ExistsRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	14, // 3: gitdb.git.v1.ExistsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	13, // 4: gitdb.git.v1.ObjectFormatRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	14, // 5: gitdb.git.v1.ObjectFormatResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	13, // 6: gitdb.git.v1.SizeRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	14, // 7: gitdb.git.v1.SizeResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	13, // 8: gitdb.git.v1.LanguagesRequest.header:type_name -> gitdb.git.v1.ReadHeader
-	14, // 9: gitdb.git.v1.LanguagesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
-	10, // 10: gitdb.git.v1.LanguagesResponse.languages:type_name -> gitdb.git.v1.Language
-	2,  // 11: gitdb.git.v1.RepositoryService.Exists:input_type -> gitdb.git.v1.ExistsRequest
-	4,  // 12: gitdb.git.v1.RepositoryService.ObjectFormat:input_type -> gitdb.git.v1.ObjectFormatRequest
-	6,  // 13: gitdb.git.v1.RepositoryService.Size:input_type -> gitdb.git.v1.SizeRequest
-	8,  // 14: gitdb.git.v1.RepositoryService.Languages:input_type -> gitdb.git.v1.LanguagesRequest
-	0,  // 15: gitdb.git.v1.RepositoryService.SetHead:input_type -> gitdb.git.v1.SetHeadRequest
-	3,  // 16: gitdb.git.v1.RepositoryService.Exists:output_type -> gitdb.git.v1.ExistsResponse
-	5,  // 17: gitdb.git.v1.RepositoryService.ObjectFormat:output_type -> gitdb.git.v1.ObjectFormatResponse
-	7,  // 18: gitdb.git.v1.RepositoryService.Size:output_type -> gitdb.git.v1.SizeResponse
-	9,  // 19: gitdb.git.v1.RepositoryService.Languages:output_type -> gitdb.git.v1.LanguagesResponse
-	1,  // 20: gitdb.git.v1.RepositoryService.SetHead:output_type -> gitdb.git.v1.SetHeadResponse
-	16, // [16:21] is the sub-list for method output_type
-	11, // [11:16] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	14, // 0: gitdb.git.v1.SetHeadRequest.header:type_name -> gitdb.git.v1.WriteHeader
+	15, // 1: gitdb.git.v1.SetHeadResponse.header:type_name -> gitdb.git.v1.WriteResponseHeader
+	16, // 2: gitdb.git.v1.ListLFSPointersRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 3: gitdb.git.v1.ListLFSPointersResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	4,  // 4: gitdb.git.v1.ListLFSPointersResponse.pointers:type_name -> gitdb.git.v1.LFSPointer
+	16, // 5: gitdb.git.v1.ExistsRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 6: gitdb.git.v1.ExistsResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	16, // 7: gitdb.git.v1.ObjectFormatRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 8: gitdb.git.v1.ObjectFormatResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	16, // 9: gitdb.git.v1.SizeRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 10: gitdb.git.v1.SizeResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	16, // 11: gitdb.git.v1.LanguagesRequest.header:type_name -> gitdb.git.v1.ReadHeader
+	17, // 12: gitdb.git.v1.LanguagesResponse.header:type_name -> gitdb.git.v1.ResponseHeader
+	13, // 13: gitdb.git.v1.LanguagesResponse.languages:type_name -> gitdb.git.v1.Language
+	5,  // 14: gitdb.git.v1.RepositoryService.Exists:input_type -> gitdb.git.v1.ExistsRequest
+	7,  // 15: gitdb.git.v1.RepositoryService.ObjectFormat:input_type -> gitdb.git.v1.ObjectFormatRequest
+	9,  // 16: gitdb.git.v1.RepositoryService.Size:input_type -> gitdb.git.v1.SizeRequest
+	11, // 17: gitdb.git.v1.RepositoryService.Languages:input_type -> gitdb.git.v1.LanguagesRequest
+	2,  // 18: gitdb.git.v1.RepositoryService.ListLFSPointers:input_type -> gitdb.git.v1.ListLFSPointersRequest
+	0,  // 19: gitdb.git.v1.RepositoryService.SetHead:input_type -> gitdb.git.v1.SetHeadRequest
+	6,  // 20: gitdb.git.v1.RepositoryService.Exists:output_type -> gitdb.git.v1.ExistsResponse
+	8,  // 21: gitdb.git.v1.RepositoryService.ObjectFormat:output_type -> gitdb.git.v1.ObjectFormatResponse
+	10, // 22: gitdb.git.v1.RepositoryService.Size:output_type -> gitdb.git.v1.SizeResponse
+	12, // 23: gitdb.git.v1.RepositoryService.Languages:output_type -> gitdb.git.v1.LanguagesResponse
+	3,  // 24: gitdb.git.v1.RepositoryService.ListLFSPointers:output_type -> gitdb.git.v1.ListLFSPointersResponse
+	1,  // 25: gitdb.git.v1.RepositoryService.SetHead:output_type -> gitdb.git.v1.SetHeadResponse
+	20, // [20:26] is the sub-list for method output_type
+	14, // [14:20] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_repository_proto_init() }
@@ -714,7 +902,7 @@ func file_gitdb_git_v1_repository_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_repository_proto_rawDesc), len(file_gitdb_git_v1_repository_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

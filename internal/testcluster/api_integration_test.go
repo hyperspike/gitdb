@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,8 @@ func TestPublicAPIReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(src, "src", "main.go"), "package main\n")
+	lfs := strings.Repeat("ab", 32)
+	writeFile(t, filepath.Join(src, "src", "logo.psd"), "version https://git-lfs.github.com/spec/v1\noid sha256:"+lfs+"\nsize 7\n")
 	g.run(src, "add", "-A")
 	first := g.commit(src, "first", "1")
 	g.run(src, "tag", "v1")
@@ -168,6 +171,16 @@ func TestPublicAPIReads(t *testing.T) {
 	bm, err := bs.Recv()
 	if err != nil || len(bm.GetRefs()) != 1 || bm.GetRefs()[0].GetTarget() != second || !bytes.HasPrefix(bm.GetData(), []byte("# v2 git bundle\n")) {
 		t.Fatalf("GetBundle = refs %v, %v", bm.GetRefs(), err)
+	}
+
+	// The one stream of a service the router answers part of itself.
+	ls, err := gitv1.NewRepositoryServiceClient(conn).ListLFSPointers(ctx, &gitv1.ListLFSPointersRequest{Header: byPath("acme/api", now)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lm, err := ls.Recv()
+	if err != nil || len(lm.GetPointers()) != 1 || lm.GetPointers()[0].GetOid() != lfs || lm.GetPointers()[0].GetSize() != 7 {
+		t.Fatalf("ListLFSPointers = %v, %v", lm, err)
 	}
 
 	// Reads move past dead replicas before answering.
