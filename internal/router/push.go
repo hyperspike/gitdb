@@ -366,6 +366,9 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		}
 	}
 	secrets.Exclude = known
+	if len(secrets.Tips) == 0 {
+		secrets.Skipped = "" // only deletions, as a sync may be: nothing to scan
+	}
 
 	// Step 6: promote; Q must report PROMOTED.
 	if err := crashAt(&crashed, failpoint.Inject(r.scoped(ctx), failpoint.RouterBeforePromote)); err != nil {

@@ -209,6 +209,16 @@ func TestImportHistory(t *testing.T) {
 			t.Fatalf("%s: findings = %v", repo, f)
 		}
 
+		// A sync that only deletes brings in nothing to scan.
+		gone := ic.fetch(repo, "old")
+		gone.Refspecs, gone.Prune = []string{"+refs/none/*:refs/pull/*"}, true
+		if res, err := ms.FetchMirror(asBot, gone); err != nil || len(res.GetChanges()) != 1 {
+			t.Fatalf("%s: a sync that deletes = %v, %v", repo, res, err)
+		}
+		if sc, err := ms.GetImportScan(asBot, scanReq); err != nil || sc.GetState() != gitv1.GetImportScanResponse_STATE_DONE {
+			t.Fatalf("%s: scan after a sync that deletes = %v, %v", repo, sc, err)
+		}
+
 		// A later push is held to the repo's level again.
 		writeFile(t, filepath.Join(clone, "more.sh"), "GITDB_TOKEN="+leaked+" # again\n")
 		ic.g.run(clone, "add", "-A")
