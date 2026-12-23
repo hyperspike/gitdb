@@ -55,11 +55,11 @@ func parseKey(s string) (ssh.PublicKey, error) {
 	return k, nil
 }
 
-func (a *API) principalOrSelf(r *request, name string) (int64, error) {
+func (a *API) principalOrSelf(ctx context.Context, actor *auth.Principal, name string) (int64, error) {
 	if name == "" {
-		return r.actor.ID, nil
+		return actor.ID, nil
 	}
-	return a.cfg.Store.PrincipalID(r.ctx, r.actor, name)
+	return a.cfg.Store.PrincipalID(ctx, actor, name)
 }
 
 func (a *API) addSSHKey(r *request) (any, error) {
@@ -72,32 +72,48 @@ func (a *API) addSSHKey(r *request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	k, err := parseKey(in.PublicKey)
+	k, err := a.AddSSHKey(r.ctx, r.actor, in.Principal, in.PublicKey, in.Scope, in.Description)
 	if err != nil {
 		return nil, err
 	}
-	principal, err := a.principalOrSelf(r, in.Principal)
-	if err != nil {
-		return nil, err
-	}
-	scope, err := scopeJSON(in.Scope)
-	if err != nil {
-		return nil, err
-	}
-	fp := sha256.Sum256(k.Marshal())
-	id, err := a.cfg.Store.AddSSHKey(r.ctx, r.actor, principal, fp[:], k.Marshal(), scope, in.Description)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"id": id, "fingerprint": ssh.FingerprintSHA256(k)}, nil
+	return map[string]any{"id": k.ID, "fingerprint": k.Fingerprint}, nil
 }
 
 func (a *API) listSSHKeys(r *request) (any, error) {
-	principal, err := a.principalOrSelf(r, r.URL.Query().Get("principal"))
+	return a.ListSSHKeys(r.ctx, r.actor, r.URL.Query().Get("principal"))
+}
+
+// AddSSHKey registers publicKey (one authorized_keys line) for the principal called name, or
+// for actor when name is empty. Who may: as for tokens.
+func (a *API) AddSSHKey(ctx context.Context, actor *auth.Principal, name, publicKey string, scope *tokenScope, desc string) (SSHKey, error) {
+	k, err := parseKey(publicKey)
+	if err != nil {
+		return SSHKey{}, err
+	}
+	principal, err := a.principalOrSelf(ctx, actor, name)
+	if err != nil {
+		return SSHKey{}, err
+	}
+	sc, err := scopeJSON(scope)
+	if err != nil {
+		return SSHKey{}, err
+	}
+	fp := sha256.Sum256(k.Marshal())
+	id, err := a.cfg.Store.AddSSHKey(ctx, actor, principal, fp[:], k.Marshal(), sc, desc)
+	if err != nil {
+		return SSHKey{}, err
+	}
+	return SSHKey{ID: id, PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))), Fingerprint: ssh.FingerprintSHA256(k),
+		Scope: sc, Description: desc, CreatedAt: time.Now().UTC()}, nil
+}
+
+// ListSSHKeys lists the live SSH keys of the principal called name, or actor's own.
+func (a *API) ListSSHKeys(ctx context.Context, actor *auth.Principal, name string) ([]SSHKey, error) {
+	principal, err := a.principalOrSelf(ctx, actor, name)
 	if err != nil {
 		return nil, err
 	}
-	keys, err := a.cfg.Store.ListSSHKeys(r.ctx, r.actor, principal)
+	keys, err := a.cfg.Store.ListSSHKeys(ctx, actor, principal)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +121,12 @@ func (a *API) listSSHKeys(r *request) (any, error) {
 		keys = []SSHKey{}
 	}
 	return keys, nil
+}
+
+// RevokeSSHKey revokes a key, as DELETE /api/v1/ssh-keys/{id} does: a key is a credential,
+// revoked as a token is.
+func (a *API) RevokeSSHKey(ctx context.Context, actor *auth.Principal, id int64) error {
+	return a.cfg.Store.RevokeToken(ctx, actor, id)
 }
 
 func (a *API) addIssuer(r *request) (any, error) {

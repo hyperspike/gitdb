@@ -41,6 +41,9 @@ const (
 	AdminService_CancelTransfer_FullMethodName      = "/gitdb.admin.v1.AdminService/CancelTransfer"
 	AdminService_CreateUser_FullMethodName          = "/gitdb.admin.v1.AdminService/CreateUser"
 	AdminService_GetUser_FullMethodName             = "/gitdb.admin.v1.AdminService/GetUser"
+	AdminService_AddSSHKey_FullMethodName           = "/gitdb.admin.v1.AdminService/AddSSHKey"
+	AdminService_ListSSHKeys_FullMethodName         = "/gitdb.admin.v1.AdminService/ListSSHKeys"
+	AdminService_RevokeSSHKey_FullMethodName        = "/gitdb.admin.v1.AdminService/RevokeSSHKey"
 	AdminService_GetIssuer_FullMethodName           = "/gitdb.admin.v1.AdminService/GetIssuer"
 	AdminService_LinkIdentity_FullMethodName        = "/gitdb.admin.v1.AdminService/LinkIdentity"
 	AdminService_UnlinkIdentity_FullMethodName      = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
@@ -53,7 +56,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -138,6 +141,18 @@ type AdminServiceClient interface {
 	// GetUser looks a user up by login, for a sync that created one but lost its id. Erased
 	// users, and names that aren't users, are NOT_FOUND.
 	GetUser(ctx context.Context, in *GetUserRequest, opts ...grpc.CallOption) (*GetUserResponse, error)
+	// AddSSHKey registers an SSH public key for a principal (the caller's own when principal is
+	// empty), as gitdb-admin ssh-key add and POST /api/v1/ssh-keys do. A scope with repos makes it a
+	// deploy key. Site admins, the principal itself, and an org's admins for its service accounts
+	// may. ALREADY_EXISTS if a live key has the same fingerprint; INVALID_ARGUMENT for a line that
+	// isn't one supported authorized_keys key (certificates, RSA under 2048 bits).
+	AddSSHKey(ctx context.Context, in *AddSSHKeyRequest, opts ...grpc.CallOption) (*AddSSHKeyResponse, error)
+	// ListSSHKeys lists a principal's live SSH keys, as GET /api/v1/ssh-keys does.
+	ListSSHKeys(ctx context.Context, in *ListSSHKeysRequest, opts ...grpc.CallOption) (*ListSSHKeysResponse, error)
+	// RevokeSSHKey revokes an SSH key by id, as DELETE /api/v1/ssh-keys/{id} does: it stops
+	// authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
+	// no live credential with that id. Who may: as for AddSSHKey.
+	RevokeSSHKey(ctx context.Context, in *RevokeSSHKeyRequest, opts ...grpc.CallOption) (*RevokeSSHKeyResponse, error)
 	// GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
 	// gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
 	// gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
@@ -394,6 +409,36 @@ func (c *adminServiceClient) GetUser(ctx context.Context, in *GetUserRequest, op
 	return out, nil
 }
 
+func (c *adminServiceClient) AddSSHKey(ctx context.Context, in *AddSSHKeyRequest, opts ...grpc.CallOption) (*AddSSHKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddSSHKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_AddSSHKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListSSHKeys(ctx context.Context, in *ListSSHKeysRequest, opts ...grpc.CallOption) (*ListSSHKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSSHKeysResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListSSHKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) RevokeSSHKey(ctx context.Context, in *RevokeSSHKeyRequest, opts ...grpc.CallOption) (*RevokeSSHKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeSSHKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_RevokeSSHKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) GetIssuer(ctx context.Context, in *GetIssuerRequest, opts ...grpc.CallOption) (*GetIssuerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetIssuerResponse)
@@ -449,7 +494,7 @@ func (c *adminServiceClient) EraseOrg(ctx context.Context, in *EraseOrgRequest, 
 // for forward compatibility.
 //
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -534,6 +579,18 @@ type AdminServiceServer interface {
 	// GetUser looks a user up by login, for a sync that created one but lost its id. Erased
 	// users, and names that aren't users, are NOT_FOUND.
 	GetUser(context.Context, *GetUserRequest) (*GetUserResponse, error)
+	// AddSSHKey registers an SSH public key for a principal (the caller's own when principal is
+	// empty), as gitdb-admin ssh-key add and POST /api/v1/ssh-keys do. A scope with repos makes it a
+	// deploy key. Site admins, the principal itself, and an org's admins for its service accounts
+	// may. ALREADY_EXISTS if a live key has the same fingerprint; INVALID_ARGUMENT for a line that
+	// isn't one supported authorized_keys key (certificates, RSA under 2048 bits).
+	AddSSHKey(context.Context, *AddSSHKeyRequest) (*AddSSHKeyResponse, error)
+	// ListSSHKeys lists a principal's live SSH keys, as GET /api/v1/ssh-keys does.
+	ListSSHKeys(context.Context, *ListSSHKeysRequest) (*ListSSHKeysResponse, error)
+	// RevokeSSHKey revokes an SSH key by id, as DELETE /api/v1/ssh-keys/{id} does: it stops
+	// authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
+	// no live credential with that id. Who may: as for AddSSHKey.
+	RevokeSSHKey(context.Context, *RevokeSSHKeyRequest) (*RevokeSSHKeyResponse, error)
 	// GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
 	// gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
 	// gitdb issuer list: any caller sees site-wide issuers, an org's admins its own; NOT_FOUND
@@ -635,6 +692,15 @@ func (UnimplementedAdminServiceServer) CreateUser(context.Context, *CreateUserRe
 }
 func (UnimplementedAdminServiceServer) GetUser(context.Context, *GetUserRequest) (*GetUserResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetUser not implemented")
+}
+func (UnimplementedAdminServiceServer) AddSSHKey(context.Context, *AddSSHKeyRequest) (*AddSSHKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddSSHKey not implemented")
+}
+func (UnimplementedAdminServiceServer) ListSSHKeys(context.Context, *ListSSHKeysRequest) (*ListSSHKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSSHKeys not implemented")
+}
+func (UnimplementedAdminServiceServer) RevokeSSHKey(context.Context, *RevokeSSHKeyRequest) (*RevokeSSHKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeSSHKey not implemented")
 }
 func (UnimplementedAdminServiceServer) GetIssuer(context.Context, *GetIssuerRequest) (*GetIssuerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetIssuer not implemented")
@@ -1068,6 +1134,60 @@ func _AdminService_GetUser_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_AddSSHKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddSSHKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).AddSSHKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_AddSSHKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).AddSSHKey(ctx, req.(*AddSSHKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListSSHKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSSHKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListSSHKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListSSHKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListSSHKeys(ctx, req.(*ListSSHKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_RevokeSSHKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeSSHKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).RevokeSSHKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_RevokeSSHKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).RevokeSSHKey(ctx, req.(*RevokeSSHKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_GetIssuer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetIssuerRequest)
 	if err := dec(in); err != nil {
@@ -1252,6 +1372,18 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetUser",
 			Handler:    _AdminService_GetUser_Handler,
+		},
+		{
+			MethodName: "AddSSHKey",
+			Handler:    _AdminService_AddSSHKey_Handler,
+		},
+		{
+			MethodName: "ListSSHKeys",
+			Handler:    _AdminService_ListSSHKeys_Handler,
+		},
+		{
+			MethodName: "RevokeSSHKey",
+			Handler:    _AdminService_RevokeSSHKey_Handler,
 		},
 		{
 			MethodName: "GetIssuer",

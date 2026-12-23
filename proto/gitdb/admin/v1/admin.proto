@@ -7,7 +7,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // AdminService manages orgs, repos and users: the REST admin API's operations of those kinds
-// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users), over gRPC on the public API listener,
+// (/api/v1/orgs, /api/v1/orgs/{org}/repos and its forks and transfers, /api/v1/users, /api/v1/ssh-keys), over gRPC on the public API listener,
 // so a forge needs one protocol. Each RPC runs the same code as its REST twin, with the same
 // permissions: creating orgs and users, and looking users up, need a site admin; creating,
 // renaming and deleting repos need an org admin. These stay on gitdb's own roles even with an
@@ -97,6 +97,19 @@ service AdminService {
   // GetUser looks a user up by login, for a sync that created one but lost its id. Erased
   // users, and names that aren't users, are NOT_FOUND.
   rpc GetUser(GetUserRequest) returns (GetUserResponse);
+
+  // AddSSHKey registers an SSH public key for a principal (the caller's own when principal is
+  // empty), as gitdb-admin ssh-key add and POST /api/v1/ssh-keys do. A scope with repos makes it a
+  // deploy key. Site admins, the principal itself, and an org's admins for its service accounts
+  // may. ALREADY_EXISTS if a live key has the same fingerprint; INVALID_ARGUMENT for a line that
+  // isn't one supported authorized_keys key (certificates, RSA under 2048 bits).
+  rpc AddSSHKey(AddSSHKeyRequest) returns (AddSSHKeyResponse);
+  // ListSSHKeys lists a principal's live SSH keys, as GET /api/v1/ssh-keys does.
+  rpc ListSSHKeys(ListSSHKeysRequest) returns (ListSSHKeysResponse);
+  // RevokeSSHKey revokes an SSH key by id, as DELETE /api/v1/ssh-keys/{id} does: it stops
+  // authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
+  // no live credential with that id. Who may: as for AddSSHKey.
+  rpc RevokeSSHKey(RevokeSSHKeyRequest) returns (RevokeSSHKeyResponse);
 
   // GetIssuer returns the OIDC issuer trusted under this URL (exactly as registered, with
   // gitdb issuer add), so a forge can check at startup that gitdb trusts its tokens. Like
@@ -372,6 +385,57 @@ message GetUserRequest {
 message GetUserResponse {
   User user = 1;
 }
+
+// CredentialScope narrows what a credential may do, on top of its principal's roles.
+message CredentialScope {
+  // repository_ids limits it to these repos; empty means any.
+  repeated int64 repository_ids = 1;
+  // max_role caps its role: read, triage, write, maintain or admin; empty means no cap.
+  string max_role = 2;
+  // ref_patterns limits writes to matching refs; empty means any.
+  repeated string ref_patterns = 3;
+}
+
+message SSHKey {
+  int64 id = 1;
+  // public_key is the key's authorized_keys line, without a comment.
+  string public_key = 2;
+  // fingerprint is "SHA256:…", as ssh-keygen -l prints it.
+  string fingerprint = 3;
+  CredentialScope scope = 4;
+  string description = 5;
+  google.protobuf.Timestamp created_at = 6;
+  // last_used_at is updated at most hourly; unset if never used.
+  google.protobuf.Timestamp last_used_at = 7;
+}
+
+message AddSSHKeyRequest {
+  // principal is the owner's name; empty means the caller.
+  string principal = 1;
+  // public_key is one authorized_keys line.
+  string public_key = 2;
+  CredentialScope scope = 3;
+  string description = 4;
+}
+
+message AddSSHKeyResponse {
+  SSHKey key = 1;
+}
+
+message ListSSHKeysRequest {
+  // principal is the owner's name; empty means the caller.
+  string principal = 1;
+}
+
+message ListSSHKeysResponse {
+  repeated SSHKey keys = 1;
+}
+
+message RevokeSSHKeyRequest {
+  int64 id = 1;
+}
+
+message RevokeSSHKeyResponse {}
 
 message GetIssuerRequest {
   // issuer is the issuer's URL.

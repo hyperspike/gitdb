@@ -16,7 +16,10 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	adminv1 "github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1"
 	"github.com/hyperspike/gitdb/internal/store"
 )
 
@@ -360,6 +363,44 @@ func TestSSHAdmin(t *testing.T) {
 		t.Fatalf("removed key still works:\n%s", out)
 	}
 
+	// Over gRPC, as a forge does it: a site admin adds alice's removed key back (0043 lets a
+	// revoked fingerprint be registered again), read-only, then revokes it.
+	adm := adminv1.NewAdminServiceClient(c.APIConn(0))
+	rootCtx := bearer(tctx(t), root)
+	pub := string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
+	again := &adminv1.AddSSHKeyRequest{Principal: "alice", PublicKey: pub, Description: "again",
+		Scope: &adminv1.CredentialScope{MaxRole: "read"}}
+	readd, err := adm.AddSSHKey(rootCtx, again)
+	if err != nil || readd.GetKey().GetFingerprint() != added.Fingerprint || readd.GetKey().GetId() == added.ID {
+		t.Fatalf("AddSSHKey again: %v %v", readd, err)
+	}
+	if _, err := adm.AddSSHKey(rootCtx, again); status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("AddSSHKey a live key twice: %v", err)
+	}
+	if _, err := adm.AddSSHKey(bearer(tctx(t), alice), &adminv1.AddSSHKeyRequest{Principal: "root", PublicKey: pub}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("alice adds a key for root: %v", err)
+	}
+	list, err := adm.ListSSHKeys(rootCtx, &adminv1.ListSSHKeysRequest{Principal: "alice"})
+	if err != nil || len(list.GetKeys()) != 1 || list.GetKeys()[0].GetScope().GetMaxRole() != "read" || list.GetKeys()[0].GetDescription() != "again" {
+		t.Fatalf("ListSSHKeys: %v %v", list, err)
+	}
+	c.Clock().Advance(2 * time.Minute) // the miss above is cached
+	asAlice.run(t.TempDir(), "ls-remote", c.SSHURL(0, "acme/api"))
+	g.commit(src, "b", "2")
+	if out, err := asAlice.try(src, "push", "-q", c.SSHURL(0, "acme/api"), "main"); err == nil {
+		t.Fatalf("a read-only key pushed:\n%s", out)
+	}
+	if _, err := adm.RevokeSSHKey(rootCtx, &adminv1.RevokeSSHKeyRequest{Id: readd.GetKey().GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adm.RevokeSSHKey(rootCtx, &adminv1.RevokeSSHKeyRequest{Id: readd.GetKey().GetId()}); status.Code(err) != codes.NotFound {
+		t.Fatalf("RevokeSSHKey twice: %v", err)
+	}
+	c.Clock().Advance(2 * time.Minute)
+	if out, err := asAlice.try(t.TempDir(), "ls-remote", c.SSHURL(0, "acme/api")); err == nil {
+		t.Fatalf("revoked key still works:\n%s", out)
+	}
+
 	// A CA, trusted by an org admin for their org only; alice may not trust one.
 	ca := newSSHCA(t)
 	caFile := filepath.Join(t.TempDir(), "ca.pub")
@@ -385,7 +426,7 @@ func TestSSHAdmin(t *testing.T) {
 		t.Fatalf("revoked certificate works:\n%s", out)
 	}
 
-	for action, want := range map[string]int{"issuer.create": 1, "ssh_cert.revoke": 1, "ssh_key.create": 1} {
+	for action, want := range map[string]int{"issuer.create": 1, "ssh_cert.revoke": 1, "ssh_key.create": 2} {
 		var n int
 		q := `SELECT count(*) FROM audit_log WHERE action = $1`
 		if action == "ssh_key.create" {

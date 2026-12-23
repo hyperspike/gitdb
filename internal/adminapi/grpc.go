@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -601,4 +602,67 @@ func (g *GRPC) SetOrgSigningFormat(ctx context.Context, req *adminv1.SetOrgSigni
 		return nil, g.grpcErr(ctx, "SetOrgSigningFormat", err)
 	}
 	return &adminv1.SetOrgSigningFormatResponse{}, nil
+}
+
+func scopePB(raw []byte) *adminv1.CredentialScope {
+	var s tokenScope
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &s)
+	}
+	return &adminv1.CredentialScope{RepositoryIds: s.Repos, MaxRole: s.MaxRole, RefPatterns: s.RefPatterns}
+}
+
+func sshKeyPB(k SSHKey) *adminv1.SSHKey {
+	out := &adminv1.SSHKey{Id: k.ID, PublicKey: k.PublicKey, Fingerprint: k.Fingerprint, Scope: scopePB(k.Scope),
+		Description: k.Description, CreatedAt: timestamppb.New(k.CreatedAt)}
+	if k.LastUsedAt != nil {
+		out.LastUsedAt = timestamppb.New(*k.LastUsedAt)
+	}
+	return out
+}
+
+// AddSSHKey implements adminv1.AdminServiceServer.
+func (g *GRPC) AddSSHKey(ctx context.Context, req *adminv1.AddSSHKeyRequest) (*adminv1.AddSSHKeyResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var scope *tokenScope
+	if s := req.GetScope(); s != nil {
+		scope = &tokenScope{Repos: s.GetRepositoryIds(), MaxRole: s.GetMaxRole(), RefPatterns: s.GetRefPatterns()}
+	}
+	k, err := g.API.AddSSHKey(ctx, p, req.GetPrincipal(), req.GetPublicKey(), scope, req.GetDescription())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "AddSSHKey", err)
+	}
+	return &adminv1.AddSSHKeyResponse{Key: sshKeyPB(k)}, nil
+}
+
+// ListSSHKeys implements adminv1.AdminServiceServer.
+func (g *GRPC) ListSSHKeys(ctx context.Context, req *adminv1.ListSSHKeysRequest) (*adminv1.ListSSHKeysResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := g.API.ListSSHKeys(ctx, p, req.GetPrincipal())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "ListSSHKeys", err)
+	}
+	out := &adminv1.ListSSHKeysResponse{Keys: make([]*adminv1.SSHKey, 0, len(keys))}
+	for _, k := range keys {
+		out.Keys = append(out.Keys, sshKeyPB(k))
+	}
+	return out, nil
+}
+
+// RevokeSSHKey implements adminv1.AdminServiceServer.
+func (g *GRPC) RevokeSSHKey(ctx context.Context, req *adminv1.RevokeSSHKeyRequest) (*adminv1.RevokeSSHKeyResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.RevokeSSHKey(ctx, p, req.GetId()); err != nil {
+		return nil, g.grpcErr(ctx, "RevokeSSHKey", err)
+	}
+	return &adminv1.RevokeSSHKeyResponse{}, nil
 }
