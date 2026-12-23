@@ -254,6 +254,14 @@ func (g *GitDB) Admin(t testing.TB, args ...string) string {
 // RemoteURL is the repo's smart-HTTP URL with token as the password.
 func (g *GitDB) RemoteURL(repo, token string) string { return g.c.RepoURL(0, repo, token) }
 
+// SSHURL is the router's SSH door, ssh://git@host:port: a repo is at SSHURL() + "/" +
+// org/name + ".git". It logs in with a key registered for a principal (AdminService.AddSSHKey).
+func (g *GitDB) SSHURL() string { return "ssh://git@" + g.c.SSHAddr(0) }
+
+// SSHCommand is a core.sshCommand (GIT_SSH_COMMAND) that logs in to SSHURL with the private
+// key in keyFile and nothing else, trusting whatever host key the router has.
+func SSHCommand(keyFile string) string { return testcluster.SSHCommand(keyFile) }
+
 // Client dials the public API with token (empty for anonymous). It is closed when the test
 // ends.
 func (g *GitDB) Client(t testing.TB, token string) *client.Client {
