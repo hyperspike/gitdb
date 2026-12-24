@@ -775,8 +775,11 @@ type GitAccess struct {
 	//   push      receive-pack, recorded only when a ref of it was refused: one record,
 	//             naming the first such ref
 	//   auth      refused before the service ran (authentication or authorization). An
-	//             anonymous HTTP request answered with a challenge is not recorded: git sends
-	//             one ahead of every authenticated session.
+	//             anonymous HTTP request answered with a challenge is held for
+	//             git_access_challenge_hold: git sends one ahead of every authenticated
+	//             session, and a request with credentials from the same address for the same
+	//             path on the same router drops it. Otherwise it is recorded, reason
+	//             "anonymous", once per address and path, with detail "challenges: N".
 	Kind string `protobuf:"bytes,12,opt,name=kind,proto3" json:"kind,omitempty"`
 	// wants and haves are the request's counts; shallow and filter whether it asked for a
 	// shallow (deepen) or partial (filter) clone or fetch.
@@ -789,9 +792,10 @@ type GitAccess struct {
 	Duration *durationpb.Duration `protobuf:"bytes,19,opt,name=duration,proto3" json:"duration,omitempty"`
 	// outcome: "ok", "refused", "unavailable" or "error".
 	Outcome string `protobuf:"bytes,20,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	// reason is why it was refused: "unauthenticated", "forbidden" (the forge or gitdb's own
-	// grants said no), "not_found", "ref_rule" (a pushed ref), "policy" (the policy hook),
-	// "secret" (secret scanning), with the refusal's message in detail.
+	// reason is why it was refused: "unauthenticated" (bad credentials, or rate limited),
+	// "anonymous" (no credentials, and git never retried with any), "forbidden" (the forge or
+	// gitdb's own grants said no), "not_found", "ref_rule" (a pushed ref), "policy" (the policy
+	// hook), "secret" (secret scanning), with the refusal's message in detail.
 	Reason string `protobuf:"bytes,21,opt,name=reason,proto3" json:"reason,omitempty"`
 	Detail string `protobuf:"bytes,22,opt,name=detail,proto3" json:"detail,omitempty"`
 	// ref is the refused ref, for ref refusals.

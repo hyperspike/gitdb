@@ -63,6 +63,10 @@ type Config struct {
 	// GitAccess turns git access records on (M5.E2): every upload-pack exchange and every
 	// refusal, written to git_access in batches by RunGitAccess.
 	GitAccess bool
+	// ChallengeHold is git_access_challenge_hold: how long an anonymous HTTP request answered
+	// with a challenge waits for git's retry with credentials before it is recorded as a
+	// probe; 0 means 30s.
+	ChallengeHold time.Duration
 	// EventPoll is how often a caught-up event stream looks for rows no NOTIFY announced
 	// (M5.E1); 0 means 1s. Real time: it waits on PostgreSQL, not on a GitDB timeout.
 	EventPoll time.Duration
@@ -84,6 +88,7 @@ type Router struct {
 	refLog      *wake
 	gitAccess   *wake
 	access      *gitAccessWriter // nil when git access records are off
+	challenges  *challenges      // nil when git access records are off
 	endStreams  sync.Once
 	streamsDone chan struct{}
 }
@@ -108,6 +113,7 @@ func New(cfg Config) *Router {
 	}
 	if cfg.GitAccess {
 		r.access = newGitAccessWriter(cfg.Store.RecordGitAccess, r.cfg.Log, gitAccessQueue)
+		r.challenges = newChallenges(cfg.ChallengeHold, challengeKeys, r.record)
 	}
 	r.br = newBreakers(cfg.BreakerFailures, cfg.BreakerCooldown, r.cfg.Clock)
 	r.cfg.Nodes = breakerNodes{inner: cfg.Nodes, b: r.br}

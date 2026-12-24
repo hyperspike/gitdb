@@ -177,8 +177,11 @@ message GitAccess {
   //   push      receive-pack, recorded only when a ref of it was refused: one record,
   //             naming the first such ref
   //   auth      refused before the service ran (authentication or authorization). An
-  //             anonymous HTTP request answered with a challenge is not recorded: git sends
-  //             one ahead of every authenticated session.
+  //             anonymous HTTP request answered with a challenge is held for
+  //             git_access_challenge_hold: git sends one ahead of every authenticated
+  //             session, and a request with credentials from the same address for the same
+  //             path on the same router drops it. Otherwise it is recorded, reason
+  //             "anonymous", once per address and path, with detail "challenges: N".
   string kind = 12;
   // wants and haves are the request's counts; shallow and filter whether it asked for a
   // shallow (deepen) or partial (filter) clone or fetch.
@@ -191,9 +194,10 @@ message GitAccess {
   google.protobuf.Duration duration = 19;
   // outcome: "ok", "refused", "unavailable" or "error".
   string outcome = 20;
-  // reason is why it was refused: "unauthenticated", "forbidden" (the forge or gitdb's own
-  // grants said no), "not_found", "ref_rule" (a pushed ref), "policy" (the policy hook),
-  // "secret" (secret scanning), with the refusal's message in detail.
+  // reason is why it was refused: "unauthenticated" (bad credentials, or rate limited),
+  // "anonymous" (no credentials, and git never retried with any), "forbidden" (the forge or
+  // gitdb's own grants said no), "not_found", "ref_rule" (a pushed ref), "policy" (the policy
+  // hook), "secret" (secret scanning), with the refusal's message in detail.
   string reason = 21;
   string detail = 22;
   // ref is the refused ref, for ref refusals.

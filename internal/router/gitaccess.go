@@ -258,11 +258,19 @@ func (w *gitAccessWriter) run(ctx context.Context) {
 	}
 }
 
-// RunGitAccess writes git access records until ctx ends. Without it, none are written.
+// RunGitAccess writes git access records until ctx ends, and records parked challenges whose
+// hold passed. Without it, none are written. When ctx ends, every parked challenge is
+// written, then what is queued.
 func (r *Router) RunGitAccess(ctx context.Context) {
-	if r.access != nil {
-		r.access.run(ctx)
+	if r.access == nil {
+		return
 	}
+	parked := make(chan struct{})
+	go func() { r.challenges.run(ctx); close(parked) }()
+	wctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	go func() { <-parked; cancel() }()
+	r.access.run(wctx)
 }
 
 // GitAccessCommitted wakes the git access streams (NOTIFY gitdb_git_access, or a reconnect).
@@ -309,6 +317,32 @@ func (r *Router) refused(ctx context.Context, via, service string, p *auth.Princ
 		a.Org, a.Repo, a.RepoPath = repo.Org, repo.ID, repo.Path
 	}
 	r.record(a)
+}
+
+// challengeKey is the key a challenge is parked under: the client's address and the path.
+func challengeKeyOf(ctx context.Context, path string) challengeKey {
+	return challengeKey{ip: telemetry.ClientAddr(ctx), path: path}
+}
+
+// challenged parks an anonymous request answered with a challenge (challenges.go). repo is
+// nil when the path didn't resolve.
+func (r *Router) challenged(ctx context.Context, service string, repo *Repo, path, gitProtocol string) {
+	if r.challenges == nil {
+		return
+	}
+	a := r.newAccess(ctx, viaHTTP, service, nil, time.Now())
+	a.Kind, a.Outcome, a.Reason, a.RepoPath, a.GitProtocol = kindAuth, outcomeRefused, reasonAnonymous, path, gitProtocol
+	if repo != nil {
+		a.Org, a.Repo, a.RepoPath = repo.Org, repo.ID, repo.Path
+	}
+	r.challenges.park(challengeKeyOf(ctx, path), a)
+}
+
+// retried drops the challenge parked for this client and path: git's retry with credentials.
+func (r *Router) retried(ctx context.Context, path string) {
+	if r.challenges != nil {
+		r.challenges.retried(challengeKeyOf(ctx, path))
+	}
 }
 
 // pushRefused records a push some of whose refs were refused for access, a ref rule, the

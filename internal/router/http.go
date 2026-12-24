@@ -78,16 +78,18 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	ctx := telemetry.WithUserAgent(telemetry.WithClientAddr(req.Context(), r.clientAddr(req)), req.UserAgent())
 	gitProtocol := req.Header.Get("Git-Protocol")
 	// refused records a refusal before the service ran (M5.E2). An anonymous request answered
-	// with a challenge isn't one: git sends such a request ahead of every authenticated
-	// session over HTTP, and sends its credentials only once challenged.
+	// with a challenge is parked instead (challenged): git sends one ahead of every
+	// authenticated session, and its retry with credentials drops it.
+	svc := strings.TrimPrefix(service, "git-")
 	refused := func(p *auth.Principal, repo *Repo, reason, detail string) {
-		r.refused(ctx, viaHTTP, strings.TrimPrefix(service, "git-"), p, repo, repoPath, gitProtocol, reason, detail)
+		r.refused(ctx, viaHTTP, svc, p, repo, repoPath, gitProtocol, reason, detail)
 	}
 
 	// Authenticate, resolve, authorize. A repo the caller can't read is 404 rather than 403,
 	// so names don't leak (M1.I2); an anonymous caller is asked for credentials first.
 	var p *auth.Principal
 	if secret, has := auth.Credentials(req); has {
+		r.retried(ctx, repoPath) // whatever comes of it, this is git's retry, not a probe
 		var err error
 		if p, err = r.cfg.Auth.AuthenticateFrom(ctx, secret, req.RemoteAddr); err != nil {
 			if errors.Is(err, auth.ErrRateLimited) {
@@ -113,6 +115,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	repo, err := r.cfg.Store.ResolveRepo(ctx, repoPath)
 	if errors.Is(err, ErrNotFound) {
 		if p == nil {
+			r.challenged(ctx, svc, nil, repoPath, gitProtocol)
 			challenge(w)
 		} else {
 			refused(p, nil, reasonNotFound, "no such repository")
@@ -143,6 +146,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case role >= need:
 	case p == nil:
+		r.challenged(ctx, svc, &repo, repoPath, gitProtocol)
 		challenge(w)
 		return
 	case role < auth.Read:

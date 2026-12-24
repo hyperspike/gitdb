@@ -169,6 +169,10 @@ type Router struct {
 	// front door, in git_access (M5.E2), for EventService.StreamGitAccess and ListGitAccess.
 	// The reconciler keeps them for git_access_retention.
 	GitAccess bool `key:"git_access" default:"true" help:"record clones, fetches and git refusals in git_access, for StreamGitAccess"`
+	// GitAccessChallengeHold is how long an anonymous HTTP request answered with a challenge
+	// waits for git's retry with credentials (from the same address, for the same path, on
+	// this router) before it is recorded as a probe, reason anonymous.
+	GitAccessChallengeHold Duration `key:"git_access_challenge_hold" default:"30s" help:"how long an anonymous git-over-HTTPS challenge waits for the retry with credentials before it is recorded as a probe"`
 
 	ReplicationFactor int `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum       int `key:"write_quorum" design:"write_quorum"`

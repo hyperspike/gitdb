@@ -208,7 +208,7 @@ func (noCredentials) LookupCredential(context.Context, []byte) (auth.Principal, 
 
 // A refusal at the HTTP front door is recorded, with the path asked for when it named no repo.
 // The anonymous request git sends before its credentials is answered with a challenge, and
-// not recorded.
+// the request with credentials that follows drops it (challenges.go).
 func TestGitAccessFrontDoor(t *testing.T) {
 	r, rec := testRouter(fakeStore{})
 	r.cfg.Auth = auth.NewAuthenticator(noCredentials{}, time.Minute, clockwork.NewRealClock())

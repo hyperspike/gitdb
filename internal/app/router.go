@@ -575,7 +575,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
 		BreakerFailures:  cfg.BreakerFailures, BreakerCooldown: cfg.BreakerCooldown.D(),
-		GitAccess: cfg.GitAccess,
+		GitAccess: cfg.GitAccess, ChallengeHold: cfg.GitAccessChallengeHold.D(),
 	}
 	if provider != nil {
 		cfgR.Provider = provider

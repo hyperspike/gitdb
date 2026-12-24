@@ -328,3 +328,56 @@ func TestGitAccessStream(t *testing.T) {
 	fresh := openAccess(bearer(tctx(t), root), t, ev, &gitv1.StreamGitAccessRequest{})
 	fresh.quiet(1500 * time.Millisecond)
 }
+
+// M5.E2: an anonymous probe of a private repo over HTTP, a challenge git never follows with
+// credentials, is recorded once the hold passes, as reason anonymous; the challenge ahead of
+// an authenticated clone is git's retry and is not.
+func TestGitAccessAnonymousProbe(t *testing.T) {
+	c := New(t, Options{Nodes: 3, Routers: 1, Env: []string{"GITDB_GIT_ACCESS_CHALLENGE_HOLD=1s"}})
+	api := int64(c.Seed("acme/api", false))
+	alice := c.Token("alice", "acme", "write")
+	rita := c.Token("rita", "acme", "read")
+	olga := c.Token("olga", "acme", "admin")
+	g := newGitClient(t)
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	g.commit(src, "a", "1")
+	g.run(src, "push", "-q", c.RepoURL(0, "acme/api", alice), "main")
+	g.run(t.TempDir(), "clone", "-q", c.RepoURL(0, "acme/api", rita), ".")
+	ev := gitv1.NewEventServiceClient(c.APIConn(0))
+	org := openAccess(bearer(tctx(t), olga), t, ev, &gitv1.StreamGitAccessRequest{Scope: &gitv1.StreamGitAccessRequest_Org{Org: "acme"}})
+
+	for range 2 {
+		if out, err := g.try(t.TempDir(), "ls-remote", c.RepoURL(0, "acme/api", "")); err == nil {
+			t.Fatalf("anonymous ls-remote of a private repo: %s", out)
+		}
+	}
+	anonymous := func(r *gitv1.GitAccess) bool { return r.GetReason() == "anonymous" }
+	// The two probes are one record when the second came inside the first's hold, as it
+	// usually does; under load they may be two.
+	challenges := func(rs []*gitv1.GitAccess) int {
+		n := 0
+		for _, r := range rs {
+			if anonymous(r) {
+				var k int
+				if _, err := fmt.Sscanf(r.GetDetail(), "challenges: %d", &k); err != nil {
+					t.Fatalf("probe detail %q", r.GetDetail())
+				}
+				n += k
+			}
+		}
+		return n
+	}
+	got := org.until(func(rs []*gitv1.GitAccess) bool { return challenges(rs) >= 2 })
+	for _, r := range got {
+		if anonymous(r) && (r.GetKind() != "auth" || r.GetOutcome() != "refused" || r.GetPrincipalId() != 0 || r.GetRepositoryId() != api ||
+			r.GetTransport() != "http" || r.GetService() != "upload-pack" || r.GetClientIp() != "127.0.0.1") {
+			t.Fatalf("probe record %s", show([]*gitv1.GitAccess{r}))
+		}
+	}
+	// The push's and the clone's challenges were followed by credentials: they aren't probes.
+	org.quiet(2500 * time.Millisecond)
+	if n := challenges(got); n != 2 {
+		t.Fatalf("%d anonymous challenges recorded: %s", n, show(got))
+	}
+}
