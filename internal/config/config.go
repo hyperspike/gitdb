@@ -58,6 +58,7 @@ var Defaults = map[string]string{
 	"kek_rotation":               "90d",
 	"audit_retention":            "1y",
 	"access_log_retention":       "90d",
+	"git_access_retention":       "7d",
 	"pg_backup_retention":        "30d",
 	"prepare_workers_per_disk":   "4",
 	"bulk_stream_window":         "16 MiB",
@@ -164,6 +165,10 @@ type Router struct {
 	// AccessLog is where read access records go (M4.O3). They are Confidential (design
 	// §11.6) where the service log is Internal, so they get their own stream.
 	AccessLog string `key:"access_log" default:"stdout" help:"read access log: stdout, stderr, a file path (appended, mode 0600) or off"`
+	// GitAccess records every clone, fetch and ref advertisement, and every refusal at the git
+	// front door, in git_access (M5.E2), for EventService.StreamGitAccess and ListGitAccess.
+	// The reconciler keeps them for git_access_retention.
+	GitAccess bool `key:"git_access" default:"true" help:"record clones, fetches and git refusals in git_access, for StreamGitAccess"`
 
 	ReplicationFactor int `key:"replication_factor" design:"replication_factor"`
 	WriteQuorum       int `key:"write_quorum" design:"write_quorum"`
@@ -339,6 +344,9 @@ type Reconciler struct {
 	KEKSnapshotRetention Duration `key:"kek_snapshot_retention" design:"kek_snapshot_retention"`
 	AuditRetention       Duration `key:"audit_retention" design:"audit_retention"`
 	PGBackupRetention    Duration `key:"pg_backup_retention" design:"pg_backup_retention"`
+	// GitAccessRetention is how long git_access keeps a record (M5.E2). A forge consuming
+	// StreamGitAccess keeps its own copy, so this only has to cover its downtime.
+	GitAccessRetention Duration `key:"git_access_retention" design:"git_access_retention" help:"how long git_access keeps clone, fetch and refusal records"`
 }
 
 // Operator configures gitdb-operator, the Kubernetes operator for node lifecycle (M4.K1). It

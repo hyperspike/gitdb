@@ -53,6 +53,9 @@ type Store interface {
 	// RotateRouterKeys deletes expired router_keys and adds the next key when due (M2.C5).
 	RotateRouterKeys(ctx context.Context, rotation, lead time.Duration,
 		newKey func(context.Context) (string, []byte, error)) (bool, int64, error)
+	// PruneGitAccess deletes up to limit git_access records older than age, oldest first, and
+	// returns how many (M5.E2).
+	PruneGitAccess(ctx context.Context, age time.Duration, limit int) (int64, error)
 	ScanStore
 	MaintStore
 	PoolStore
@@ -144,6 +147,9 @@ type Config struct {
 	// BackupRetention is backup_retention: bundles no restore point inside it needs are
 	// deleted (0: 30d).
 	BackupRetention time.Duration
+	// GitAccessRetention is git_access_retention: older git access records are deleted
+	// (M5.E2; 0: 7d).
+	GitAccessRetention time.Duration
 	// DeleteGrace is delete_grace: a deleted repo's replicas are purged once it has been
 	// deleted this long, or at once if its delete asked for that (M6.D1).
 	DeleteGrace time.Duration
@@ -191,6 +197,7 @@ type metrics struct {
 	restoreTests  *prometheus.CounterVec
 	erasures      *prometheus.CounterVec
 	expired       prometheus.Counter
+	gitAccess     prometheus.Counter
 	swept         prometheus.Counter
 	status        statusMetrics
 	kekErrors     *prometheus.CounterVec
@@ -275,6 +282,8 @@ func New(cfg Config) *Reconciler {
 			Help: "Daily restore tests of sampled backups, by result; a failure is the alert (design §9.2)."}, []string{"result"}),
 		expired: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backups_expired_total",
 			Help: "Backup bundles deleted past backup_retention (design §11.10)."}),
+		gitAccess: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_git_access_pruned_total",
+			Help: "Git access records deleted past git_access_retention (M5.E2)."}),
 		swept: prometheus.NewCounter(prometheus.CounterOpts{Name: "gitdb_backup_orphans_deleted_total",
 			Help: "Objects of backups that died before their manifest or row, deleted by the sweep (F17)."}),
 		transfers: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gitdb_repo_transfers_total",
@@ -284,7 +293,7 @@ func New(cfg Config) *Reconciler {
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.seconds, m.lastSuccess, m.heals, m.dead, m.aborted, m.behind, m.placed, m.moved,
 		m.rescans, m.findings, m.revoked, m.maint, m.poolSyncs, m.backups, m.backupBytes, m.backupAge, m.backupOverdue, m.kekRotations,
-		m.restores, m.restoreTests, m.erasures, m.expired, m.swept, m.transfers} {
+		m.restores, m.restoreTests, m.erasures, m.expired, m.gitAccess, m.swept, m.transfers} {
 		_ = f.Register(c)
 	}
 	m.status = newStatusMetrics()
@@ -323,7 +332,8 @@ func (r *Reconciler) Loops() []Loop {
 		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools},
 		Loop{Name: "erasure", Interval: time.Minute, Run: r.Erasures},
 		Loop{Name: "purge-deleted", Interval: time.Minute, Run: r.PurgeDeleted},
-		Loop{Name: "transfer", Interval: 10 * time.Second, Run: r.Transfers})
+		Loop{Name: "transfer", Interval: 10 * time.Second, Run: r.Transfers},
+		Loop{Name: "git-access-prune", Interval: 10 * time.Minute, Run: r.PruneGitAccess})
 	if r.cfg.OrgKEKs != nil {
 		loops = append(loops, Loop{Name: "backup", Interval: time.Minute, Run: r.Backups},
 			Loop{Name: "rotate-keks", Interval: time.Hour, Run: r.RotateKEKs})

@@ -42,3 +42,21 @@ func (r *Reconciler) ExpireBackups(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
+
+// PruneGitAccess deletes git access records older than git_access_retention (M5.E2), in
+// batches, so no one statement holds many row locks or runs long.
+func (r *Reconciler) PruneGitAccess(ctx context.Context) error {
+	keep := r.cfg.GitAccessRetention
+	if keep <= 0 {
+		keep = 7 * 24 * time.Hour
+	}
+	const batch = 5000
+	for ctx.Err() == nil {
+		n, err := r.cfg.Store.PruneGitAccess(ctx, keep, batch)
+		r.m.gitAccess.Add(float64(n))
+		if err != nil || n < batch {
+			return err
+		}
+	}
+	return ctx.Err()
+}

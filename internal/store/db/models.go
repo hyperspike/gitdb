@@ -62,6 +62,43 @@ type Credential struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type GitAccess struct {
+	ID                   int64
+	Xid                  pgtype.Uint64
+	At                   pgtype.Timestamptz
+	OrgID                *int64
+	RepoID               *int64
+	RepoPath             string
+	PrincipalID          *int64
+	CredentialID         *int64
+	AuthMethod           string
+	ActingForPrincipalID *int64
+	Transport            string
+	Service              string
+	Kind                 string
+	Wants                int32
+	Haves                int32
+	Shallow              bool
+	Filter               bool
+	BytesIn              int64
+	BytesOut             int64
+	DurationUs           int64
+	Outcome              string
+	Reason               string
+	Detail               string
+	Ref                  string
+	ClientIp             string
+	UserAgent            string
+	GitProtocol          string
+	Node                 string
+	TraceID              string
+}
+
+type GitAccessPruned struct {
+	One bool
+	Xid pgtype.Uint64
+}
+
 type GitdbSchemaVersion struct {
 	Singleton bool
 	Version   int32

@@ -1159,6 +1159,7 @@ Replication factor is 3 and Q = 2.
 | `kek_rotation` | 90d (must exceed backup retention) |
 | `erasure_window` / `kek_snapshot_retention` | 7d / 1d (the KEK store's snapshots must expire inside the window) |
 | `audit_retention` / `access_log_retention` / `pg_backup_retention` | 1y / 90d / 30d (to confirm, open question 7) |
+| `git_access_retention` | 7d (clone, fetch and refusal records in `git_access`, M5.E2; a forge keeps its own copy) |
 | Disk encryption | LUKS2, `aes-xts-plain64`, 4K sectors, workqueue bypass, kernel ≥ 6.10 |
 | `prepare_workers_per_disk` | 4 |
 | Bulk stream / connection window | 16 MiB / 64 MiB (to be tuned by benchmark) |

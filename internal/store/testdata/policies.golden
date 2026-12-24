@@ -22,6 +22,18 @@ public.backups org_fence PERMISSIVE ALL {gitdb_owner,gitdb_router}
 public.backups reconciler_all PERMISSIVE ALL {gitdb_reconciler}
   using: true
   check: true
+public.git_access org_fence PERMISSIVE SELECT {gitdb_owner,gitdb_router}
+  using: (org_id = ( SELECT gitdb.current_org() AS current_org))
+  check: 
+public.git_access owner_git_access PERMISSIVE SELECT {gitdb_owner}
+  using: (current_setting('gitdb.git_access'::text, true) = 'on'::text)
+  check: 
+public.git_access reconciler_all PERMISSIVE ALL {gitdb_reconciler}
+  using: true
+  check: true
+public.git_access router_insert PERMISSIVE INSERT {gitdb_router}
+  using: 
+  check: true
 public.nodes node_read PERMISSIVE SELECT {gitdb_node}
   using: true
   check: 

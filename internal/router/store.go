@@ -188,6 +188,65 @@ type Store interface {
 	// ForgeService says whether p holds act_as: the forge, the only writer of the reserved
 	// ref namespaces when no AuthzProvider decides (M5.M1).
 	ForgeService(ctx context.Context, p *auth.Principal) (bool, error)
+
+	// RecordGitAccess writes git access records (M5.E2), every org's, in one statement.
+	RecordGitAccess(ctx context.Context, recs []GitAccess) error
+	// GitAccessEvents is RefEvents for git_access: q's scope, Lo <= xid < Hi, id > After, in
+	// id order. Every org's needs a site admin (ErrForbidden).
+	GitAccessEvents(ctx context.Context, q EventQuery) ([]GitAccess, error)
+	// GitAccessPruned returns the highest xid retention has deleted: a cursor whose Lo is at
+	// or below it has lost records.
+	GitAccessPruned(ctx context.Context) (uint64, error)
+	// ListGitAccess returns q's records newest (highest id) first. Every org's needs a site
+	// admin (ErrForbidden).
+	ListGitAccess(ctx context.Context, q GitAccessQuery) ([]GitAccess, error)
+}
+
+// GitAccess is one git_access row (M5.E2): one upload-pack exchange, or one refusal. Org and
+// Repo are 0 for a refusal before the path resolved.
+type GitAccess struct {
+	ID          int64
+	At          time.Time
+	Org         int64
+	Repo        transport.RepoID
+	RepoPath    string
+	Principal   int64
+	Credential  int64
+	AuthMethod  string
+	ActingFor   int64
+	Transport   string
+	Service     string
+	Kind        string
+	Wants       int32
+	Haves       int32
+	Shallow     bool
+	Filter      bool
+	BytesIn     int64
+	BytesOut    int64
+	Duration    time.Duration
+	Outcome     string
+	Reason      string
+	Detail      string
+	Ref         string
+	ClientIP    string
+	UserAgent   string
+	GitProtocol string
+	Node        string
+	TraceID     string
+}
+
+// GitAccessQuery selects git_access rows for ListGitAccess. Repo set reads that repo (Org
+// must be its org); Org alone, that org; neither, every org, for Actor if a site admin. Zero
+// values filter nothing; Before keeps ids below it.
+type GitAccessQuery struct {
+	Org          int64
+	Repo         transport.RepoID
+	Actor        *auth.Principal
+	Principal    int64
+	Since, Until time.Time
+	Outcome      string
+	Before       int64
+	Limit        int
 }
 
 // EventQuery selects ref_log rows for the event stream (M5.E1). Repo set reads that repo
