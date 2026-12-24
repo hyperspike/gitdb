@@ -99,7 +99,21 @@ func (s eventServer) StreamRefUpdates(req *gitv1.StreamRefUpdatesRequest, stream
 		r.api.streams.Dec()
 		r.observeAPI(ctx, gitv1.EventService_StreamRefUpdates_FullMethodName, start, err, "")
 	}()
-	ctx, q, err := s.scope(ctx, req)
+	if err := r.draining(); err != nil {
+		return err
+	}
+	var repo *gitv1.Repository
+	var org *string
+	switch x := req.GetScope().(type) {
+	case *gitv1.StreamRefUpdatesRequest_Repository:
+		repo = x.Repository
+	case *gitv1.StreamRefUpdatesRequest_Org:
+		org = &x.Org
+	}
+	ctx, q, err := s.scope(ctx, repo, org, true, func(ctx context.Context, q EventQuery) error {
+		_, err := r.cfg.Store.RefEvents(ctx, q)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -108,25 +122,78 @@ func (s eventServer) StreamRefUpdates(req *gitv1.StreamRefUpdatesRequest, stream
 			return status.Error(codes.InvalidArgument, "ref_prefixes has an empty prefix")
 		}
 	}
+	cur, err := r.startCursor(ctx, req.GetCursor(), req.GetStartAtNow(), 0)
+	if err != nil {
+		return err
+	}
+	return streamEvents(ctx, r, r.refLog, q, cur, eventFeed[RefEvent, gitv1.RefEvent]{
+		read: r.cfg.Store.RefEvents,
+		seq:  func(e RefEvent) int64 { return e.Seq },
+		conv: func(e RefEvent) *gitv1.RefEvent { return refEvent(e, req.GetRefPrefixes()) },
+		send: func(events []*gitv1.RefEvent, cursor string) error {
+			return stream.Send(&gitv1.StreamRefUpdatesResponse{Events: events, Cursor: cursor})
+		},
+		what: "ref events",
+	})
+}
+
+// draining refuses a new stream while the router drains (EndStreams).
+func (r *Router) draining() error {
+	select {
+	case <-r.streamsDone:
+		return status.Error(codes.Unavailable, "router draining")
+	default:
+		return nil
+	}
+}
+
+// startCursor is where a stream begins: the request's cursor, the horizon (start_at_now), or
+// the oldest retained row. A cursor above the horizon is from another database; one whose lo
+// is at or below pruned has lost rows to retention. Both are OUT_OF_RANGE.
+func (r *Router) startCursor(ctx context.Context, cursor string, now bool, pruned uint64) (eventCursor, error) {
 	horizon, err := r.cfg.Store.EventHorizon(ctx)
 	if err != nil {
-		return r.apiInternal(ctx, "event horizon", err)
+		return eventCursor{}, r.apiInternal(ctx, "event horizon", err)
 	}
-	var cur eventCursor
 	switch {
-	case req.GetCursor() != "":
-		if cur, err = decodeEventCursor(req.GetCursor()); err != nil {
-			return err
+	case cursor != "":
+		cur, err := decodeEventCursor(cursor)
+		if err != nil {
+			return cur, err
 		}
 		if cur.Hi > horizon {
-			return status.Error(codes.OutOfRange, "cursor is not from this cluster's history; resync and start again from start_at_now")
+			return cur, status.Error(codes.OutOfRange, "cursor is not from this cluster's history; resync and start again from start_at_now")
 		}
-	case req.GetStartAtNow():
-		cur = eventCursor{Lo: horizon, Hi: horizon}
+		if pruned > 0 && cur.Lo <= pruned {
+			return cur, status.Error(codes.OutOfRange, "cursor is past retention; resync and start again from start_at_now")
+		}
+		return cur, nil
+	case now:
+		return eventCursor{Lo: horizon, Hi: horizon}, nil
+	case pruned > 0:
+		return eventCursor{Lo: pruned + 1, Hi: pruned + 1}, nil
 	}
+	return eventCursor{}, nil
+}
+
+// eventFeed is what streamEvents needs of one outbox: reading a batch's rows of a scope,
+// each row's position, its message (nil when a filter drops it), and sending a response.
+type eventFeed[R, E any] struct {
+	read func(context.Context, EventQuery) ([]R, error)
+	seq  func(R) int64
+	conv func(R) *E
+	send func(events []*E, cursor string) error
+	// batch, when set, is called as each new batch begins; an error ends the stream.
+	batch func(ctx context.Context, cur eventCursor) error
+	what  string
+}
+
+// streamEvents sends the rows of q's scope after cur, then keeps the stream open and sends
+// new ones as they commit, woken by w (M5.E1).
+func streamEvents[R, E any](ctx context.Context, r *Router, w *wake, q EventQuery, cur eventCursor, f eventFeed[R, E]) error {
 	// The first response carries the starting cursor, so a consumer that started now has a
 	// position to save before any event.
-	if err := stream.Send(&gitv1.StreamRefUpdatesResponse{Cursor: cur.encode()}); err != nil {
+	if err := f.send(nil, cur.encode()); err != nil {
 		return err
 	}
 	sent, lastSend := cur, time.Now()
@@ -135,8 +202,8 @@ func (s eventServer) StreamRefUpdates(req *gitv1.StreamRefUpdatesRequest, stream
 		poll = time.Second
 	}
 	for {
-		woken := r.refLog.C() // before reading, so a commit during the read isn't missed
-		var events []*gitv1.RefEvent
+		woken := w.C() // before reading, so a commit during the read isn't missed
+		var events []*E
 		idle := false
 		if cur.Lo == cur.Hi {
 			h, err := r.cfg.Store.EventHorizon(ctx)
@@ -145,21 +212,26 @@ func (s eventServer) StreamRefUpdates(req *gitv1.StreamRefUpdatesRequest, stream
 			}
 			if h > cur.Hi {
 				cur = eventCursor{Lo: cur.Lo, Hi: h}
+				if f.batch != nil {
+					if err := f.batch(ctx, cur); err != nil {
+						return err
+					}
+				}
 			} else {
 				idle = true
 			}
 		} else {
 			q.Lo, q.Hi, q.After = cur.Lo, cur.Hi, cur.Seq
-			rows, err := r.cfg.Store.RefEvents(ctx, q)
+			rows, err := f.read(ctx, q)
 			if errors.Is(err, ErrForbidden) {
 				return status.Error(codes.PermissionDenied, "every org's events need a site admin")
 			}
 			if err != nil {
-				return r.apiErr(ctx, "ref events", err)
+				return r.apiErr(ctx, f.what, err)
 			}
 			for _, e := range rows {
-				cur.Seq = e.Seq
-				if ev := refEvent(e, req.GetRefPrefixes()); ev != nil {
+				cur.Seq = f.seq(e)
+				if ev := f.conv(e); ev != nil {
 					events = append(events, ev)
 				}
 			}
@@ -168,7 +240,7 @@ func (s eventServer) StreamRefUpdates(req *gitv1.StreamRefUpdatesRequest, stream
 			}
 		}
 		if len(events) > 0 || (cur != sent && time.Since(lastSend) >= eventIdle) {
-			if err := stream.Send(&gitv1.StreamRefUpdatesResponse{Events: events, Cursor: cur.encode()}); err != nil {
+			if err := f.send(events, cur.encode()); err != nil {
 				return err
 			}
 			sent, lastSend = cur, time.Now()
@@ -193,43 +265,58 @@ func (s eventServer) StreamRefUpdates(req *gitv1.StreamRefUpdatesRequest, stream
 	}
 }
 
-// scope authorizes the request's scope and returns the query for it.
-func (s eventServer) scope(ctx context.Context, req *gitv1.StreamRefUpdatesRequest) (context.Context, EventQuery, error) {
+// scope authorizes a stream's or list's scope (one repo, an org by name, or every org) and
+// returns the query for it. readers lets a repo's readers have the repo; without it, a repo
+// needs an admin of its org. probe asks the store whether the caller may read every org: it
+// is called with an empty range, so it reads nothing.
+func (s eventServer) scope(ctx context.Context, repoScope *gitv1.Repository, orgScope *string, readers bool,
+	probe func(context.Context, EventQuery) error) (context.Context, EventQuery, error) {
 	r := s.r
-	select {
-	case <-r.streamsDone:
-		return ctx, EventQuery{}, status.Error(codes.Unavailable, "router draining")
-	default:
-	}
 	ctx, p, err := r.apiAuthenticate(ctx)
 	if err != nil {
 		return ctx, EventQuery{}, err
 	}
 	q := EventQuery{Actor: p, Limit: eventPage}
-	switch x := req.GetScope().(type) {
-	case *gitv1.StreamRefUpdatesRequest_Repository:
-		ctx, repo, err := r.apiRepo(ctx, p, x.Repository, auth.Read)
+	orgAdmin := func(org int64) (bool, error) {
+		if p.OrgLimit != 0 && p.OrgLimit != org {
+			return false, nil
+		}
+		admin, err := r.cfg.Store.OrgAdmin(ctx, p, org)
+		if err != nil {
+			return false, r.apiInternal(ctx, "org admin", err)
+		}
+		return admin, nil
+	}
+	switch {
+	case repoScope != nil:
+		ctx, repo, err := r.apiRepo(ctx, p, repoScope, auth.Read)
 		if err != nil {
 			return ctx, q, err
 		}
+		if !readers {
+			admin, err := orgAdmin(repo.Org)
+			if err != nil {
+				return ctx, q, err
+			}
+			if !admin {
+				return ctx, q, status.Error(codes.PermissionDenied, "a repository's git access needs an admin of its org")
+			}
+		}
 		q.Org, q.Repo = repo.Org, repo.ID
-	case *gitv1.StreamRefUpdatesRequest_Org:
+	case orgScope != nil:
 		if p == nil {
 			return ctx, q, apiHidden(p, "org")
 		}
-		org, err := r.cfg.Store.OrgByName(ctx, x.Org)
+		org, err := r.cfg.Store.OrgByName(ctx, *orgScope)
 		if errors.Is(err, ErrNotFound) {
 			return ctx, q, apiHidden(p, "org")
 		}
 		if err != nil {
 			return ctx, q, r.apiInternal(ctx, "resolve org", err)
 		}
-		if p.OrgLimit != 0 && p.OrgLimit != org {
-			return ctx, q, apiHidden(p, "org")
-		}
-		admin, err := r.cfg.Store.OrgAdmin(ctx, p, org)
+		admin, err := orgAdmin(org)
 		if err != nil {
-			return ctx, q, r.apiInternal(ctx, "org admin", err)
+			return ctx, q, err
 		}
 		if !admin {
 			return ctx, q, apiHidden(p, "org")
@@ -239,14 +326,14 @@ func (s eventServer) scope(ctx context.Context, req *gitv1.StreamRefUpdatesReque
 		if p == nil {
 			return ctx, q, status.Error(codes.Unauthenticated, "credentials required")
 		}
-		// gitdb.ref_events checks for a site admin before it reads; an empty range asks
-		// it now, before the first response.
-		_, err := r.cfg.Store.RefEvents(ctx, EventQuery{Actor: p, Limit: 1})
+		// The store checks for a site admin before it reads; an empty range asks it now,
+		// before the first response.
+		err := probe(ctx, EventQuery{Actor: p, Limit: 1})
 		if p.OrgLimit != 0 || errors.Is(err, ErrForbidden) {
 			return ctx, q, status.Error(codes.PermissionDenied, "every org's events need a site admin")
 		}
 		if err != nil {
-			return ctx, q, r.apiInternal(ctx, "ref events", err)
+			return ctx, q, r.apiInternal(ctx, "every org's events", err)
 		}
 	}
 	return ctx, q, nil

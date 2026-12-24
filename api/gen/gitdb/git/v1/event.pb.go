@@ -743,7 +743,8 @@ func (x *ListGitAccessResponse) GetNextPageToken() string {
 	return ""
 }
 
-// GitAccess is one git exchange, or one refusal, as the router saw it.
+// GitAccess is one git exchange, or one refusal, as the router saw it. A protocol v0 SSH
+// session is one exchange.
 type GitAccess struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// id is unique in this cluster and increases with time, but records commit out of id
@@ -769,9 +770,13 @@ type GitAccess struct {
 	//   clone     upload-pack fetch with wants and no haves
 	//   fetch     upload-pack fetch with haves (negotiation rounds are each a record)
 	//   ls-refs   protocol v2 ls-refs
-	//   advertise the v0 ref advertisement, or v2 capability advertisement
-	//   push      receive-pack (recorded only when refused, or a ref of it was)
-	//   auth      refused before the service ran (authentication or authorization)
+	//   advertise the v0 ref advertisement, or v2 capability advertisement (also a v0 SSH
+	//             session that wanted nothing, and v2 commands other than ls-refs and fetch)
+	//   push      receive-pack, recorded only when a ref of it was refused: one record,
+	//             naming the first such ref
+	//   auth      refused before the service ran (authentication or authorization). An
+	//             anonymous HTTP request answered with a challenge is not recorded: git sends
+	//             one ahead of every authenticated session.
 	Kind string `protobuf:"bytes,12,opt,name=kind,proto3" json:"kind,omitempty"`
 	// wants and haves are the request's counts; shallow and filter whether it asked for a
 	// shallow (deepen) or partial (filter) clone or fetch.
