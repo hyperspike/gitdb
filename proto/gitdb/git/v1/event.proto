@@ -3,6 +3,7 @@ syntax = "proto3";
 package gitdb.git.v1;
 
 import "gitdb/git/v1/common.proto";
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // EventService streams committed ref updates: ref_log is the outbox (M5.E1). There are no
@@ -24,6 +25,22 @@ service EventService {
   // resume (history retention passed it, or it comes from another database): the consumer
   // resyncs and starts again from start_at_now.
   rpc StreamRefUpdates(StreamRefUpdatesRequest) returns (stream StreamRefUpdatesResponse);
+
+  // StreamGitAccess sends every git access record (git_access, M5.E2) committed after the
+  // cursor, then keeps the stream open and sends new ones as they commit: each upload-pack
+  // exchange (clones, fetches, ref advertisements), and every refusal at the git front door
+  // or of a pushed ref. Successful pushes are in StreamRefUpdates, not here.
+  //
+  // Delivery, ordering and cursors are as for StreamRefUpdates; handlers are keyed by the
+  // record's id. Records name who read what, so a repository's readers may not stream it:
+  // only an org's admins (for the org or one of its repositories) and site admins (for every
+  // org). OUT_OF_RANGE: the cursor is older than git_access_retention, or from another
+  // database.
+  rpc StreamGitAccess(StreamGitAccessRequest) returns (stream StreamGitAccessResponse);
+
+  // ListGitAccess pages through git access records, newest first, for an investigation or a
+  // standalone gitdb's admins. Who may list: as for StreamGitAccess.
+  rpc ListGitAccess(ListGitAccessRequest) returns (ListGitAccessResponse);
 }
 
 message StreamRefUpdatesRequest {
@@ -80,4 +97,108 @@ message RefUpdate {
   string name = 1;
   string old_target = 2;
   string new_target = 3;
+}
+
+message StreamGitAccessRequest {
+  // cursor is a response's cursor. Empty starts at the oldest retained record, unless
+  // start_at_now is set.
+  string cursor = 1;
+  // start_at_now (with an empty cursor) starts with records committed from now on.
+  bool start_at_now = 2;
+  // scope: one repository, one org (by name), or (unset) every org.
+  oneof scope {
+    Repository repository = 3;
+    string org = 4;
+  }
+}
+
+message StreamGitAccessResponse {
+  // records are in commit order; may be empty, to move the cursor or show the stream is
+  // alive.
+  repeated GitAccess records = 1;
+  // cursor resumes after these records.
+  string cursor = 2;
+}
+
+message ListGitAccessRequest {
+  // scope: one repository, one org (by name), or (unset) every org.
+  oneof scope {
+    Repository repository = 1;
+    string org = 2;
+  }
+  // principal_id keeps only one principal's records; 0 keeps all.
+  int64 principal_id = 3;
+  // since and until bound at (since inclusive, until exclusive); unset is unbounded.
+  google.protobuf.Timestamp since = 4;
+  google.protobuf.Timestamp until = 5;
+  // outcome keeps only records with this outcome ("ok", "refused", ...); empty keeps all.
+  string outcome = 6;
+  // page_size is at most 1000; 0 means 100.
+  int32 page_size = 7;
+  // page_token is a response's next_page_token.
+  string page_token = 8;
+}
+
+message ListGitAccessResponse {
+  // records, newest first.
+  repeated GitAccess records = 1;
+  // next_page_token is empty on the last page.
+  string next_page_token = 2;
+}
+
+// GitAccess is one git exchange, or one refusal, as the router saw it.
+message GitAccess {
+  // id is unique in this cluster and increases with time, but records commit out of id
+  // order: resume with the stream's cursor, never by id.
+  int64 id = 1;
+  google.protobuf.Timestamp at = 2;
+  int64 org_id = 3;
+  // repository_id is 0 when the refusal came before the path resolved to a repository (an
+  // unknown path); repository_path is then the path asked for.
+  int64 repository_id = 4;
+  string repository_path = 5;
+  // principal_id is 0 for an anonymous caller. credential_id and auth_method as in
+  // authz.v1.CheckRequest.
+  int64 principal_id = 6;
+  int64 credential_id = 7;
+  string auth_method = 8;
+  int64 acting_for_principal_id = 9;
+  // transport: "http" or "ssh".
+  string transport = 10;
+  // service: "upload-pack" or "receive-pack".
+  string service = 11;
+  // kind, from the request the router parsed:
+  //   clone     upload-pack fetch with wants and no haves
+  //   fetch     upload-pack fetch with haves (negotiation rounds are each a record)
+  //   ls-refs   protocol v2 ls-refs
+  //   advertise the v0 ref advertisement, or v2 capability advertisement
+  //   push      receive-pack (recorded only when refused, or a ref of it was)
+  //   auth      refused before the service ran (authentication or authorization)
+  string kind = 12;
+  // wants and haves are the request's counts; shallow and filter whether it asked for a
+  // shallow (deepen) or partial (filter) clone or fetch.
+  int32 wants = 13;
+  int32 haves = 14;
+  bool shallow = 15;
+  bool filter = 16;
+  int64 bytes_in = 17;
+  int64 bytes_out = 18;
+  google.protobuf.Duration duration = 19;
+  // outcome: "ok", "refused", "unavailable" or "error".
+  string outcome = 20;
+  // reason is why it was refused: "unauthenticated", "forbidden" (the forge or gitdb's own
+  // grants said no), "not_found", "ref_rule" (a pushed ref), "policy" (the policy hook),
+  // "secret" (secret scanning), with the refusal's message in detail.
+  string reason = 21;
+  string detail = 22;
+  // ref is the refused ref, for ref refusals.
+  string ref = 23;
+  // client_ip as the router saw it (behind trusted proxies, the client's); empty if unknown.
+  string client_ip = 24;
+  // user_agent: the HTTP User-Agent, or the SSH client's version string.
+  string user_agent = 25;
+  // git_protocol is the GIT_PROTOCOL the client asked for, such as "version=2".
+  string git_protocol = 26;
+  string node = 27;
+  string trace_id = 28;
 }

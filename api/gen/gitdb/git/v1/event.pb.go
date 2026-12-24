@@ -9,6 +9,7 @@ package gitv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -393,11 +394,646 @@ func (x *RefUpdate) GetNewTarget() string {
 	return ""
 }
 
+type StreamGitAccessRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// cursor is a response's cursor. Empty starts at the oldest retained record, unless
+	// start_at_now is set.
+	Cursor string `protobuf:"bytes,1,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// start_at_now (with an empty cursor) starts with records committed from now on.
+	StartAtNow bool `protobuf:"varint,2,opt,name=start_at_now,json=startAtNow,proto3" json:"start_at_now,omitempty"`
+	// scope: one repository, one org (by name), or (unset) every org.
+	//
+	// Types that are valid to be assigned to Scope:
+	//
+	//	*StreamGitAccessRequest_Repository
+	//	*StreamGitAccessRequest_Org
+	Scope         isStreamGitAccessRequest_Scope `protobuf_oneof:"scope"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamGitAccessRequest) Reset() {
+	*x = StreamGitAccessRequest{}
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamGitAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamGitAccessRequest) ProtoMessage() {}
+
+func (x *StreamGitAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamGitAccessRequest.ProtoReflect.Descriptor instead.
+func (*StreamGitAccessRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_event_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StreamGitAccessRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *StreamGitAccessRequest) GetStartAtNow() bool {
+	if x != nil {
+		return x.StartAtNow
+	}
+	return false
+}
+
+func (x *StreamGitAccessRequest) GetScope() isStreamGitAccessRequest_Scope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *StreamGitAccessRequest) GetRepository() *Repository {
+	if x != nil {
+		if x, ok := x.Scope.(*StreamGitAccessRequest_Repository); ok {
+			return x.Repository
+		}
+	}
+	return nil
+}
+
+func (x *StreamGitAccessRequest) GetOrg() string {
+	if x != nil {
+		if x, ok := x.Scope.(*StreamGitAccessRequest_Org); ok {
+			return x.Org
+		}
+	}
+	return ""
+}
+
+type isStreamGitAccessRequest_Scope interface {
+	isStreamGitAccessRequest_Scope()
+}
+
+type StreamGitAccessRequest_Repository struct {
+	Repository *Repository `protobuf:"bytes,3,opt,name=repository,proto3,oneof"`
+}
+
+type StreamGitAccessRequest_Org struct {
+	Org string `protobuf:"bytes,4,opt,name=org,proto3,oneof"`
+}
+
+func (*StreamGitAccessRequest_Repository) isStreamGitAccessRequest_Scope() {}
+
+func (*StreamGitAccessRequest_Org) isStreamGitAccessRequest_Scope() {}
+
+type StreamGitAccessResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// records are in commit order; may be empty, to move the cursor or show the stream is
+	// alive.
+	Records []*GitAccess `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
+	// cursor resumes after these records.
+	Cursor        string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamGitAccessResponse) Reset() {
+	*x = StreamGitAccessResponse{}
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamGitAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamGitAccessResponse) ProtoMessage() {}
+
+func (x *StreamGitAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamGitAccessResponse.ProtoReflect.Descriptor instead.
+func (*StreamGitAccessResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_event_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *StreamGitAccessResponse) GetRecords() []*GitAccess {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
+func (x *StreamGitAccessResponse) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type ListGitAccessRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// scope: one repository, one org (by name), or (unset) every org.
+	//
+	// Types that are valid to be assigned to Scope:
+	//
+	//	*ListGitAccessRequest_Repository
+	//	*ListGitAccessRequest_Org
+	Scope isListGitAccessRequest_Scope `protobuf_oneof:"scope"`
+	// principal_id keeps only one principal's records; 0 keeps all.
+	PrincipalId int64 `protobuf:"varint,3,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
+	// since and until bound at (since inclusive, until exclusive); unset is unbounded.
+	Since *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
+	Until *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
+	// outcome keeps only records with this outcome ("ok", "refused", ...); empty keeps all.
+	Outcome string `protobuf:"bytes,6,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// page_size is at most 1000; 0 means 100.
+	PageSize int32 `protobuf:"varint,7,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// page_token is a response's next_page_token.
+	PageToken     string `protobuf:"bytes,8,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGitAccessRequest) Reset() {
+	*x = ListGitAccessRequest{}
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGitAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGitAccessRequest) ProtoMessage() {}
+
+func (x *ListGitAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGitAccessRequest.ProtoReflect.Descriptor instead.
+func (*ListGitAccessRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_event_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ListGitAccessRequest) GetScope() isListGitAccessRequest_Scope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *ListGitAccessRequest) GetRepository() *Repository {
+	if x != nil {
+		if x, ok := x.Scope.(*ListGitAccessRequest_Repository); ok {
+			return x.Repository
+		}
+	}
+	return nil
+}
+
+func (x *ListGitAccessRequest) GetOrg() string {
+	if x != nil {
+		if x, ok := x.Scope.(*ListGitAccessRequest_Org); ok {
+			return x.Org
+		}
+	}
+	return ""
+}
+
+func (x *ListGitAccessRequest) GetPrincipalId() int64 {
+	if x != nil {
+		return x.PrincipalId
+	}
+	return 0
+}
+
+func (x *ListGitAccessRequest) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+func (x *ListGitAccessRequest) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
+}
+
+func (x *ListGitAccessRequest) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *ListGitAccessRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListGitAccessRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type isListGitAccessRequest_Scope interface {
+	isListGitAccessRequest_Scope()
+}
+
+type ListGitAccessRequest_Repository struct {
+	Repository *Repository `protobuf:"bytes,1,opt,name=repository,proto3,oneof"`
+}
+
+type ListGitAccessRequest_Org struct {
+	Org string `protobuf:"bytes,2,opt,name=org,proto3,oneof"`
+}
+
+func (*ListGitAccessRequest_Repository) isListGitAccessRequest_Scope() {}
+
+func (*ListGitAccessRequest_Org) isListGitAccessRequest_Scope() {}
+
+type ListGitAccessResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// records, newest first.
+	Records []*GitAccess `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
+	// next_page_token is empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGitAccessResponse) Reset() {
+	*x = ListGitAccessResponse{}
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGitAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGitAccessResponse) ProtoMessage() {}
+
+func (x *ListGitAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGitAccessResponse.ProtoReflect.Descriptor instead.
+func (*ListGitAccessResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_event_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ListGitAccessResponse) GetRecords() []*GitAccess {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
+func (x *ListGitAccessResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// GitAccess is one git exchange, or one refusal, as the router saw it.
+type GitAccess struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// id is unique in this cluster and increases with time, but records commit out of id
+	// order: resume with the stream's cursor, never by id.
+	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	At    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	OrgId int64                  `protobuf:"varint,3,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// repository_id is 0 when the refusal came before the path resolved to a repository (an
+	// unknown path); repository_path is then the path asked for.
+	RepositoryId   int64  `protobuf:"varint,4,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	RepositoryPath string `protobuf:"bytes,5,opt,name=repository_path,json=repositoryPath,proto3" json:"repository_path,omitempty"`
+	// principal_id is 0 for an anonymous caller. credential_id and auth_method as in
+	// authz.v1.CheckRequest.
+	PrincipalId          int64  `protobuf:"varint,6,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
+	CredentialId         int64  `protobuf:"varint,7,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	AuthMethod           string `protobuf:"bytes,8,opt,name=auth_method,json=authMethod,proto3" json:"auth_method,omitempty"`
+	ActingForPrincipalId int64  `protobuf:"varint,9,opt,name=acting_for_principal_id,json=actingForPrincipalId,proto3" json:"acting_for_principal_id,omitempty"`
+	// transport: "http" or "ssh".
+	Transport string `protobuf:"bytes,10,opt,name=transport,proto3" json:"transport,omitempty"`
+	// service: "upload-pack" or "receive-pack".
+	Service string `protobuf:"bytes,11,opt,name=service,proto3" json:"service,omitempty"`
+	// kind, from the request the router parsed:
+	//   clone     upload-pack fetch with wants and no haves
+	//   fetch     upload-pack fetch with haves (negotiation rounds are each a record)
+	//   ls-refs   protocol v2 ls-refs
+	//   advertise the v0 ref advertisement, or v2 capability advertisement
+	//   push      receive-pack (recorded only when refused, or a ref of it was)
+	//   auth      refused before the service ran (authentication or authorization)
+	Kind string `protobuf:"bytes,12,opt,name=kind,proto3" json:"kind,omitempty"`
+	// wants and haves are the request's counts; shallow and filter whether it asked for a
+	// shallow (deepen) or partial (filter) clone or fetch.
+	Wants    int32                `protobuf:"varint,13,opt,name=wants,proto3" json:"wants,omitempty"`
+	Haves    int32                `protobuf:"varint,14,opt,name=haves,proto3" json:"haves,omitempty"`
+	Shallow  bool                 `protobuf:"varint,15,opt,name=shallow,proto3" json:"shallow,omitempty"`
+	Filter   bool                 `protobuf:"varint,16,opt,name=filter,proto3" json:"filter,omitempty"`
+	BytesIn  int64                `protobuf:"varint,17,opt,name=bytes_in,json=bytesIn,proto3" json:"bytes_in,omitempty"`
+	BytesOut int64                `protobuf:"varint,18,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"`
+	Duration *durationpb.Duration `protobuf:"bytes,19,opt,name=duration,proto3" json:"duration,omitempty"`
+	// outcome: "ok", "refused", "unavailable" or "error".
+	Outcome string `protobuf:"bytes,20,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// reason is why it was refused: "unauthenticated", "forbidden" (the forge or gitdb's own
+	// grants said no), "not_found", "ref_rule" (a pushed ref), "policy" (the policy hook),
+	// "secret" (secret scanning), with the refusal's message in detail.
+	Reason string `protobuf:"bytes,21,opt,name=reason,proto3" json:"reason,omitempty"`
+	Detail string `protobuf:"bytes,22,opt,name=detail,proto3" json:"detail,omitempty"`
+	// ref is the refused ref, for ref refusals.
+	Ref string `protobuf:"bytes,23,opt,name=ref,proto3" json:"ref,omitempty"`
+	// client_ip as the router saw it (behind trusted proxies, the client's); empty if unknown.
+	ClientIp string `protobuf:"bytes,24,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
+	// user_agent: the HTTP User-Agent, or the SSH client's version string.
+	UserAgent string `protobuf:"bytes,25,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
+	// git_protocol is the GIT_PROTOCOL the client asked for, such as "version=2".
+	GitProtocol   string `protobuf:"bytes,26,opt,name=git_protocol,json=gitProtocol,proto3" json:"git_protocol,omitempty"`
+	Node          string `protobuf:"bytes,27,opt,name=node,proto3" json:"node,omitempty"`
+	TraceId       string `protobuf:"bytes,28,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitAccess) Reset() {
+	*x = GitAccess{}
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitAccess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitAccess) ProtoMessage() {}
+
+func (x *GitAccess) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_git_v1_event_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitAccess.ProtoReflect.Descriptor instead.
+func (*GitAccess) Descriptor() ([]byte, []int) {
+	return file_gitdb_git_v1_event_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GitAccess) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *GitAccess) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *GitAccess) GetOrgId() int64 {
+	if x != nil {
+		return x.OrgId
+	}
+	return 0
+}
+
+func (x *GitAccess) GetRepositoryId() int64 {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return 0
+}
+
+func (x *GitAccess) GetRepositoryPath() string {
+	if x != nil {
+		return x.RepositoryPath
+	}
+	return ""
+}
+
+func (x *GitAccess) GetPrincipalId() int64 {
+	if x != nil {
+		return x.PrincipalId
+	}
+	return 0
+}
+
+func (x *GitAccess) GetCredentialId() int64 {
+	if x != nil {
+		return x.CredentialId
+	}
+	return 0
+}
+
+func (x *GitAccess) GetAuthMethod() string {
+	if x != nil {
+		return x.AuthMethod
+	}
+	return ""
+}
+
+func (x *GitAccess) GetActingForPrincipalId() int64 {
+	if x != nil {
+		return x.ActingForPrincipalId
+	}
+	return 0
+}
+
+func (x *GitAccess) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
+}
+
+func (x *GitAccess) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *GitAccess) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *GitAccess) GetWants() int32 {
+	if x != nil {
+		return x.Wants
+	}
+	return 0
+}
+
+func (x *GitAccess) GetHaves() int32 {
+	if x != nil {
+		return x.Haves
+	}
+	return 0
+}
+
+func (x *GitAccess) GetShallow() bool {
+	if x != nil {
+		return x.Shallow
+	}
+	return false
+}
+
+func (x *GitAccess) GetFilter() bool {
+	if x != nil {
+		return x.Filter
+	}
+	return false
+}
+
+func (x *GitAccess) GetBytesIn() int64 {
+	if x != nil {
+		return x.BytesIn
+	}
+	return 0
+}
+
+func (x *GitAccess) GetBytesOut() int64 {
+	if x != nil {
+		return x.BytesOut
+	}
+	return 0
+}
+
+func (x *GitAccess) GetDuration() *durationpb.Duration {
+	if x != nil {
+		return x.Duration
+	}
+	return nil
+}
+
+func (x *GitAccess) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *GitAccess) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *GitAccess) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *GitAccess) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *GitAccess) GetClientIp() string {
+	if x != nil {
+		return x.ClientIp
+	}
+	return ""
+}
+
+func (x *GitAccess) GetUserAgent() string {
+	if x != nil {
+		return x.UserAgent
+	}
+	return ""
+}
+
+func (x *GitAccess) GetGitProtocol() string {
+	if x != nil {
+		return x.GitProtocol
+	}
+	return ""
+}
+
+func (x *GitAccess) GetNode() string {
+	if x != nil {
+		return x.Node
+	}
+	return ""
+}
+
+func (x *GitAccess) GetTraceId() string {
+	if x != nil {
+		return x.TraceId
+	}
+	return ""
+}
+
 var File_gitdb_git_v1_event_proto protoreflect.FileDescriptor
 
 const file_gitdb_git_v1_event_proto_rawDesc = "" +
 	"\n" +
-	"\x18gitdb/git/v1/event.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcf\x01\n" +
+	"\x18gitdb/git/v1/event.proto\x12\fgitdb.git.v1\x1a\x19gitdb/git/v1/common.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcf\x01\n" +
 	"\x17StreamRefUpdatesRequest\x12\x16\n" +
 	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12 \n" +
 	"\fstart_at_now\x18\x02 \x01(\bR\n" +
@@ -433,9 +1069,71 @@ const file_gitdb_git_v1_event_proto_rawDesc = "" +
 	"\n" +
 	"old_target\x18\x02 \x01(\tR\toldTarget\x12\x1d\n" +
 	"\n" +
-	"new_target\x18\x03 \x01(\tR\tnewTarget2s\n" +
+	"new_target\x18\x03 \x01(\tR\tnewTarget\"\xab\x01\n" +
+	"\x16StreamGitAccessRequest\x12\x16\n" +
+	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12 \n" +
+	"\fstart_at_now\x18\x02 \x01(\bR\n" +
+	"startAtNow\x12:\n" +
+	"\n" +
+	"repository\x18\x03 \x01(\v2\x18.gitdb.git.v1.RepositoryH\x00R\n" +
+	"repository\x12\x12\n" +
+	"\x03org\x18\x04 \x01(\tH\x00R\x03orgB\a\n" +
+	"\x05scope\"d\n" +
+	"\x17StreamGitAccessResponse\x121\n" +
+	"\arecords\x18\x01 \x03(\v2\x17.gitdb.git.v1.GitAccessR\arecords\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"\xcc\x02\n" +
+	"\x14ListGitAccessRequest\x12:\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x18.gitdb.git.v1.RepositoryH\x00R\n" +
+	"repository\x12\x12\n" +
+	"\x03org\x18\x02 \x01(\tH\x00R\x03org\x12!\n" +
+	"\fprincipal_id\x18\x03 \x01(\x03R\vprincipalId\x120\n" +
+	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
+	"\x05until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x18\n" +
+	"\aoutcome\x18\x06 \x01(\tR\aoutcome\x12\x1b\n" +
+	"\tpage_size\x18\a \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\b \x01(\tR\tpageTokenB\a\n" +
+	"\x05scope\"r\n" +
+	"\x15ListGitAccessResponse\x121\n" +
+	"\arecords\x18\x01 \x03(\v2\x17.gitdb.git.v1.GitAccessR\arecords\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xcf\x06\n" +
+	"\tGitAccess\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12*\n" +
+	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x15\n" +
+	"\x06org_id\x18\x03 \x01(\x03R\x05orgId\x12#\n" +
+	"\rrepository_id\x18\x04 \x01(\x03R\frepositoryId\x12'\n" +
+	"\x0frepository_path\x18\x05 \x01(\tR\x0erepositoryPath\x12!\n" +
+	"\fprincipal_id\x18\x06 \x01(\x03R\vprincipalId\x12#\n" +
+	"\rcredential_id\x18\a \x01(\x03R\fcredentialId\x12\x1f\n" +
+	"\vauth_method\x18\b \x01(\tR\n" +
+	"authMethod\x125\n" +
+	"\x17acting_for_principal_id\x18\t \x01(\x03R\x14actingForPrincipalId\x12\x1c\n" +
+	"\ttransport\x18\n" +
+	" \x01(\tR\ttransport\x12\x18\n" +
+	"\aservice\x18\v \x01(\tR\aservice\x12\x12\n" +
+	"\x04kind\x18\f \x01(\tR\x04kind\x12\x14\n" +
+	"\x05wants\x18\r \x01(\x05R\x05wants\x12\x14\n" +
+	"\x05haves\x18\x0e \x01(\x05R\x05haves\x12\x18\n" +
+	"\ashallow\x18\x0f \x01(\bR\ashallow\x12\x16\n" +
+	"\x06filter\x18\x10 \x01(\bR\x06filter\x12\x19\n" +
+	"\bbytes_in\x18\x11 \x01(\x03R\abytesIn\x12\x1b\n" +
+	"\tbytes_out\x18\x12 \x01(\x03R\bbytesOut\x125\n" +
+	"\bduration\x18\x13 \x01(\v2\x19.google.protobuf.DurationR\bduration\x12\x18\n" +
+	"\aoutcome\x18\x14 \x01(\tR\aoutcome\x12\x16\n" +
+	"\x06reason\x18\x15 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06detail\x18\x16 \x01(\tR\x06detail\x12\x10\n" +
+	"\x03ref\x18\x17 \x01(\tR\x03ref\x12\x1b\n" +
+	"\tclient_ip\x18\x18 \x01(\tR\bclientIp\x12\x1d\n" +
+	"\n" +
+	"user_agent\x18\x19 \x01(\tR\tuserAgent\x12!\n" +
+	"\fgit_protocol\x18\x1a \x01(\tR\vgitProtocol\x12\x12\n" +
+	"\x04node\x18\x1b \x01(\tR\x04node\x12\x19\n" +
+	"\btrace_id\x18\x1c \x01(\tR\atraceId2\xaf\x02\n" +
 	"\fEventService\x12c\n" +
-	"\x10StreamRefUpdates\x12%.gitdb.git.v1.StreamRefUpdatesRequest\x1a&.gitdb.git.v1.StreamRefUpdatesResponse0\x01B\xa8\x01\n" +
+	"\x10StreamRefUpdates\x12%.gitdb.git.v1.StreamRefUpdatesRequest\x1a&.gitdb.git.v1.StreamRefUpdatesResponse0\x01\x12`\n" +
+	"\x0fStreamGitAccess\x12$.gitdb.git.v1.StreamGitAccessRequest\x1a%.gitdb.git.v1.StreamGitAccessResponse0\x01\x12X\n" +
+	"\rListGitAccess\x12\".gitdb.git.v1.ListGitAccessRequest\x1a#.gitdb.git.v1.ListGitAccessResponseB\xa8\x01\n" +
 	"\x10com.gitdb.git.v1B\n" +
 	"EventProtoP\x01Z6github.com/hyperspike/gitdb/api/gen/gitdb/git/v1;gitv1\xa2\x02\x03GGX\xaa\x02\fGitdb.Git.V1\xca\x02\fGitdb\\Git\\V1\xe2\x02\x18Gitdb\\Git\\V1\\GPBMetadata\xea\x02\x0eGitdb::Git::V1b\x06proto3"
 
@@ -451,27 +1149,45 @@ func file_gitdb_git_v1_event_proto_rawDescGZIP() []byte {
 	return file_gitdb_git_v1_event_proto_rawDescData
 }
 
-var file_gitdb_git_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_gitdb_git_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_gitdb_git_v1_event_proto_goTypes = []any{
 	(*StreamRefUpdatesRequest)(nil),  // 0: gitdb.git.v1.StreamRefUpdatesRequest
 	(*StreamRefUpdatesResponse)(nil), // 1: gitdb.git.v1.StreamRefUpdatesResponse
 	(*RefEvent)(nil),                 // 2: gitdb.git.v1.RefEvent
 	(*RefUpdate)(nil),                // 3: gitdb.git.v1.RefUpdate
-	(*Repository)(nil),               // 4: gitdb.git.v1.Repository
-	(*timestamppb.Timestamp)(nil),    // 5: google.protobuf.Timestamp
+	(*StreamGitAccessRequest)(nil),   // 4: gitdb.git.v1.StreamGitAccessRequest
+	(*StreamGitAccessResponse)(nil),  // 5: gitdb.git.v1.StreamGitAccessResponse
+	(*ListGitAccessRequest)(nil),     // 6: gitdb.git.v1.ListGitAccessRequest
+	(*ListGitAccessResponse)(nil),    // 7: gitdb.git.v1.ListGitAccessResponse
+	(*GitAccess)(nil),                // 8: gitdb.git.v1.GitAccess
+	(*Repository)(nil),               // 9: gitdb.git.v1.Repository
+	(*timestamppb.Timestamp)(nil),    // 10: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),      // 11: google.protobuf.Duration
 }
 var file_gitdb_git_v1_event_proto_depIdxs = []int32{
-	4, // 0: gitdb.git.v1.StreamRefUpdatesRequest.repository:type_name -> gitdb.git.v1.Repository
-	2, // 1: gitdb.git.v1.StreamRefUpdatesResponse.events:type_name -> gitdb.git.v1.RefEvent
-	3, // 2: gitdb.git.v1.RefEvent.updates:type_name -> gitdb.git.v1.RefUpdate
-	5, // 3: gitdb.git.v1.RefEvent.committed_at:type_name -> google.protobuf.Timestamp
-	0, // 4: gitdb.git.v1.EventService.StreamRefUpdates:input_type -> gitdb.git.v1.StreamRefUpdatesRequest
-	1, // 5: gitdb.git.v1.EventService.StreamRefUpdates:output_type -> gitdb.git.v1.StreamRefUpdatesResponse
-	5, // [5:6] is the sub-list for method output_type
-	4, // [4:5] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	9,  // 0: gitdb.git.v1.StreamRefUpdatesRequest.repository:type_name -> gitdb.git.v1.Repository
+	2,  // 1: gitdb.git.v1.StreamRefUpdatesResponse.events:type_name -> gitdb.git.v1.RefEvent
+	3,  // 2: gitdb.git.v1.RefEvent.updates:type_name -> gitdb.git.v1.RefUpdate
+	10, // 3: gitdb.git.v1.RefEvent.committed_at:type_name -> google.protobuf.Timestamp
+	9,  // 4: gitdb.git.v1.StreamGitAccessRequest.repository:type_name -> gitdb.git.v1.Repository
+	8,  // 5: gitdb.git.v1.StreamGitAccessResponse.records:type_name -> gitdb.git.v1.GitAccess
+	9,  // 6: gitdb.git.v1.ListGitAccessRequest.repository:type_name -> gitdb.git.v1.Repository
+	10, // 7: gitdb.git.v1.ListGitAccessRequest.since:type_name -> google.protobuf.Timestamp
+	10, // 8: gitdb.git.v1.ListGitAccessRequest.until:type_name -> google.protobuf.Timestamp
+	8,  // 9: gitdb.git.v1.ListGitAccessResponse.records:type_name -> gitdb.git.v1.GitAccess
+	10, // 10: gitdb.git.v1.GitAccess.at:type_name -> google.protobuf.Timestamp
+	11, // 11: gitdb.git.v1.GitAccess.duration:type_name -> google.protobuf.Duration
+	0,  // 12: gitdb.git.v1.EventService.StreamRefUpdates:input_type -> gitdb.git.v1.StreamRefUpdatesRequest
+	4,  // 13: gitdb.git.v1.EventService.StreamGitAccess:input_type -> gitdb.git.v1.StreamGitAccessRequest
+	6,  // 14: gitdb.git.v1.EventService.ListGitAccess:input_type -> gitdb.git.v1.ListGitAccessRequest
+	1,  // 15: gitdb.git.v1.EventService.StreamRefUpdates:output_type -> gitdb.git.v1.StreamRefUpdatesResponse
+	5,  // 16: gitdb.git.v1.EventService.StreamGitAccess:output_type -> gitdb.git.v1.StreamGitAccessResponse
+	7,  // 17: gitdb.git.v1.EventService.ListGitAccess:output_type -> gitdb.git.v1.ListGitAccessResponse
+	15, // [15:18] is the sub-list for method output_type
+	12, // [12:15] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_git_v1_event_proto_init() }
@@ -484,13 +1200,21 @@ func file_gitdb_git_v1_event_proto_init() {
 		(*StreamRefUpdatesRequest_Repository)(nil),
 		(*StreamRefUpdatesRequest_Org)(nil),
 	}
+	file_gitdb_git_v1_event_proto_msgTypes[4].OneofWrappers = []any{
+		(*StreamGitAccessRequest_Repository)(nil),
+		(*StreamGitAccessRequest_Org)(nil),
+	}
+	file_gitdb_git_v1_event_proto_msgTypes[6].OneofWrappers = []any{
+		(*ListGitAccessRequest_Repository)(nil),
+		(*ListGitAccessRequest_Org)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_git_v1_event_proto_rawDesc), len(file_gitdb_git_v1_event_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

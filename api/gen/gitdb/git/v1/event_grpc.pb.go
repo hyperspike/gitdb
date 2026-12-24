@@ -20,6 +20,8 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	EventService_StreamRefUpdates_FullMethodName = "/gitdb.git.v1.EventService/StreamRefUpdates"
+	EventService_StreamGitAccess_FullMethodName  = "/gitdb.git.v1.EventService/StreamGitAccess"
+	EventService_ListGitAccess_FullMethodName    = "/gitdb.git.v1.EventService/ListGitAccess"
 )
 
 // EventServiceClient is the client API for EventService service.
@@ -45,6 +47,20 @@ type EventServiceClient interface {
 	// resume (history retention passed it, or it comes from another database): the consumer
 	// resyncs and starts again from start_at_now.
 	StreamRefUpdates(ctx context.Context, in *StreamRefUpdatesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamRefUpdatesResponse], error)
+	// StreamGitAccess sends every git access record (git_access, M5.E2) committed after the
+	// cursor, then keeps the stream open and sends new ones as they commit: each upload-pack
+	// exchange (clones, fetches, ref advertisements), and every refusal at the git front door
+	// or of a pushed ref. Successful pushes are in StreamRefUpdates, not here.
+	//
+	// Delivery, ordering and cursors are as for StreamRefUpdates; handlers are keyed by the
+	// record's id. Records name who read what, so a repository's readers may not stream it:
+	// only an org's admins (for the org or one of its repositories) and site admins (for every
+	// org). OUT_OF_RANGE: the cursor is older than git_access_retention, or from another
+	// database.
+	StreamGitAccess(ctx context.Context, in *StreamGitAccessRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamGitAccessResponse], error)
+	// ListGitAccess pages through git access records, newest first, for an investigation or a
+	// standalone gitdb's admins. Who may list: as for StreamGitAccess.
+	ListGitAccess(ctx context.Context, in *ListGitAccessRequest, opts ...grpc.CallOption) (*ListGitAccessResponse, error)
 }
 
 type eventServiceClient struct {
@@ -74,6 +90,35 @@ func (c *eventServiceClient) StreamRefUpdates(ctx context.Context, in *StreamRef
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type EventService_StreamRefUpdatesClient = grpc.ServerStreamingClient[StreamRefUpdatesResponse]
 
+func (c *eventServiceClient) StreamGitAccess(ctx context.Context, in *StreamGitAccessRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamGitAccessResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &EventService_ServiceDesc.Streams[1], EventService_StreamGitAccess_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamGitAccessRequest, StreamGitAccessResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type EventService_StreamGitAccessClient = grpc.ServerStreamingClient[StreamGitAccessResponse]
+
+func (c *eventServiceClient) ListGitAccess(ctx context.Context, in *ListGitAccessRequest, opts ...grpc.CallOption) (*ListGitAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGitAccessResponse)
+	err := c.cc.Invoke(ctx, EventService_ListGitAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EventServiceServer is the server API for EventService service.
 // All implementations must embed UnimplementedEventServiceServer
 // for forward compatibility.
@@ -97,6 +142,20 @@ type EventServiceServer interface {
 	// resume (history retention passed it, or it comes from another database): the consumer
 	// resyncs and starts again from start_at_now.
 	StreamRefUpdates(*StreamRefUpdatesRequest, grpc.ServerStreamingServer[StreamRefUpdatesResponse]) error
+	// StreamGitAccess sends every git access record (git_access, M5.E2) committed after the
+	// cursor, then keeps the stream open and sends new ones as they commit: each upload-pack
+	// exchange (clones, fetches, ref advertisements), and every refusal at the git front door
+	// or of a pushed ref. Successful pushes are in StreamRefUpdates, not here.
+	//
+	// Delivery, ordering and cursors are as for StreamRefUpdates; handlers are keyed by the
+	// record's id. Records name who read what, so a repository's readers may not stream it:
+	// only an org's admins (for the org or one of its repositories) and site admins (for every
+	// org). OUT_OF_RANGE: the cursor is older than git_access_retention, or from another
+	// database.
+	StreamGitAccess(*StreamGitAccessRequest, grpc.ServerStreamingServer[StreamGitAccessResponse]) error
+	// ListGitAccess pages through git access records, newest first, for an investigation or a
+	// standalone gitdb's admins. Who may list: as for StreamGitAccess.
+	ListGitAccess(context.Context, *ListGitAccessRequest) (*ListGitAccessResponse, error)
 	mustEmbedUnimplementedEventServiceServer()
 }
 
@@ -109,6 +168,12 @@ type UnimplementedEventServiceServer struct{}
 
 func (UnimplementedEventServiceServer) StreamRefUpdates(*StreamRefUpdatesRequest, grpc.ServerStreamingServer[StreamRefUpdatesResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamRefUpdates not implemented")
+}
+func (UnimplementedEventServiceServer) StreamGitAccess(*StreamGitAccessRequest, grpc.ServerStreamingServer[StreamGitAccessResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamGitAccess not implemented")
+}
+func (UnimplementedEventServiceServer) ListGitAccess(context.Context, *ListGitAccessRequest) (*ListGitAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGitAccess not implemented")
 }
 func (UnimplementedEventServiceServer) mustEmbedUnimplementedEventServiceServer() {}
 func (UnimplementedEventServiceServer) testEmbeddedByValue()                      {}
@@ -142,17 +207,56 @@ func _EventService_StreamRefUpdates_Handler(srv interface{}, stream grpc.ServerS
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type EventService_StreamRefUpdatesServer = grpc.ServerStreamingServer[StreamRefUpdatesResponse]
 
+func _EventService_StreamGitAccess_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamGitAccessRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(EventServiceServer).StreamGitAccess(m, &grpc.GenericServerStream[StreamGitAccessRequest, StreamGitAccessResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type EventService_StreamGitAccessServer = grpc.ServerStreamingServer[StreamGitAccessResponse]
+
+func _EventService_ListGitAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGitAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EventServiceServer).ListGitAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EventService_ListGitAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EventServiceServer).ListGitAccess(ctx, req.(*ListGitAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // EventService_ServiceDesc is the grpc.ServiceDesc for EventService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var EventService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "gitdb.git.v1.EventService",
 	HandlerType: (*EventServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListGitAccess",
+			Handler:    _EventService_ListGitAccess_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "StreamRefUpdates",
 			Handler:       _EventService_StreamRefUpdates_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamGitAccess",
+			Handler:       _EventService_StreamGitAccess_Handler,
 			ServerStreams: true,
 		},
 	},
