@@ -118,3 +118,18 @@ func ClientAddr(ctx context.Context) string {
 	}
 	return a
 }
+
+type userAgentKey struct{}
+
+// WithUserAgent returns a context carrying the client's software as the front door saw it: the
+// HTTP User-Agent, or the SSH client's version string. Like the client's address, only the
+// access records keep it (M5.E2).
+func WithUserAgent(ctx context.Context, ua string) context.Context {
+	return context.WithValue(ctx, userAgentKey{}, ua)
+}
+
+// UserAgent is what WithUserAgent stored; "" if none.
+func UserAgent(ctx context.Context) string {
+	ua, _ := ctx.Value(userAgentKey{}).(string)
+	return ua
+}

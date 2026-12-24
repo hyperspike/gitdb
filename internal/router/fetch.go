@@ -114,7 +114,7 @@ func (r *Router) uploadPackAny(ctx context.Context, repo Repo, hdr transport.Upl
 	if hdr.AdvertiseRefs {
 		kind = "advertise"
 	}
-	op, in, out := r.beginRead(ctx, kind, repo, in, out)
+	op, in, out := r.beginRead(ctx, kind, repo, hdr.GitProtocol, in, out)
 	ctx = op.ctx
 	defer func() { r.endRead(op, p.node, p.gen, err) }()
 	skip := map[transport.NodeID]bool{}

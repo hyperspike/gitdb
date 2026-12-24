@@ -490,7 +490,7 @@ func (s *Server) exec(ctx context.Context, c *conn, ch ssh.Channel, command, git
 	s.m.sessions.Inc()
 	defer s.m.sessions.Dec()
 	p := *c.p
-	ctx = telemetry.WithClientAddr(ctx, c.sc.RemoteAddr().String())
+	ctx = telemetry.WithUserAgent(telemetry.WithClientAddr(ctx, c.sc.RemoteAddr().String()), string(c.sc.ClientVersion()))
 	req.Principal = &p
 	status := s.cfg.Handler.ServeGit(ctx, req, ch, ch.Stderr())
 	if status < 0 {

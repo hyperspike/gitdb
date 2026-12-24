@@ -60,6 +60,9 @@ type Config struct {
 	// (design §7.1); 0 disables breakers.
 	BreakerFailures int
 	BreakerCooldown time.Duration
+	// GitAccess turns git access records on (M5.E2): every upload-pack exchange and every
+	// refusal, written to git_access in batches by RunGitAccess.
+	GitAccess bool
 	// EventPoll is how often a caught-up event stream looks for rows no NOTIFY announced
 	// (M5.E1); 0 means 1s. Real time: it waits on PostgreSQL, not on a GitDB timeout.
 	EventPoll time.Duration
@@ -79,6 +82,8 @@ type Router struct {
 	api     apiMetrics
 
 	refLog      *wake
+	gitAccess   *wake
+	access      *gitAccessWriter // nil when git access records are off
 	endStreams  sync.Once
 	streamsDone chan struct{}
 }
@@ -97,9 +102,12 @@ func New(cfg Config) *Router {
 	if cfg.WriteQuorum <= 0 {
 		cfg.WriteQuorum = 2
 	}
-	r := &Router{cfg: cfg, inflight: map[transport.NodeID]int{}, refLog: newWake(), streamsDone: make(chan struct{})}
+	r := &Router{cfg: cfg, inflight: map[transport.NodeID]int{}, refLog: newWake(), gitAccess: newWake(), streamsDone: make(chan struct{})}
 	if cfg.Clock == nil {
 		r.cfg.Clock = clockwork.NewRealClock()
+	}
+	if cfg.GitAccess {
+		r.access = newGitAccessWriter(cfg.Store.RecordGitAccess, r.cfg.Log, gitAccessQueue)
 	}
 	r.br = newBreakers(cfg.BreakerFailures, cfg.BreakerCooldown, r.cfg.Clock)
 	r.cfg.Nodes = breakerNodes{inner: cfg.Nodes, b: r.br}
@@ -121,6 +129,9 @@ func New(cfg Config) *Router {
 	}
 	if cfg.Registerer != nil {
 		cfg.Registerer.MustRegister(r.m.freshness, r.m.pushes, r.m.phase, r.m.reads, r.m.readTime, r.m.retries, r.br.transitions, r.br.open)
+		if r.access != nil {
+			cfg.Registerer.MustRegister(r.access.dropped, r.access.written)
+		}
 		if t := cfg.Tee; t != nil {
 			cfg.Registerer.MustRegister(
 				prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_tee_buffer_bytes_in_use",

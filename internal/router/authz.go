@@ -71,15 +71,16 @@ func (r *Router) role(ctx context.Context, repo Repo, p *auth.Principal) (auth.R
 // a delete needs delete-ref, and an update the provider won't let force goes to the hook
 // runner's force-push check. A credential's or trust policy's ref patterns still narrow it.
 func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal, cmds []*command) (live []*command, blockForce []string, err error) {
-	deny := func(c *command, d authzprovider.Decision, fallback string) {
-		c.Result = fallback
+	deny := func(c *command, d authzprovider.Decision, reason, fallback string) {
+		msg := fallback
 		if d.Reason != "" {
-			c.Result = msgHook + ": " + d.Reason
+			msg = msgHook + ": " + d.Reason
 		}
+		c.refuse(reason, msg)
 	}
 	for _, c := range cmds {
 		if p != nil && len(p.Scope.RefPatterns) > 0 && !auth.MatchAnyRef(p.Scope.RefPatterns, c.Name) {
-			c.Result = msgRefScope
+			c.refuse(reasonForbidden, msgRefScope)
 			continue
 		}
 		d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, authzprovider.Write, c.Name))
@@ -87,7 +88,7 @@ func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal
 			return nil, nil, errors.Join(ErrAuthzUnavailable, err)
 		}
 		if !d.Allow {
-			deny(c, d, msgForbidden)
+			deny(c, d, reasonForbidden, msgForbidden)
 			continue
 		}
 		switch {
@@ -97,7 +98,7 @@ func (r *Router) providerAdmit(ctx context.Context, repo Repo, p *auth.Principal
 				return nil, nil, errors.Join(ErrAuthzUnavailable, err)
 			}
 			if !d.Allow {
-				deny(c, d, msgRefNoDelete)
+				deny(c, d, reasonRefRule, msgRefNoDelete)
 			}
 		case !c.isCreate():
 			d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, authzprovider.ForcePush, c.Name))
@@ -152,9 +153,9 @@ func (r *Router) importAdmit(ctx context.Context, repo Repo, p *auth.Principal, 
 	for _, c := range cmds {
 		switch {
 		case !ok:
-			c.Result = msgForbidden
+			c.refuse(reasonForbidden, msgForbidden)
 		case len(p.Scope.RefPatterns) > 0 && !auth.MatchAnyRef(p.Scope.RefPatterns, c.Name):
-			c.Result = msgRefScope
+			c.refuse(reasonForbidden, msgRefScope)
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" }), nil
@@ -187,7 +188,7 @@ func (r *Router) admitReserved(ctx context.Context, p *auth.Principal, cmds []*c
 	}
 	for _, c := range cmds {
 		if reservedRef(c.Name) {
-			c.Result = msgReservedRef
+			c.refuse(reasonForbidden, msgReservedRef)
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(cmds), func(c *command) bool { return c.Result != "" }), nil

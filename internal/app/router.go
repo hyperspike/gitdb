@@ -348,6 +348,12 @@ func RunRouter(ctx context.Context, cfg config.Router, d RouterDeps) error {
 	// Event streams wake on commits (M5.E1); a reconnect wakes them too, for missed ones.
 	refLog := &store.RefLogListener{Pool: pool, Log: log, Wake: rt.git.RefLogCommitted}
 	g.Go(func() error { return refLog.Run(gctx) })
+	if cfg.GitAccess {
+		// The writer runs on runCtx, so the drain's last exchanges are written too.
+		gitAccess := &store.GitAccessListener{Pool: pool, Log: log, Wake: rt.git.GitAccessCommitted}
+		g.Go(func() error { return gitAccess.Run(gctx) })
+		g.Go(func() error { rt.git.RunGitAccess(gctx); return nil })
+	}
 	if ring != nil {
 		g.Go(func() error {
 			t := d.Clock.NewTicker(time.Minute)
@@ -569,6 +575,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		ReadWait: cfg.ReadWait.D(), HeartbeatTTL: cfg.HeartbeatTTL.D(), LocalitySlack: cfg.ReadLocalitySlack,
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
 		BreakerFailures:  cfg.BreakerFailures, BreakerCooldown: cfg.BreakerCooldown.D(),
+		GitAccess: cfg.GitAccess,
 	}
 	if provider != nil {
 		cfgR.Provider = provider

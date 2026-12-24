@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/pgerr"
@@ -74,7 +75,14 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	ctx := telemetry.WithClientAddr(req.Context(), r.clientAddr(req))
+	ctx := telemetry.WithUserAgent(telemetry.WithClientAddr(req.Context(), r.clientAddr(req)), req.UserAgent())
+	gitProtocol := req.Header.Get("Git-Protocol")
+	// refused records a refusal before the service ran (M5.E2). An anonymous request answered
+	// with a challenge isn't one: git sends such a request ahead of every authenticated
+	// session over HTTP, and sends its credentials only once challenged.
+	refused := func(p *auth.Principal, repo *Repo, reason, detail string) {
+		r.refused(ctx, viaHTTP, strings.TrimPrefix(service, "git-"), p, repo, repoPath, gitProtocol, reason, detail)
+	}
 
 	// Authenticate, resolve, authorize. A repo the caller can't read is 404 rather than 403,
 	// so names don't leak (M1.I2); an anonymous caller is asked for credentials first.
@@ -83,6 +91,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		var err error
 		if p, err = r.cfg.Auth.AuthenticateFrom(ctx, secret, req.RemoteAddr); err != nil {
 			if errors.Is(err, auth.ErrRateLimited) {
+				refused(nil, nil, reasonUnauthenticated, "rate limited")
 				w.Header().Set("Retry-After", "60")
 				http.Error(w, err.Error(), http.StatusTooManyRequests)
 				return
@@ -96,6 +105,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				r.internal(w, req, "authenticate", err)
 				return
 			}
+			refused(nil, nil, reasonUnauthenticated, "invalid credentials")
 			challenge(w)
 			return
 		}
@@ -105,6 +115,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if p == nil {
 			challenge(w)
 		} else {
+			refused(p, nil, reasonNotFound, "no such repository")
 			http.NotFound(w, req)
 		}
 		return
@@ -135,9 +146,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		challenge(w)
 		return
 	case role < auth.Read:
+		refused(p, &repo, reasonNotFound, "no read access")
 		http.NotFound(w, req)
 		return
 	default:
+		refused(p, &repo, reasonForbidden, "permission denied")
 		http.Error(w, "permission denied", http.StatusForbidden)
 		return
 	}
@@ -147,7 +160,6 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
-	gitProtocol := req.Header.Get("Git-Protocol")
 	if endpoint == "info/refs" {
 		w.Header().Set("Content-Type", "application/x-"+service+"-advertisement")
 		pw := pktline.NewWriter(w)
@@ -188,10 +200,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	r.receivePack(ctx, w, repo, p, role, body)
+	r.receivePack(ctx, w, repo, p, role, gitProtocol, body)
 }
 
-func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Repo, p *auth.Principal, role auth.Role, body io.Reader) {
+func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Repo, p *auth.Principal, role auth.Role, gitProtocol string, body io.Reader) {
+	start := time.Now()
 	req, err := readPushRequest(body, repo.ObjectFormat)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -217,6 +230,7 @@ func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Re
 		prog = &progress{w: pw}
 	}
 	res := r.push(ctx, repo, p, role, req, prog)
+	r.pushRefused(ctx, viaHTTP, repo, p, gitProtocol, start, res)
 	// Read what's left of the pack, so the client sees our report rather than a reset.
 	_, _ = io.Copy(io.Discard, io.LimitReader(req.Pack, r.cfg.MaxPackInputSize+1))
 	if req.Caps.Has("report-status") {

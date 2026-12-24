@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/hyperspike/gitdb/internal/auth"
 	"github.com/hyperspike/gitdb/internal/authzprovider"
@@ -62,7 +63,7 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 	if service == "git-receive-pack" {
 		need = auth.Write
 	}
-	ctx, repo, role, refused := r.sshAdmit(ctx, rawPath, p, need)
+	ctx, repo, role, refused := r.sshAdmit(ctx, rawPath, p, need, strings.TrimPrefix(service, "git-"), gitProtocol)
 	if refused != "" {
 		return fatal(refused)
 	}
@@ -88,14 +89,22 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 }
 
 // sshAdmit resolves an SSH command's repo and checks p's role on it. refused, when not empty, is
-// what to tell the client instead of going on.
-func (r *Router) sshAdmit(ctx context.Context, rawPath string, p *auth.Principal, need auth.Role) (_ context.Context, repo Repo, role auth.Role, refused string) {
+// what to tell the client instead of going on. A refusal of service (upload-pack or
+// receive-pack; "" for none) is recorded (M5.E2).
+func (r *Router) sshAdmit(ctx context.Context, rawPath string, p *auth.Principal, need auth.Role, service, gitProtocol string) (_ context.Context, repo Repo, role auth.Role, refused string) {
+	deny := func(repo *Repo, path, reason, detail string) {
+		if service != "" {
+			r.refused(ctx, viaSSH, service, p, repo, path, gitProtocol, reason, detail)
+		}
+	}
 	repoPath, ok := normalizeRepoPath(strings.TrimPrefix(rawPath, "~"))
 	if !ok {
+		deny(nil, rawPath, reasonNotFound, "malformed path")
 		return ctx, repo, role, msgNotFound
 	}
 	repo, err := r.cfg.Store.ResolveRepo(ctx, repoPath)
 	if errors.Is(err, ErrNotFound) {
+		deny(nil, repoPath, reasonNotFound, "no such repository")
 		return ctx, repo, role, msgNotFound
 	}
 	if err != nil {
@@ -114,8 +123,10 @@ func (r *Router) sshAdmit(ctx context.Context, rawPath string, p *auth.Principal
 	}
 	switch {
 	case role < auth.Read:
+		deny(&repo, "", reasonNotFound, "no read access")
 		return ctx, repo, role, msgNotFound
 	case role < need:
+		deny(&repo, "", reasonForbidden, "permission denied")
 		return ctx, repo, role, "gitdb: permission denied\n"
 	case repo.Tier != "hot":
 		return ctx, repo, role, "gitdb: repository is archived; rehydration arrives with archiving\n"
@@ -142,7 +153,7 @@ func (r *Router) ServeLFSAuthenticate(ctx context.Context, rawPath, operation st
 	if operation == "upload" {
 		need, op = auth.Write, authzprovider.Write
 	}
-	ctx, repo, _, refused := r.sshAdmit(ctx, rawPath, p, need)
+	ctx, repo, _, refused := r.sshAdmit(ctx, rawPath, p, need, "", "")
 	if refused != "" {
 		return fatal(refused)
 	}
@@ -187,7 +198,7 @@ func (r *Router) sshUploadPackV2(ctx context.Context, repo Repo, gitProtocol str
 			return nil // a bare flush: the client is done
 		}
 		hdr := transport.UploadPackHeader{Repo: repo.ID, GitProtocol: gitProtocol, MinGeneration: pin.gen}
-		op, in, out := r.beginRead(ctx, "fetch", repo, bytes.NewReader(req), rw)
+		op, in, out := r.beginRead(ctx, "fetch", repo, gitProtocol, bytes.NewReader(req), rw)
 		err = r.uploadPackOn(op.ctx, pin.node, hdr, in, out)
 		r.endRead(op, pin.node, pin.gen, err)
 		if err != nil {
@@ -232,6 +243,7 @@ func readV2Request(pr *pktline.Reader) ([]byte, error) {
 // sshReceivePack is the push path over SSH: the advertisement from PostgreSQL, then the same
 // write path as HTTPS (design §5.1).
 func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principal, role auth.Role, gitProtocol string, rw io.ReadWriter, stderr io.Writer) int {
+	start := time.Now()
 	pw := pktline.NewWriter(rw)
 	// receive-pack has no v2; a client asking for v1 gets the version line first.
 	if strings.Contains(gitProtocol, "version=1") {
@@ -263,6 +275,7 @@ func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principa
 		prog = &progress{w: pw}
 	}
 	res := r.push(ctx, repo, p, role, req, prog)
+	r.pushRefused(ctx, viaSSH, repo, p, gitProtocol, start, res)
 	// A client sends a pack when any of its commands isn't a delete; read the rest of it (to
 	// the pack's end, as packEnd finds it: libgit2 keeps the channel open) so the client gets
 	// the report instead of a broken pipe. With only deletes there is no pack.

@@ -42,20 +42,25 @@ type readOp struct {
 	kind  string
 	repo  Repo
 	start time.Time
+	at    time.Time       // start by the wall clock, for git_access
 	in    *countingReader // nil when the exchange has no request body
 	out   *countingWriter
+	req   *sniffer // nil when the exchange has no request body
+	proto string   // GIT_PROTOCOL
 }
 
 // beginRead starts an exchange of kind (advertise or fetch). The returned reader and writer
-// count bytes and must be used in place of in and out; in may be nil.
-func (r *Router) beginRead(ctx context.Context, kind string, repo Repo, in io.Reader, out io.Writer) (*readOp, io.Reader, io.Writer) {
+// count bytes, and the reader notes what the request asks for (M5.E2); they must be used in
+// place of in and out. in may be nil.
+func (r *Router) beginRead(ctx context.Context, kind string, repo Repo, gitProtocol string, in io.Reader, out io.Writer) (*readOp, io.Reader, io.Writer) {
 	ctx, span := tracer.Start(ctx, "git.upload-pack", trace.WithAttributes(
 		attribute.String("gitdb.read_kind", kind), attribute.Int64("gitdb.repo_id", int64(repo.ID)),
 		attribute.Int64("gitdb.org_id", repo.Org)))
-	op := &readOp{ctx: ctx, span: span, kind: kind, repo: repo, start: r.cfg.Clock.Now(), out: &countingWriter{w: out}}
+	op := &readOp{ctx: ctx, span: span, kind: kind, repo: repo, start: r.cfg.Clock.Now(), at: time.Now(), out: &countingWriter{w: out}, proto: gitProtocol}
 	var rin io.Reader
 	if in != nil {
-		op.in = &countingReader{r: in}
+		op.req = newSniffer(in)
+		op.in = &countingReader{r: op.req}
 		rin = op.in
 	}
 	return op, rin, op.out
@@ -78,10 +83,11 @@ func (r *Router) endRead(op *readOp, node transport.NodeID, gen transport.Genera
 		op.span.SetStatus(codes.Error, outcome)
 	}
 	op.span.End()
+	c, _ := op.ctx.Value(accessKey{}).(caller)
+	r.recordRead(op, c, node, in, out, outcome)
 	if r.cfg.AccessLog == nil {
 		return
 	}
-	c, _ := op.ctx.Value(accessKey{}).(caller)
 	attrs := []slog.Attr{
 		slog.String("transport", c.transport),
 		slog.String("op", op.kind),
@@ -108,6 +114,19 @@ func (r *Router) endRead(op *readOp, node transport.NodeID, gen transport.Genera
 		attrs = append(attrs, slog.String("trace_id", id))
 	}
 	r.cfg.AccessLog.LogAttrs(op.ctx, slog.LevelInfo, "read", attrs...)
+}
+
+// recordRead queues the exchange's git access record (M5.E2).
+func (r *Router) recordRead(op *readOp, c caller, node transport.NodeID, in, out int64, outcome string) {
+	if r.access == nil {
+		return
+	}
+	q := op.req.result()
+	a := r.newAccess(op.ctx, c.transport, svcUploadPack, c.p, op.at)
+	a.Kind, a.Wants, a.Haves, a.Shallow, a.Filter = q.kind(), q.wants, q.haves, q.shallow, q.filter
+	a.Org, a.Repo, a.RepoPath, a.GitProtocol, a.Node = op.repo.Org, op.repo.ID, op.repo.Path, op.proto, string(node)
+	a.BytesIn, a.BytesOut, a.Duration, a.Outcome = in, out, r.cfg.Clock.Since(op.start), outcome
+	r.record(a)
 }
 
 // countingReader and countingWriter count bytes. The request copy runs on its own goroutine,

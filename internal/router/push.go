@@ -48,7 +48,7 @@ func precheck(repo Repo, cmds []*command, refs []Ref) []*command {
 		current[ref.Name] = ref.Target
 	}
 	for _, c := range cmds {
-		c.Result, c.noop = "", false
+		c.Result, c.noop, c.refusal, c.refusalMsg = "", false, "", ""
 		_, exists := current[c.Name]
 		switch {
 		case checkRefName(c.Name) != nil:
@@ -107,6 +107,15 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		for _, c := range res.cmds {
 			if c.Result == "" {
 				c.Result = msg
+			}
+		}
+		return res
+	}
+	// refuseAll is failAll for a refusal (M5.E2): the commands still live are refused for reason.
+	refuseAll := func(reason, msg string) pushResult {
+		for _, c := range res.cmds {
+			if c.Result == "" {
+				c.refuse(reason, msg)
 			}
 		}
 		return res
@@ -307,19 +316,24 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	}
 	if len(hres.Rejections) > 0 {
 		r.m.pushes.WithLabelValues("hook_rejected").Inc()
-		byRef := map[string]string{}
+		type refusal struct{ reason, msg string }
+		byRef := map[string]refusal{}
 		for _, rj := range hres.Rejections {
-			msg := msgHook + ": " + rj.Message
+			x := refusal{reasonPolicy, msgHook + ": " + rj.Message}
 			if rj.Reason == reasonNonFF {
-				msg = msgRefNoForce
+				x = refusal{reasonRefRule, msgRefNoForce} // block_force, a ref rule's
 			}
 			if rj.Ref == "" {
-				return failAll(msg) // the whole push, as a failing pre-receive
+				return refuseAll(x.reason, x.msg) // the whole push, as a failing pre-receive
 			}
-			byRef[rj.Ref] = msg
+			byRef[rj.Ref] = x
 		}
 		for _, c := range live {
-			c.Result = byRef[c.Name]
+			if x, ok := byRef[c.Name]; ok {
+				c.refuse(x.reason, x.msg)
+			} else {
+				c.Result = ""
+			}
 		}
 		if atomic {
 			for _, c := range res.cmds {
@@ -358,7 +372,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 				r.cfg.Log.WarnContext(ctx, "push: record blocked findings", "err", err)
 			}
 		}
-		return failAll(block)
+		return refuseAll(reasonSecret, block)
 	}
 	for _, c := range live {
 		if !isZeroID(c.New) {
@@ -422,7 +436,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 			r.cfg.Log.WarnContext(ctx, "push: re-check access", "err", err)
 			return failAll(msgAuthzRetry)
 		case !ok:
-			return failAll(msgForbidden)
+			return refuseAll(reasonForbidden, msgForbidden)
 		}
 		creq.Authorized = true
 	}
@@ -443,7 +457,7 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	r.observe("commit", cstart)
 	switch {
 	case errors.Is(err, ErrForbidden):
-		return failAll(msgForbidden)
+		return refuseAll(reasonForbidden, msgForbidden)
 	case errors.Is(err, ErrReadOnly):
 		return failAll(msgReadOnly)
 	case errors.Is(err, ErrBypassApprovalUsed):

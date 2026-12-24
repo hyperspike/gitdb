@@ -24,7 +24,7 @@ const (
 func admitRefs(rules []RefRule, role auth.Role, p *auth.Principal, cmds []*command) (live []*command, blockForce []string) {
 	for _, c := range cmds {
 		if p != nil && len(p.Scope.RefPatterns) > 0 && !auth.MatchAnyRef(p.Scope.RefPatterns, c.Name) {
-			c.Result = msgRefScope
+			c.refuse(reasonForbidden, msgRefScope)
 			continue
 		}
 		force := false
@@ -33,12 +33,12 @@ func admitRefs(rules []RefRule, role auth.Role, p *auth.Principal, cmds []*comma
 				continue
 			}
 			if role < r.MinRole {
-				c.Result = msgRefMinRole
+				c.refuse(reasonRefRule, msgRefMinRole)
 				break
 			}
 			bypass := role >= auth.Admin && r.AdminBypass
 			if c.isDelete() && r.BlockDelete && !bypass {
-				c.Result = msgRefNoDelete
+				c.refuse(reasonRefRule, msgRefNoDelete)
 				break
 			}
 			if r.BlockForce && !bypass && !c.isCreate() && !c.isDelete() {

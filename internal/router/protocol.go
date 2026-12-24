@@ -52,7 +52,14 @@ type command struct {
 	// noop: deleting a ref that doesn't exist; reported ok without a commit, as stock
 	// receive-pack does.
 	noop bool
+	// refusal is why access, a ref rule, the policy hook or the secret scan refused the
+	// command (a git access reason, M5.E2), with refusalMsg the message it was refused with:
+	// an atomic push's Result becomes msgAtomic, and these keep the cause.
+	refusal, refusalMsg string
 }
+
+// refuse sets the command's result to msg, refused for reason.
+func (c *command) refuse(reason, msg string) { c.Result, c.refusal, c.refusalMsg = msg, reason, msg }
 
 func (c *command) isDelete() bool { return isZeroID(c.New) }
 
