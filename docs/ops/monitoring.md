@@ -135,3 +135,11 @@ Each router writes one JSON record per read exchange, that is per upload-pack ad
 - `client_addr` is the client's address as the router saw it, without the port. It is only the client's own address when the front door keeps it (design §10.3, requirement 3: DSR on Kubernetes with Cilium). Behind a proxy that doesn't, it is the proxy's. A client address is personal data, which is one more reason these logs are Confidential.
 - `trace_id` is present when the read was sampled, to join the record to its trace.
 - Pushes aren't in the access log. They are in `ref_log` (principal, credential and auth method of every committed push) and in traces.
+
+### Git access records (M5.E2)
+
+The same exchanges also go to the `git_access` table, with the refusals the access log doesn't have: requests refused at the git front door, and pushes with a ref refused. `EventService.StreamGitAccess` streams them and `ListGitAccess` lists them, for org and site admins.
+
+- `git_access` (router, default on) turns them on; `git_access_retention` (reconciler, default 7d) is how long they are kept. The reconciler's `git-access-prune` loop deletes older ones every 10 minutes and counts them in `gitdb_git_access_pruned_total`.
+- The router writes them in batches, at most each second, from a queue of 10,000. A fetch never waits for the write: a full queue drops records, and so does a failed write. Both count in `gitdb_git_access_dropped_total` (`reason` is `queue_full` or `write_failed`); `gitdb_git_access_written_total` counts the rest. Any drop means the audit trail has a hole: alert on a non-zero rate.
+- Unlike the access log, records name the repo path (and the path asked for, when it didn't resolve), the refused ref, the client address and its user agent. The table is Confidential, like the access log.
