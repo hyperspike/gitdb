@@ -63,8 +63,9 @@ type Principal struct {
 	ActingFor int64
 	// ActingForName is that user's login, as the call named them.
 	ActingForName string
-	// Subject is the sub claim of the JWT presented (issuer_token, federated), for an
-	// AuthzProvider to map; empty for other credentials.
+	// Subject is the sub claim of the JWT presented (issuer_token, federated), or
+	// "ssh_ca:" and the CA's fingerprint for an SSH certificate, for an AuthzProvider to map;
+	// empty for other credentials.
 	Subject string
 }
 

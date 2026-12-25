@@ -426,7 +426,43 @@ func TestSSHAdmin(t *testing.T) {
 		t.Fatalf("revoked certificate works:\n%s", out)
 	}
 
-	for action, want := range map[string]int{"issuer.create": 1, "ssh_cert.revoke": 1, "ssh_key.create": 2} {
+	// The same over gRPC, as a forge trusts a CA: site-wide, then no longer.
+	site := newSSHCA(t)
+	sitePub := string(ssh.MarshalAuthorizedKey(site.signer.PublicKey()))
+	if _, err := adm.AddSSHCA(bearer(tctx(t), alice), &adminv1.AddSSHCARequest{PublicKey: sitePub}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("AddSSHCA as alice: %v", err)
+	}
+	if _, err := adm.AddSSHCA(rootCtx, &adminv1.AddSSHCARequest{PublicKey: "not a key"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("AddSSHCA of no key: %v", err)
+	}
+	siteCA, err := adm.AddSSHCA(rootCtx, &adminv1.AddSSHCARequest{PublicKey: sitePub})
+	if err != nil || siteCA.GetFingerprint() != ssh.FingerprintSHA256(site.signer.PublicKey()) || siteCA.GetId() == 0 {
+		t.Fatalf("AddSSHCA: %v %v", siteCA, err)
+	}
+	if _, err := adm.AddSSHCA(rootCtx, &adminv1.AddSSHCARequest{PublicKey: sitePub}); status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("AddSSHCA twice: %v", err)
+	}
+	now = c.Clock().Now()
+	cert = ssh.Certificate{Serial: 30, KeyId: "alice-site", ValidPrincipals: []string{"alice"},
+		ValidAfter: unix(now.Add(-time.Minute)), ValidBefore: unix(now.Add(time.Hour))}
+	g.ssh(keyFile, site.issue(keyFile, cert)...).run(t.TempDir(), "ls-remote", c.SSHURL(0, "acme/api"))
+	if _, err := adm.DisableSSHCA(rootCtx, &adminv1.DisableSSHCARequest{Id: siteCA.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adm.DisableSSHCA(rootCtx, &adminv1.DisableSSHCARequest{Id: siteCA.GetId()}); status.Code(err) != codes.NotFound {
+		t.Fatalf("DisableSSHCA twice: %v", err)
+	}
+	if _, err := adm.DisableSSHCA(rootCtx, &adminv1.DisableSSHCARequest{Id: 999999}); status.Code(err) != codes.NotFound {
+		t.Fatalf("DisableSSHCA of none: %v", err)
+	}
+	c.Clock().Advance(2 * time.Minute)
+	now = c.Clock().Now()
+	cert.Serial, cert.ValidAfter, cert.ValidBefore = 31, unix(now.Add(-time.Minute)), unix(now.Add(time.Hour))
+	if out, err := g.ssh(keyFile, site.issue(keyFile, cert)...).try(t.TempDir(), "ls-remote", c.SSHURL(0, "acme/api")); err == nil {
+		t.Fatalf("a disabled CA's certificate works:\n%s", out)
+	}
+
+	for action, want := range map[string]int{"issuer.create": 2, "ssh_cert.revoke": 1, "ssh_key.create": 2} {
 		var n int
 		q := `SELECT count(*) FROM audit_log WHERE action = $1`
 		if action == "ssh_key.create" {

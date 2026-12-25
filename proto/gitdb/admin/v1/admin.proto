@@ -110,6 +110,16 @@ service AdminService {
   // authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
   // no live credential with that id. Who may: as for AddSSHKey.
   rpc RevokeSSHKey(RevokeSSHKeyRequest) returns (RevokeSSHKeyResponse);
+  // AddSSHCA trusts an SSH user-certificate authority, as POST /api/v1/issuers with kind ssh_ca
+  // does: a certificate it signs authenticates a user its valid principals name (and
+  // principal_pattern allows). Site-wide unless org is given. Who may: site admins, or an org's
+  // admins for an org's CA. ALREADY_EXISTS if any issuer, live or disabled, has the key's
+  // fingerprint; INVALID_ARGUMENT for a line that isn't one authorized_keys key.
+  rpc AddSSHCA(AddSSHCARequest) returns (AddSSHCAResponse);
+  // DisableSSHCA stops trusting a CA, as DELETE /api/v1/issuers/{id} does; its certificates
+  // stop authenticating within the auth cache's TTL. Its key can't be trusted again. NOT_FOUND
+  // if there's no SSH CA with that id. Who may: as for AddSSHCA.
+  rpc DisableSSHCA(DisableSSHCARequest) returns (DisableSSHCAResponse);
 
   // SetRepoProtection sets a repo's protection level (design §11.6), as PUT
   // /api/v1/orgs/{org}/repos/{repo}/protection does: standard, restricted or regulated. A level
@@ -429,6 +439,27 @@ message SSHKey {
   // last_used_at is updated at most hourly; unset if never used.
   google.protobuf.Timestamp last_used_at = 7;
 }
+
+message AddSSHCARequest {
+  // public_key is the CA's public key, one authorized_keys line.
+  string public_key = 1;
+  // principal_pattern is a glob the certified user names must match; empty for any.
+  string principal_pattern = 2;
+  // org is the owning org's name; empty for a site-wide CA.
+  string org = 3;
+}
+
+message AddSSHCAResponse {
+  int64 id = 1;
+  // fingerprint is the key's "SHA256:…" fingerprint, what CheckRequest.subject names.
+  string fingerprint = 2;
+}
+
+message DisableSSHCARequest {
+  int64 id = 1;
+}
+
+message DisableSSHCAResponse {}
 
 message AddSSHKeyRequest {
   // principal is the owner's name; empty means the caller.

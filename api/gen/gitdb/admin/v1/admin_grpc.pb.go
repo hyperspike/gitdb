@@ -44,6 +44,8 @@ const (
 	AdminService_AddSSHKey_FullMethodName            = "/gitdb.admin.v1.AdminService/AddSSHKey"
 	AdminService_ListSSHKeys_FullMethodName          = "/gitdb.admin.v1.AdminService/ListSSHKeys"
 	AdminService_RevokeSSHKey_FullMethodName         = "/gitdb.admin.v1.AdminService/RevokeSSHKey"
+	AdminService_AddSSHCA_FullMethodName             = "/gitdb.admin.v1.AdminService/AddSSHCA"
+	AdminService_DisableSSHCA_FullMethodName         = "/gitdb.admin.v1.AdminService/DisableSSHCA"
 	AdminService_SetRepoProtection_FullMethodName    = "/gitdb.admin.v1.AdminService/SetRepoProtection"
 	AdminService_ListSecretFindings_FullMethodName   = "/gitdb.admin.v1.AdminService/ListSecretFindings"
 	AdminService_ResolveSecretFinding_FullMethodName = "/gitdb.admin.v1.AdminService/ResolveSecretFinding"
@@ -157,6 +159,16 @@ type AdminServiceClient interface {
 	// authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
 	// no live credential with that id. Who may: as for AddSSHKey.
 	RevokeSSHKey(ctx context.Context, in *RevokeSSHKeyRequest, opts ...grpc.CallOption) (*RevokeSSHKeyResponse, error)
+	// AddSSHCA trusts an SSH user-certificate authority, as POST /api/v1/issuers with kind ssh_ca
+	// does: a certificate it signs authenticates a user its valid principals name (and
+	// principal_pattern allows). Site-wide unless org is given. Who may: site admins, or an org's
+	// admins for an org's CA. ALREADY_EXISTS if any issuer, live or disabled, has the key's
+	// fingerprint; INVALID_ARGUMENT for a line that isn't one authorized_keys key.
+	AddSSHCA(ctx context.Context, in *AddSSHCARequest, opts ...grpc.CallOption) (*AddSSHCAResponse, error)
+	// DisableSSHCA stops trusting a CA, as DELETE /api/v1/issuers/{id} does; its certificates
+	// stop authenticating within the auth cache's TTL. Its key can't be trusted again. NOT_FOUND
+	// if there's no SSH CA with that id. Who may: as for AddSSHCA.
+	DisableSSHCA(ctx context.Context, in *DisableSSHCARequest, opts ...grpc.CallOption) (*DisableSSHCAResponse, error)
 	// SetRepoProtection sets a repo's protection level (design §11.6), as PUT
 	// /api/v1/orgs/{org}/repos/{repo}/protection does: standard, restricted or regulated. A level
 	// that forbids public_read on a public repo is refused. Who may: an org admin.
@@ -460,6 +472,26 @@ func (c *adminServiceClient) RevokeSSHKey(ctx context.Context, in *RevokeSSHKeyR
 	return out, nil
 }
 
+func (c *adminServiceClient) AddSSHCA(ctx context.Context, in *AddSSHCARequest, opts ...grpc.CallOption) (*AddSSHCAResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddSSHCAResponse)
+	err := c.cc.Invoke(ctx, AdminService_AddSSHCA_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) DisableSSHCA(ctx context.Context, in *DisableSSHCARequest, opts ...grpc.CallOption) (*DisableSSHCAResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DisableSSHCAResponse)
+	err := c.cc.Invoke(ctx, AdminService_DisableSSHCA_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) SetRepoProtection(ctx context.Context, in *SetRepoProtectionRequest, opts ...grpc.CallOption) (*SetRepoProtectionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetRepoProtectionResponse)
@@ -652,6 +684,16 @@ type AdminServiceServer interface {
 	// authenticating at once, and its fingerprint may be registered again. NOT_FOUND if there is
 	// no live credential with that id. Who may: as for AddSSHKey.
 	RevokeSSHKey(context.Context, *RevokeSSHKeyRequest) (*RevokeSSHKeyResponse, error)
+	// AddSSHCA trusts an SSH user-certificate authority, as POST /api/v1/issuers with kind ssh_ca
+	// does: a certificate it signs authenticates a user its valid principals name (and
+	// principal_pattern allows). Site-wide unless org is given. Who may: site admins, or an org's
+	// admins for an org's CA. ALREADY_EXISTS if any issuer, live or disabled, has the key's
+	// fingerprint; INVALID_ARGUMENT for a line that isn't one authorized_keys key.
+	AddSSHCA(context.Context, *AddSSHCARequest) (*AddSSHCAResponse, error)
+	// DisableSSHCA stops trusting a CA, as DELETE /api/v1/issuers/{id} does; its certificates
+	// stop authenticating within the auth cache's TTL. Its key can't be trusted again. NOT_FOUND
+	// if there's no SSH CA with that id. Who may: as for AddSSHCA.
+	DisableSSHCA(context.Context, *DisableSSHCARequest) (*DisableSSHCAResponse, error)
 	// SetRepoProtection sets a repo's protection level (design §11.6), as PUT
 	// /api/v1/orgs/{org}/repos/{repo}/protection does: standard, restricted or regulated. A level
 	// that forbids public_read on a public repo is refused. Who may: an org admin.
@@ -779,6 +821,12 @@ func (UnimplementedAdminServiceServer) ListSSHKeys(context.Context, *ListSSHKeys
 }
 func (UnimplementedAdminServiceServer) RevokeSSHKey(context.Context, *RevokeSSHKeyRequest) (*RevokeSSHKeyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevokeSSHKey not implemented")
+}
+func (UnimplementedAdminServiceServer) AddSSHCA(context.Context, *AddSSHCARequest) (*AddSSHCAResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddSSHCA not implemented")
+}
+func (UnimplementedAdminServiceServer) DisableSSHCA(context.Context, *DisableSSHCARequest) (*DisableSSHCAResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DisableSSHCA not implemented")
 }
 func (UnimplementedAdminServiceServer) SetRepoProtection(context.Context, *SetRepoProtectionRequest) (*SetRepoProtectionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetRepoProtection not implemented")
@@ -1278,6 +1326,42 @@ func _AdminService_RevokeSSHKey_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_AddSSHCA_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddSSHCARequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).AddSSHCA(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_AddSSHCA_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).AddSSHCA(ctx, req.(*AddSSHCARequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_DisableSSHCA_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DisableSSHCARequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).DisableSSHCA(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_DisableSSHCA_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).DisableSSHCA(ctx, req.(*DisableSSHCARequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_SetRepoProtection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetRepoProtectionRequest)
 	if err := dec(in); err != nil {
@@ -1546,6 +1630,14 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeSSHKey",
 			Handler:    _AdminService_RevokeSSHKey_Handler,
+		},
+		{
+			MethodName: "AddSSHCA",
+			Handler:    _AdminService_AddSSHCA_Handler,
+		},
+		{
+			MethodName: "DisableSSHCA",
+			Handler:    _AdminService_DisableSSHCA_Handler,
 		},
 		{
 			MethodName: "SetRepoProtection",

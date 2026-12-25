@@ -118,8 +118,9 @@ type CheckRequest struct {
 	// change (erasure renames a principal): key decisions on principal_id.
 	PrincipalName string `protobuf:"bytes,10,opt,name=principal_name,json=principalName,proto3" json:"principal_name,omitempty"`
 	// subject is the sub claim of the JWT the caller presented, for auth_method issuer_token
-	// (the forge's own subject for its user, M5.A2) and federated (such as a SPIFFE ID); empty
-	// otherwise. Answers are cached per subject.
+	// (the forge's own subject for its user, M5.A2) and federated (such as a SPIFFE ID), or, for
+	// ssh_cert, "ssh_ca:" and the fingerprint ("SHA256:…") of the CA that signed the
+	// certificate; empty otherwise. Answers are cached per subject.
 	Subject string `protobuf:"bytes,11,opt,name=subject,proto3" json:"subject,omitempty"`
 	// acting_for_principal_name is the acting-for user's login, as the caller named it.
 	ActingForPrincipalName string `protobuf:"bytes,12,opt,name=acting_for_principal_name,json=actingForPrincipalName,proto3" json:"acting_for_principal_name,omitempty"`

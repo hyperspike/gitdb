@@ -206,7 +206,7 @@ func TestSSHCertUser(t *testing.T) {
 		t.Fatal(ca, err)
 	}
 	p, err := a.SSHCertUser(ctx, ca, "acme-alice", "alice-laptop", 1)
-	if err != nil || p.ID != 3 || p.Method != "ssh_cert" || p.OrgLimit != 9 || p.CredentialID != 0 {
+	if err != nil || p.ID != 3 || p.Method != "ssh_cert" || p.OrgLimit != 9 || p.CredentialID != 0 || p.Subject != "ssh_ca:SHA256:ca" {
 		t.Fatalf("alice: %+v %v", p, err)
 	}
 	for name, c := range map[string]struct {

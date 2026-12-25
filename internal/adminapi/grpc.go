@@ -655,6 +655,31 @@ func (g *GRPC) ListSSHKeys(ctx context.Context, req *adminv1.ListSSHKeysRequest)
 	return out, nil
 }
 
+// AddSSHCA implements adminv1.AdminServiceServer.
+func (g *GRPC) AddSSHCA(ctx context.Context, req *adminv1.AddSSHCARequest) (*adminv1.AddSSHCAResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, fp, err := g.API.AddSSHCA(ctx, p, req.GetPublicKey(), req.GetPrincipalPattern(), req.GetOrg())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "AddSSHCA", err)
+	}
+	return &adminv1.AddSSHCAResponse{Id: id, Fingerprint: fp}, nil
+}
+
+// DisableSSHCA implements adminv1.AdminServiceServer.
+func (g *GRPC) DisableSSHCA(ctx context.Context, req *adminv1.DisableSSHCARequest) (*adminv1.DisableSSHCAResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.API.DisableSSHCA(ctx, p, req.GetId()); err != nil {
+		return nil, g.grpcErr(ctx, "DisableSSHCA", err)
+	}
+	return &adminv1.DisableSSHCAResponse{}, nil
+}
+
 // RevokeSSHKey implements adminv1.AdminServiceServer.
 func (g *GRPC) RevokeSSHKey(ctx context.Context, req *adminv1.RevokeSSHKeyRequest) (*adminv1.RevokeSSHKeyResponse, error) {
 	ctx, p, err := g.actor(ctx)

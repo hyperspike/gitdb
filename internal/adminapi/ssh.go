@@ -151,29 +151,54 @@ func (a *API) addIssuer(r *request) (any, error) {
 	if in.Kind != "ssh_ca" {
 		return nil, bad("kind must be ssh_ca or oidc")
 	}
-	k, err := parseKey(in.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	if in.PrincipalPattern != "" {
-		if _, err := path.Match(in.PrincipalPattern, ""); err != nil {
-			return nil, bad("bad principal_pattern %q", in.PrincipalPattern)
-		}
-	}
-	var org *int64
-	if in.Org != "" {
-		o, err := a.cfg.Store.OrgByName(r.ctx, in.Org)
-		if err != nil {
-			return nil, err
-		}
-		org = &o.ID
-	}
-	fp := ssh.FingerprintSHA256(k)
-	id, err := a.cfg.Store.AddSSHCA(r.ctx, r.actor, fp, k.Marshal(), in.PrincipalPattern, org)
+	id, fp, err := a.AddSSHCA(r.ctx, r.actor, in.PublicKey, in.PrincipalPattern, in.Org)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"id": id, "fingerprint": fp}, nil
+}
+
+// AddSSHCA trusts an SSH user-certificate authority, as POST /api/v1/issuers with kind ssh_ca
+// does, and returns its issuer id and key fingerprint. org "" is site-wide.
+func (a *API) AddSSHCA(ctx context.Context, actor *auth.Principal, publicKey, pattern, org string) (int64, string, error) {
+	k, err := parseKey(publicKey)
+	if err != nil {
+		return 0, "", err
+	}
+	if pattern != "" {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return 0, "", bad("bad principal_pattern %q", pattern)
+		}
+	}
+	var orgID *int64
+	if org != "" {
+		o, err := a.cfg.Store.OrgByName(ctx, org)
+		if err != nil {
+			return 0, "", err
+		}
+		orgID = &o.ID
+	}
+	fp := ssh.FingerprintSHA256(k)
+	id, err := a.cfg.Store.AddSSHCA(ctx, actor, fp, k.Marshal(), pattern, orgID)
+	if err != nil {
+		return 0, "", err
+	}
+	return id, fp, nil
+}
+
+// DisableSSHCA stops trusting the SSH CA with issuer id id; ErrNotFound if there's no such CA
+// the actor may see.
+func (a *API) DisableSSHCA(ctx context.Context, actor *auth.Principal, id int64) error {
+	all, err := a.cfg.Store.ListIssuers(ctx, actor)
+	if err != nil {
+		return err
+	}
+	for _, i := range all {
+		if i.ID == id && i.Kind == "ssh_ca" && !i.Disabled {
+			return a.cfg.Store.DisableIssuer(ctx, actor, id)
+		}
+	}
+	return ErrNotFound
 }
 
 func (a *API) revokeSSHCert(r *request) (any, error) {

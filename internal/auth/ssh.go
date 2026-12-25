@@ -17,6 +17,8 @@ type SSHCA struct {
 	PrincipalPattern string
 	// OrgID is the owning org, or 0 for a site-wide CA.
 	OrgID int64
+	// Fingerprint is the CA key's "SHA256:…" fingerprint.
+	Fingerprint string
 }
 
 // Allows reports whether the CA may certify the user called name.
@@ -61,6 +63,7 @@ func (a *Authenticator) SSHCA(ctx context.Context, fingerprint string) (*SSHCA, 
 		}
 		e = caEntry{exp: now.Add(a.ttl)}
 		if ok {
+			ca.Fingerprint = fingerprint
 			e.ca = &ca
 		}
 		a.mu.Lock()
@@ -82,7 +85,8 @@ type caEntry struct {
 // the certificate itself: its signature, validity window, type and options. It fails with
 // ErrUnauthenticated when the CA may not certify that name, the user doesn't exist or is
 // disabled, or the certificate's key ID or serial is revoked. The principal carries no
-// credential, so no scope applies; a CA owned by an org confines it to that org.
+// credential, so no scope applies; a CA owned by an org confines it to that org. Its Subject
+// is "ssh_ca:" and the CA's fingerprint, so an AuthzProvider can tell which CA vouched for it.
 func (a *Authenticator) SSHCertUser(ctx context.Context, ca *SSHCA, name, keyID string, serial uint64) (*Principal, error) {
 	if !ca.Allows(name) {
 		return nil, ErrUnauthenticated
@@ -100,7 +104,7 @@ func (a *Authenticator) SSHCertUser(ctx context.Context, ca *SSHCA, name, keyID 
 		}
 		e = authEntry{exp: now.Add(a.ttl)}
 		if ok && !revoked {
-			e.p = &Principal{ID: id, Kind: "user", Method: "ssh_cert", OrgLimit: ca.OrgID}
+			e.p = &Principal{ID: id, Kind: "user", Method: "ssh_cert", OrgLimit: ca.OrgID, Subject: "ssh_ca:" + ca.Fingerprint}
 		}
 		a.store1(key, e, now)
 	}
