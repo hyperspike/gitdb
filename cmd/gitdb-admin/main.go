@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -248,14 +249,17 @@ func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant
 	if err := reg.Refresh(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "gitdb-admin: some nodes unreachable (their replicas are skipped):", err)
 	}
-	git, err := gitexec.New(ctx, gitexec.Options{})
+	scratch, err := os.MkdirTemp("", "gitdb-check-")
 	if err != nil {
 		_ = reg.Close()
 		return nil, nil, err
 	}
-	scratch, err := os.MkdirTemp("", "gitdb-check-")
+	// git's HOME, so no user config is read: inside the scratch directory,
+	// removed with it.
+	git, err := gitexec.New(ctx, gitexec.Options{Home: filepath.Join(scratch, ".home")})
 	if err != nil {
 		_ = reg.Close()
+		_ = os.RemoveAll(scratch)
 		return nil, nil, err
 	}
 	return invariant.Remote{Nodes: reg, Git: git, Scratch: scratch}, func() {
