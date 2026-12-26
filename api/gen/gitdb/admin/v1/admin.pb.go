@@ -4417,6 +4417,284 @@ func (*SetOrgSigningFormatResponse) Descriptor() ([]byte, []int) {
 	return file_gitdb_admin_v1_admin_proto_rawDescGZIP(), []int{82}
 }
 
+type CreateRestorePointRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// name is the restore point's name, as recovery_target_name gives it.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateRestorePointRequest) Reset() {
+	*x = CreateRestorePointRequest{}
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateRestorePointRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateRestorePointRequest) ProtoMessage() {}
+
+func (x *CreateRestorePointRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateRestorePointRequest.ProtoReflect.Descriptor instead.
+func (*CreateRestorePointRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_admin_v1_admin_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *CreateRestorePointRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type CreateRestorePointResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// lsn is the point's WAL location, as pg_lsn's text (such as "0/3000148").
+	Lsn string `protobuf:"bytes,1,opt,name=lsn,proto3" json:"lsn,omitempty"`
+	// timeline is the WAL timeline the point is on.
+	Timeline int32 `protobuf:"varint,2,opt,name=timeline,proto3" json:"timeline,omitempty"`
+	// wal_file is the WAL segment that holds the point (pg_walfile_name); the point can be
+	// restored once that segment is archived.
+	WalFile string `protobuf:"bytes,3,opt,name=wal_file,json=walFile,proto3" json:"wal_file,omitempty"`
+	// created_at is PostgreSQL's clock at the point.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// archiving is false when archive_mode is off: then nothing can be restored to the point.
+	Archiving bool `protobuf:"varint,5,opt,name=archiving,proto3" json:"archiving,omitempty"`
+	// last_archived_wal is the last segment archived (pg_stat_archiver), empty before the first.
+	LastArchivedWal string                 `protobuf:"bytes,6,opt,name=last_archived_wal,json=lastArchivedWal,proto3" json:"last_archived_wal,omitempty"`
+	LastArchivedAt  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_archived_at,json=lastArchivedAt,proto3" json:"last_archived_at,omitempty"`
+	// archive_failed counts failed attempts to archive (pg_stat_archiver.failed_count) since the
+	// statistics were last reset.
+	ArchiveFailed int64 `protobuf:"varint,8,opt,name=archive_failed,json=archiveFailed,proto3" json:"archive_failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateRestorePointResponse) Reset() {
+	*x = CreateRestorePointResponse{}
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateRestorePointResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateRestorePointResponse) ProtoMessage() {}
+
+func (x *CreateRestorePointResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateRestorePointResponse.ProtoReflect.Descriptor instead.
+func (*CreateRestorePointResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_admin_v1_admin_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *CreateRestorePointResponse) GetLsn() string {
+	if x != nil {
+		return x.Lsn
+	}
+	return ""
+}
+
+func (x *CreateRestorePointResponse) GetTimeline() int32 {
+	if x != nil {
+		return x.Timeline
+	}
+	return 0
+}
+
+func (x *CreateRestorePointResponse) GetWalFile() string {
+	if x != nil {
+		return x.WalFile
+	}
+	return ""
+}
+
+func (x *CreateRestorePointResponse) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *CreateRestorePointResponse) GetArchiving() bool {
+	if x != nil {
+		return x.Archiving
+	}
+	return false
+}
+
+func (x *CreateRestorePointResponse) GetLastArchivedWal() string {
+	if x != nil {
+		return x.LastArchivedWal
+	}
+	return ""
+}
+
+func (x *CreateRestorePointResponse) GetLastArchivedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastArchivedAt
+	}
+	return nil
+}
+
+func (x *CreateRestorePointResponse) GetArchiveFailed() int64 {
+	if x != nil {
+		return x.ArchiveFailed
+	}
+	return 0
+}
+
+type GetWALArchiveRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWALArchiveRequest) Reset() {
+	*x = GetWALArchiveRequest{}
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWALArchiveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWALArchiveRequest) ProtoMessage() {}
+
+func (x *GetWALArchiveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWALArchiveRequest.ProtoReflect.Descriptor instead.
+func (*GetWALArchiveRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_admin_v1_admin_proto_rawDescGZIP(), []int{85}
+}
+
+type GetWALArchiveResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// archiving is false when archive_mode is off.
+	Archiving bool `protobuf:"varint,1,opt,name=archiving,proto3" json:"archiving,omitempty"`
+	// last_archived_wal is the last segment archived, empty before the first.
+	LastArchivedWal string                 `protobuf:"bytes,2,opt,name=last_archived_wal,json=lastArchivedWal,proto3" json:"last_archived_wal,omitempty"`
+	LastArchivedAt  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_archived_at,json=lastArchivedAt,proto3" json:"last_archived_at,omitempty"`
+	ArchiveFailed   int64                  `protobuf:"varint,4,opt,name=archive_failed,json=archiveFailed,proto3" json:"archive_failed,omitempty"`
+	// current_wal_file is the segment that holds the current WAL location; when it is
+	// last_archived_wal, everything written so far is archived.
+	CurrentWalFile string                 `protobuf:"bytes,5,opt,name=current_wal_file,json=currentWalFile,proto3" json:"current_wal_file,omitempty"`
+	Now            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=now,proto3" json:"now,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetWALArchiveResponse) Reset() {
+	*x = GetWALArchiveResponse{}
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWALArchiveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWALArchiveResponse) ProtoMessage() {}
+
+func (x *GetWALArchiveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_admin_v1_admin_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWALArchiveResponse.ProtoReflect.Descriptor instead.
+func (*GetWALArchiveResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_admin_v1_admin_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *GetWALArchiveResponse) GetArchiving() bool {
+	if x != nil {
+		return x.Archiving
+	}
+	return false
+}
+
+func (x *GetWALArchiveResponse) GetLastArchivedWal() string {
+	if x != nil {
+		return x.LastArchivedWal
+	}
+	return ""
+}
+
+func (x *GetWALArchiveResponse) GetLastArchivedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastArchivedAt
+	}
+	return nil
+}
+
+func (x *GetWALArchiveResponse) GetArchiveFailed() int64 {
+	if x != nil {
+		return x.ArchiveFailed
+	}
+	return 0
+}
+
+func (x *GetWALArchiveResponse) GetCurrentWalFile() string {
+	if x != nil {
+		return x.CurrentWalFile
+	}
+	return ""
+}
+
+func (x *GetWALArchiveResponse) GetNow() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Now
+	}
+	return nil
+}
+
 var File_gitdb_admin_v1_admin_proto protoreflect.FileDescriptor
 
 const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
@@ -4716,7 +4994,27 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\x1aSetOrgSigningFormatRequest\x12\x10\n" +
 	"\x03org\x18\x01 \x01(\tR\x03org\x12\x16\n" +
 	"\x06format\x18\x02 \x01(\tR\x06format\"\x1d\n" +
-	"\x1bSetOrgSigningFormatResponse2\xd7\x19\n" +
+	"\x1bSetOrgSigningFormatResponse\"/\n" +
+	"\x19CreateRestorePointRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\xd7\x02\n" +
+	"\x1aCreateRestorePointResponse\x12\x10\n" +
+	"\x03lsn\x18\x01 \x01(\tR\x03lsn\x12\x1a\n" +
+	"\btimeline\x18\x02 \x01(\x05R\btimeline\x12\x19\n" +
+	"\bwal_file\x18\x03 \x01(\tR\awalFile\x129\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x1c\n" +
+	"\tarchiving\x18\x05 \x01(\bR\tarchiving\x12*\n" +
+	"\x11last_archived_wal\x18\x06 \x01(\tR\x0flastArchivedWal\x12D\n" +
+	"\x10last_archived_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x0elastArchivedAt\x12%\n" +
+	"\x0earchive_failed\x18\b \x01(\x03R\rarchiveFailed\"\x16\n" +
+	"\x14GetWALArchiveRequest\"\xa6\x02\n" +
+	"\x15GetWALArchiveResponse\x12\x1c\n" +
+	"\tarchiving\x18\x01 \x01(\bR\tarchiving\x12*\n" +
+	"\x11last_archived_wal\x18\x02 \x01(\tR\x0flastArchivedWal\x12D\n" +
+	"\x10last_archived_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0elastArchivedAt\x12%\n" +
+	"\x0earchive_failed\x18\x04 \x01(\x03R\rarchiveFailed\x12(\n" +
+	"\x10current_wal_file\x18\x05 \x01(\tR\x0ecurrentWalFile\x12,\n" +
+	"\x03now\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x03now2\xa2\x1b\n" +
 	"\fAdminService\x12P\n" +
 	"\tCreateOrg\x12 .gitdb.admin.v1.CreateOrgRequest\x1a!.gitdb.admin.v1.CreateOrgResponse\x12G\n" +
 	"\x06GetOrg\x12\x1d.gitdb.admin.v1.GetOrgRequest\x1a\x1e.gitdb.admin.v1.GetOrgResponse\x12M\n" +
@@ -4758,7 +5056,9 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\fLinkIdentity\x12#.gitdb.admin.v1.LinkIdentityRequest\x1a$.gitdb.admin.v1.LinkIdentityResponse\x12_\n" +
 	"\x0eUnlinkIdentity\x12%.gitdb.admin.v1.UnlinkIdentityRequest\x1a&.gitdb.admin.v1.UnlinkIdentityResponse\x12P\n" +
 	"\tEraseUser\x12 .gitdb.admin.v1.EraseUserRequest\x1a!.gitdb.admin.v1.EraseUserResponse\x12M\n" +
-	"\bEraseOrg\x12\x1f.gitdb.admin.v1.EraseOrgRequest\x1a .gitdb.admin.v1.EraseOrgResponseB\xb6\x01\n" +
+	"\bEraseOrg\x12\x1f.gitdb.admin.v1.EraseOrgRequest\x1a .gitdb.admin.v1.EraseOrgResponse\x12k\n" +
+	"\x12CreateRestorePoint\x12).gitdb.admin.v1.CreateRestorePointRequest\x1a*.gitdb.admin.v1.CreateRestorePointResponse\x12\\\n" +
+	"\rGetWALArchive\x12$.gitdb.admin.v1.GetWALArchiveRequest\x1a%.gitdb.admin.v1.GetWALArchiveResponseB\xb6\x01\n" +
 	"\x12com.gitdb.admin.v1B\n" +
 	"AdminProtoP\x01Z:github.com/hyperspike/gitdb/api/gen/gitdb/admin/v1;adminv1\xa2\x02\x03GAX\xaa\x02\x0eGitdb.Admin.V1\xca\x02\x0eGitdb\\Admin\\V1\xe2\x02\x1aGitdb\\Admin\\V1\\GPBMetadata\xea\x02\x10Gitdb::Admin::V1b\x06proto3"
 
@@ -4774,7 +5074,7 @@ func file_gitdb_admin_v1_admin_proto_rawDescGZIP() []byte {
 	return file_gitdb_admin_v1_admin_proto_rawDescData
 }
 
-var file_gitdb_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 83)
+var file_gitdb_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
 var file_gitdb_admin_v1_admin_proto_goTypes = []any{
 	(*Org)(nil),                          // 0: gitdb.admin.v1.Org
 	(*Repo)(nil),                         // 1: gitdb.admin.v1.Repo
@@ -4859,134 +5159,146 @@ var file_gitdb_admin_v1_admin_proto_goTypes = []any{
 	(*SetOrgSigningModeResponse)(nil),    // 80: gitdb.admin.v1.SetOrgSigningModeResponse
 	(*SetOrgSigningFormatRequest)(nil),   // 81: gitdb.admin.v1.SetOrgSigningFormatRequest
 	(*SetOrgSigningFormatResponse)(nil),  // 82: gitdb.admin.v1.SetOrgSigningFormatResponse
-	(*timestamppb.Timestamp)(nil),        // 83: google.protobuf.Timestamp
-	(*v1.Repository)(nil),                // 84: gitdb.git.v1.Repository
-	(*durationpb.Duration)(nil),          // 85: google.protobuf.Duration
+	(*CreateRestorePointRequest)(nil),    // 83: gitdb.admin.v1.CreateRestorePointRequest
+	(*CreateRestorePointResponse)(nil),   // 84: gitdb.admin.v1.CreateRestorePointResponse
+	(*GetWALArchiveRequest)(nil),         // 85: gitdb.admin.v1.GetWALArchiveRequest
+	(*GetWALArchiveResponse)(nil),        // 86: gitdb.admin.v1.GetWALArchiveResponse
+	(*timestamppb.Timestamp)(nil),        // 87: google.protobuf.Timestamp
+	(*v1.Repository)(nil),                // 88: gitdb.git.v1.Repository
+	(*durationpb.Duration)(nil),          // 89: google.protobuf.Duration
 }
 var file_gitdb_admin_v1_admin_proto_depIdxs = []int32{
-	83, // 0: gitdb.admin.v1.Transfer.offered_at:type_name -> google.protobuf.Timestamp
-	83, // 1: gitdb.admin.v1.Transfer.expires_at:type_name -> google.protobuf.Timestamp
-	83, // 2: gitdb.admin.v1.Transfer.accepted_at:type_name -> google.protobuf.Timestamp
+	87, // 0: gitdb.admin.v1.Transfer.offered_at:type_name -> google.protobuf.Timestamp
+	87, // 1: gitdb.admin.v1.Transfer.expires_at:type_name -> google.protobuf.Timestamp
+	87, // 2: gitdb.admin.v1.Transfer.accepted_at:type_name -> google.protobuf.Timestamp
 	0,  // 3: gitdb.admin.v1.CreateOrgResponse.org:type_name -> gitdb.admin.v1.Org
 	0,  // 4: gitdb.admin.v1.GetOrgResponse.org:type_name -> gitdb.admin.v1.Org
 	0,  // 5: gitdb.admin.v1.ListOrgsResponse.orgs:type_name -> gitdb.admin.v1.Org
 	1,  // 6: gitdb.admin.v1.CreateRepoResponse.repo:type_name -> gitdb.admin.v1.Repo
-	84, // 7: gitdb.admin.v1.GetRepoRequest.repository:type_name -> gitdb.git.v1.Repository
+	88, // 7: gitdb.admin.v1.GetRepoRequest.repository:type_name -> gitdb.git.v1.Repository
 	1,  // 8: gitdb.admin.v1.GetRepoResponse.repo:type_name -> gitdb.admin.v1.Repo
 	1,  // 9: gitdb.admin.v1.ListReposResponse.repos:type_name -> gitdb.admin.v1.Repo
-	84, // 10: gitdb.admin.v1.RenameRepoRequest.repository:type_name -> gitdb.git.v1.Repository
-	85, // 11: gitdb.admin.v1.RenameRepoRequest.redirect:type_name -> google.protobuf.Duration
+	88, // 10: gitdb.admin.v1.RenameRepoRequest.repository:type_name -> gitdb.git.v1.Repository
+	89, // 11: gitdb.admin.v1.RenameRepoRequest.redirect:type_name -> google.protobuf.Duration
 	1,  // 12: gitdb.admin.v1.RenameRepoResponse.repo:type_name -> gitdb.admin.v1.Repo
-	84, // 13: gitdb.admin.v1.DeleteRepoRequest.repository:type_name -> gitdb.git.v1.Repository
-	83, // 14: gitdb.admin.v1.DeletedRepo.deleted_at:type_name -> google.protobuf.Timestamp
+	88, // 13: gitdb.admin.v1.DeleteRepoRequest.repository:type_name -> gitdb.git.v1.Repository
+	87, // 14: gitdb.admin.v1.DeletedRepo.deleted_at:type_name -> google.protobuf.Timestamp
 	1,  // 15: gitdb.admin.v1.RestoreRepoResponse.repo:type_name -> gitdb.admin.v1.Repo
 	22, // 16: gitdb.admin.v1.ListDeletedReposResponse.repos:type_name -> gitdb.admin.v1.DeletedRepo
-	84, // 17: gitdb.admin.v1.ForkRepoRequest.repository:type_name -> gitdb.git.v1.Repository
+	88, // 17: gitdb.admin.v1.ForkRepoRequest.repository:type_name -> gitdb.git.v1.Repository
 	1,  // 18: gitdb.admin.v1.ForkRepoResponse.repo:type_name -> gitdb.admin.v1.Repo
-	84, // 19: gitdb.admin.v1.DetachForkRequest.repository:type_name -> gitdb.git.v1.Repository
-	84, // 20: gitdb.admin.v1.OfferTransferRequest.repository:type_name -> gitdb.git.v1.Repository
-	85, // 21: gitdb.admin.v1.OfferTransferRequest.expires:type_name -> google.protobuf.Duration
+	88, // 19: gitdb.admin.v1.DetachForkRequest.repository:type_name -> gitdb.git.v1.Repository
+	88, // 20: gitdb.admin.v1.OfferTransferRequest.repository:type_name -> gitdb.git.v1.Repository
+	89, // 21: gitdb.admin.v1.OfferTransferRequest.expires:type_name -> google.protobuf.Duration
 	2,  // 22: gitdb.admin.v1.OfferTransferResponse.transfer:type_name -> gitdb.admin.v1.Transfer
 	2,  // 23: gitdb.admin.v1.ListTransfersResponse.transfers:type_name -> gitdb.admin.v1.Transfer
 	3,  // 24: gitdb.admin.v1.CreateUserResponse.user:type_name -> gitdb.admin.v1.User
 	3,  // 25: gitdb.admin.v1.GetUserResponse.user:type_name -> gitdb.admin.v1.User
 	43, // 26: gitdb.admin.v1.SSHKey.scope:type_name -> gitdb.admin.v1.CredentialScope
-	83, // 27: gitdb.admin.v1.SSHKey.created_at:type_name -> google.protobuf.Timestamp
-	83, // 28: gitdb.admin.v1.SSHKey.last_used_at:type_name -> google.protobuf.Timestamp
+	87, // 27: gitdb.admin.v1.SSHKey.created_at:type_name -> google.protobuf.Timestamp
+	87, // 28: gitdb.admin.v1.SSHKey.last_used_at:type_name -> google.protobuf.Timestamp
 	43, // 29: gitdb.admin.v1.AddSSHKeyRequest.scope:type_name -> gitdb.admin.v1.CredentialScope
 	44, // 30: gitdb.admin.v1.AddSSHKeyResponse.key:type_name -> gitdb.admin.v1.SSHKey
 	44, // 31: gitdb.admin.v1.ListSSHKeysResponse.keys:type_name -> gitdb.admin.v1.SSHKey
-	84, // 32: gitdb.admin.v1.SetRepoProtectionRequest.repository:type_name -> gitdb.git.v1.Repository
+	88, // 32: gitdb.admin.v1.SetRepoProtectionRequest.repository:type_name -> gitdb.git.v1.Repository
 	1,  // 33: gitdb.admin.v1.SetRepoProtectionResponse.repo:type_name -> gitdb.admin.v1.Repo
-	84, // 34: gitdb.admin.v1.ListSecretFindingsRequest.repository:type_name -> gitdb.git.v1.Repository
+	88, // 34: gitdb.admin.v1.ListSecretFindingsRequest.repository:type_name -> gitdb.git.v1.Repository
 	59, // 35: gitdb.admin.v1.ListSecretFindingsResponse.findings:type_name -> gitdb.admin.v1.SecretFinding
-	83, // 36: gitdb.admin.v1.SecretFinding.created_at:type_name -> google.protobuf.Timestamp
-	84, // 37: gitdb.admin.v1.ResolveSecretFindingRequest.repository:type_name -> gitdb.git.v1.Repository
-	84, // 38: gitdb.admin.v1.CreateBypassApprovalRequest.repository:type_name -> gitdb.git.v1.Repository
-	85, // 39: gitdb.admin.v1.CreateBypassApprovalRequest.expires_in:type_name -> google.protobuf.Duration
-	83, // 40: gitdb.admin.v1.CreateBypassApprovalResponse.expires_at:type_name -> google.protobuf.Timestamp
+	87, // 36: gitdb.admin.v1.SecretFinding.created_at:type_name -> google.protobuf.Timestamp
+	88, // 37: gitdb.admin.v1.ResolveSecretFindingRequest.repository:type_name -> gitdb.git.v1.Repository
+	88, // 38: gitdb.admin.v1.CreateBypassApprovalRequest.repository:type_name -> gitdb.git.v1.Repository
+	89, // 39: gitdb.admin.v1.CreateBypassApprovalRequest.expires_in:type_name -> google.protobuf.Duration
+	87, // 40: gitdb.admin.v1.CreateBypassApprovalResponse.expires_at:type_name -> google.protobuf.Timestamp
 	4,  // 41: gitdb.admin.v1.GetIssuerResponse.issuer:type_name -> gitdb.admin.v1.Issuer
 	5,  // 42: gitdb.admin.v1.LinkIdentityResponse.identity:type_name -> gitdb.admin.v1.Identity
 	76, // 43: gitdb.admin.v1.ListSigningKeysResponse.keys:type_name -> gitdb.admin.v1.SigningKey
-	83, // 44: gitdb.admin.v1.SigningKey.created:type_name -> google.protobuf.Timestamp
+	87, // 44: gitdb.admin.v1.SigningKey.created:type_name -> google.protobuf.Timestamp
 	76, // 45: gitdb.admin.v1.RotateSigningKeyResponse.key:type_name -> gitdb.admin.v1.SigningKey
-	6,  // 46: gitdb.admin.v1.AdminService.CreateOrg:input_type -> gitdb.admin.v1.CreateOrgRequest
-	8,  // 47: gitdb.admin.v1.AdminService.GetOrg:input_type -> gitdb.admin.v1.GetOrgRequest
-	10, // 48: gitdb.admin.v1.AdminService.ListOrgs:input_type -> gitdb.admin.v1.ListOrgsRequest
-	12, // 49: gitdb.admin.v1.AdminService.CreateRepo:input_type -> gitdb.admin.v1.CreateRepoRequest
-	14, // 50: gitdb.admin.v1.AdminService.GetRepo:input_type -> gitdb.admin.v1.GetRepoRequest
-	16, // 51: gitdb.admin.v1.AdminService.ListRepos:input_type -> gitdb.admin.v1.ListReposRequest
-	18, // 52: gitdb.admin.v1.AdminService.RenameRepo:input_type -> gitdb.admin.v1.RenameRepoRequest
-	20, // 53: gitdb.admin.v1.AdminService.DeleteRepo:input_type -> gitdb.admin.v1.DeleteRepoRequest
-	23, // 54: gitdb.admin.v1.AdminService.RestoreRepo:input_type -> gitdb.admin.v1.RestoreRepoRequest
-	25, // 55: gitdb.admin.v1.AdminService.ListDeletedRepos:input_type -> gitdb.admin.v1.ListDeletedReposRequest
-	74, // 56: gitdb.admin.v1.AdminService.ListSigningKeys:input_type -> gitdb.admin.v1.ListSigningKeysRequest
-	77, // 57: gitdb.admin.v1.AdminService.RotateSigningKey:input_type -> gitdb.admin.v1.RotateSigningKeyRequest
-	79, // 58: gitdb.admin.v1.AdminService.SetOrgSigningMode:input_type -> gitdb.admin.v1.SetOrgSigningModeRequest
-	81, // 59: gitdb.admin.v1.AdminService.SetOrgSigningFormat:input_type -> gitdb.admin.v1.SetOrgSigningFormatRequest
-	27, // 60: gitdb.admin.v1.AdminService.ForkRepo:input_type -> gitdb.admin.v1.ForkRepoRequest
-	29, // 61: gitdb.admin.v1.AdminService.DetachFork:input_type -> gitdb.admin.v1.DetachForkRequest
-	31, // 62: gitdb.admin.v1.AdminService.OfferTransfer:input_type -> gitdb.admin.v1.OfferTransferRequest
-	33, // 63: gitdb.admin.v1.AdminService.ListTransfers:input_type -> gitdb.admin.v1.ListTransfersRequest
-	35, // 64: gitdb.admin.v1.AdminService.AcceptTransfer:input_type -> gitdb.admin.v1.AcceptTransferRequest
-	37, // 65: gitdb.admin.v1.AdminService.CancelTransfer:input_type -> gitdb.admin.v1.CancelTransferRequest
-	39, // 66: gitdb.admin.v1.AdminService.CreateUser:input_type -> gitdb.admin.v1.CreateUserRequest
-	41, // 67: gitdb.admin.v1.AdminService.GetUser:input_type -> gitdb.admin.v1.GetUserRequest
-	49, // 68: gitdb.admin.v1.AdminService.AddSSHKey:input_type -> gitdb.admin.v1.AddSSHKeyRequest
-	51, // 69: gitdb.admin.v1.AdminService.ListSSHKeys:input_type -> gitdb.admin.v1.ListSSHKeysRequest
-	53, // 70: gitdb.admin.v1.AdminService.RevokeSSHKey:input_type -> gitdb.admin.v1.RevokeSSHKeyRequest
-	45, // 71: gitdb.admin.v1.AdminService.AddSSHCA:input_type -> gitdb.admin.v1.AddSSHCARequest
-	47, // 72: gitdb.admin.v1.AdminService.DisableSSHCA:input_type -> gitdb.admin.v1.DisableSSHCARequest
-	55, // 73: gitdb.admin.v1.AdminService.SetRepoProtection:input_type -> gitdb.admin.v1.SetRepoProtectionRequest
-	57, // 74: gitdb.admin.v1.AdminService.ListSecretFindings:input_type -> gitdb.admin.v1.ListSecretFindingsRequest
-	60, // 75: gitdb.admin.v1.AdminService.ResolveSecretFinding:input_type -> gitdb.admin.v1.ResolveSecretFindingRequest
-	62, // 76: gitdb.admin.v1.AdminService.CreateBypassApproval:input_type -> gitdb.admin.v1.CreateBypassApprovalRequest
-	64, // 77: gitdb.admin.v1.AdminService.GetIssuer:input_type -> gitdb.admin.v1.GetIssuerRequest
-	66, // 78: gitdb.admin.v1.AdminService.LinkIdentity:input_type -> gitdb.admin.v1.LinkIdentityRequest
-	68, // 79: gitdb.admin.v1.AdminService.UnlinkIdentity:input_type -> gitdb.admin.v1.UnlinkIdentityRequest
-	70, // 80: gitdb.admin.v1.AdminService.EraseUser:input_type -> gitdb.admin.v1.EraseUserRequest
-	72, // 81: gitdb.admin.v1.AdminService.EraseOrg:input_type -> gitdb.admin.v1.EraseOrgRequest
-	7,  // 82: gitdb.admin.v1.AdminService.CreateOrg:output_type -> gitdb.admin.v1.CreateOrgResponse
-	9,  // 83: gitdb.admin.v1.AdminService.GetOrg:output_type -> gitdb.admin.v1.GetOrgResponse
-	11, // 84: gitdb.admin.v1.AdminService.ListOrgs:output_type -> gitdb.admin.v1.ListOrgsResponse
-	13, // 85: gitdb.admin.v1.AdminService.CreateRepo:output_type -> gitdb.admin.v1.CreateRepoResponse
-	15, // 86: gitdb.admin.v1.AdminService.GetRepo:output_type -> gitdb.admin.v1.GetRepoResponse
-	17, // 87: gitdb.admin.v1.AdminService.ListRepos:output_type -> gitdb.admin.v1.ListReposResponse
-	19, // 88: gitdb.admin.v1.AdminService.RenameRepo:output_type -> gitdb.admin.v1.RenameRepoResponse
-	21, // 89: gitdb.admin.v1.AdminService.DeleteRepo:output_type -> gitdb.admin.v1.DeleteRepoResponse
-	24, // 90: gitdb.admin.v1.AdminService.RestoreRepo:output_type -> gitdb.admin.v1.RestoreRepoResponse
-	26, // 91: gitdb.admin.v1.AdminService.ListDeletedRepos:output_type -> gitdb.admin.v1.ListDeletedReposResponse
-	75, // 92: gitdb.admin.v1.AdminService.ListSigningKeys:output_type -> gitdb.admin.v1.ListSigningKeysResponse
-	78, // 93: gitdb.admin.v1.AdminService.RotateSigningKey:output_type -> gitdb.admin.v1.RotateSigningKeyResponse
-	80, // 94: gitdb.admin.v1.AdminService.SetOrgSigningMode:output_type -> gitdb.admin.v1.SetOrgSigningModeResponse
-	82, // 95: gitdb.admin.v1.AdminService.SetOrgSigningFormat:output_type -> gitdb.admin.v1.SetOrgSigningFormatResponse
-	28, // 96: gitdb.admin.v1.AdminService.ForkRepo:output_type -> gitdb.admin.v1.ForkRepoResponse
-	30, // 97: gitdb.admin.v1.AdminService.DetachFork:output_type -> gitdb.admin.v1.DetachForkResponse
-	32, // 98: gitdb.admin.v1.AdminService.OfferTransfer:output_type -> gitdb.admin.v1.OfferTransferResponse
-	34, // 99: gitdb.admin.v1.AdminService.ListTransfers:output_type -> gitdb.admin.v1.ListTransfersResponse
-	36, // 100: gitdb.admin.v1.AdminService.AcceptTransfer:output_type -> gitdb.admin.v1.AcceptTransferResponse
-	38, // 101: gitdb.admin.v1.AdminService.CancelTransfer:output_type -> gitdb.admin.v1.CancelTransferResponse
-	40, // 102: gitdb.admin.v1.AdminService.CreateUser:output_type -> gitdb.admin.v1.CreateUserResponse
-	42, // 103: gitdb.admin.v1.AdminService.GetUser:output_type -> gitdb.admin.v1.GetUserResponse
-	50, // 104: gitdb.admin.v1.AdminService.AddSSHKey:output_type -> gitdb.admin.v1.AddSSHKeyResponse
-	52, // 105: gitdb.admin.v1.AdminService.ListSSHKeys:output_type -> gitdb.admin.v1.ListSSHKeysResponse
-	54, // 106: gitdb.admin.v1.AdminService.RevokeSSHKey:output_type -> gitdb.admin.v1.RevokeSSHKeyResponse
-	46, // 107: gitdb.admin.v1.AdminService.AddSSHCA:output_type -> gitdb.admin.v1.AddSSHCAResponse
-	48, // 108: gitdb.admin.v1.AdminService.DisableSSHCA:output_type -> gitdb.admin.v1.DisableSSHCAResponse
-	56, // 109: gitdb.admin.v1.AdminService.SetRepoProtection:output_type -> gitdb.admin.v1.SetRepoProtectionResponse
-	58, // 110: gitdb.admin.v1.AdminService.ListSecretFindings:output_type -> gitdb.admin.v1.ListSecretFindingsResponse
-	61, // 111: gitdb.admin.v1.AdminService.ResolveSecretFinding:output_type -> gitdb.admin.v1.ResolveSecretFindingResponse
-	63, // 112: gitdb.admin.v1.AdminService.CreateBypassApproval:output_type -> gitdb.admin.v1.CreateBypassApprovalResponse
-	65, // 113: gitdb.admin.v1.AdminService.GetIssuer:output_type -> gitdb.admin.v1.GetIssuerResponse
-	67, // 114: gitdb.admin.v1.AdminService.LinkIdentity:output_type -> gitdb.admin.v1.LinkIdentityResponse
-	69, // 115: gitdb.admin.v1.AdminService.UnlinkIdentity:output_type -> gitdb.admin.v1.UnlinkIdentityResponse
-	71, // 116: gitdb.admin.v1.AdminService.EraseUser:output_type -> gitdb.admin.v1.EraseUserResponse
-	73, // 117: gitdb.admin.v1.AdminService.EraseOrg:output_type -> gitdb.admin.v1.EraseOrgResponse
-	82, // [82:118] is the sub-list for method output_type
-	46, // [46:82] is the sub-list for method input_type
-	46, // [46:46] is the sub-list for extension type_name
-	46, // [46:46] is the sub-list for extension extendee
-	0,  // [0:46] is the sub-list for field type_name
+	87, // 46: gitdb.admin.v1.CreateRestorePointResponse.created_at:type_name -> google.protobuf.Timestamp
+	87, // 47: gitdb.admin.v1.CreateRestorePointResponse.last_archived_at:type_name -> google.protobuf.Timestamp
+	87, // 48: gitdb.admin.v1.GetWALArchiveResponse.last_archived_at:type_name -> google.protobuf.Timestamp
+	87, // 49: gitdb.admin.v1.GetWALArchiveResponse.now:type_name -> google.protobuf.Timestamp
+	6,  // 50: gitdb.admin.v1.AdminService.CreateOrg:input_type -> gitdb.admin.v1.CreateOrgRequest
+	8,  // 51: gitdb.admin.v1.AdminService.GetOrg:input_type -> gitdb.admin.v1.GetOrgRequest
+	10, // 52: gitdb.admin.v1.AdminService.ListOrgs:input_type -> gitdb.admin.v1.ListOrgsRequest
+	12, // 53: gitdb.admin.v1.AdminService.CreateRepo:input_type -> gitdb.admin.v1.CreateRepoRequest
+	14, // 54: gitdb.admin.v1.AdminService.GetRepo:input_type -> gitdb.admin.v1.GetRepoRequest
+	16, // 55: gitdb.admin.v1.AdminService.ListRepos:input_type -> gitdb.admin.v1.ListReposRequest
+	18, // 56: gitdb.admin.v1.AdminService.RenameRepo:input_type -> gitdb.admin.v1.RenameRepoRequest
+	20, // 57: gitdb.admin.v1.AdminService.DeleteRepo:input_type -> gitdb.admin.v1.DeleteRepoRequest
+	23, // 58: gitdb.admin.v1.AdminService.RestoreRepo:input_type -> gitdb.admin.v1.RestoreRepoRequest
+	25, // 59: gitdb.admin.v1.AdminService.ListDeletedRepos:input_type -> gitdb.admin.v1.ListDeletedReposRequest
+	74, // 60: gitdb.admin.v1.AdminService.ListSigningKeys:input_type -> gitdb.admin.v1.ListSigningKeysRequest
+	77, // 61: gitdb.admin.v1.AdminService.RotateSigningKey:input_type -> gitdb.admin.v1.RotateSigningKeyRequest
+	79, // 62: gitdb.admin.v1.AdminService.SetOrgSigningMode:input_type -> gitdb.admin.v1.SetOrgSigningModeRequest
+	81, // 63: gitdb.admin.v1.AdminService.SetOrgSigningFormat:input_type -> gitdb.admin.v1.SetOrgSigningFormatRequest
+	27, // 64: gitdb.admin.v1.AdminService.ForkRepo:input_type -> gitdb.admin.v1.ForkRepoRequest
+	29, // 65: gitdb.admin.v1.AdminService.DetachFork:input_type -> gitdb.admin.v1.DetachForkRequest
+	31, // 66: gitdb.admin.v1.AdminService.OfferTransfer:input_type -> gitdb.admin.v1.OfferTransferRequest
+	33, // 67: gitdb.admin.v1.AdminService.ListTransfers:input_type -> gitdb.admin.v1.ListTransfersRequest
+	35, // 68: gitdb.admin.v1.AdminService.AcceptTransfer:input_type -> gitdb.admin.v1.AcceptTransferRequest
+	37, // 69: gitdb.admin.v1.AdminService.CancelTransfer:input_type -> gitdb.admin.v1.CancelTransferRequest
+	39, // 70: gitdb.admin.v1.AdminService.CreateUser:input_type -> gitdb.admin.v1.CreateUserRequest
+	41, // 71: gitdb.admin.v1.AdminService.GetUser:input_type -> gitdb.admin.v1.GetUserRequest
+	49, // 72: gitdb.admin.v1.AdminService.AddSSHKey:input_type -> gitdb.admin.v1.AddSSHKeyRequest
+	51, // 73: gitdb.admin.v1.AdminService.ListSSHKeys:input_type -> gitdb.admin.v1.ListSSHKeysRequest
+	53, // 74: gitdb.admin.v1.AdminService.RevokeSSHKey:input_type -> gitdb.admin.v1.RevokeSSHKeyRequest
+	45, // 75: gitdb.admin.v1.AdminService.AddSSHCA:input_type -> gitdb.admin.v1.AddSSHCARequest
+	47, // 76: gitdb.admin.v1.AdminService.DisableSSHCA:input_type -> gitdb.admin.v1.DisableSSHCARequest
+	55, // 77: gitdb.admin.v1.AdminService.SetRepoProtection:input_type -> gitdb.admin.v1.SetRepoProtectionRequest
+	57, // 78: gitdb.admin.v1.AdminService.ListSecretFindings:input_type -> gitdb.admin.v1.ListSecretFindingsRequest
+	60, // 79: gitdb.admin.v1.AdminService.ResolveSecretFinding:input_type -> gitdb.admin.v1.ResolveSecretFindingRequest
+	62, // 80: gitdb.admin.v1.AdminService.CreateBypassApproval:input_type -> gitdb.admin.v1.CreateBypassApprovalRequest
+	64, // 81: gitdb.admin.v1.AdminService.GetIssuer:input_type -> gitdb.admin.v1.GetIssuerRequest
+	66, // 82: gitdb.admin.v1.AdminService.LinkIdentity:input_type -> gitdb.admin.v1.LinkIdentityRequest
+	68, // 83: gitdb.admin.v1.AdminService.UnlinkIdentity:input_type -> gitdb.admin.v1.UnlinkIdentityRequest
+	70, // 84: gitdb.admin.v1.AdminService.EraseUser:input_type -> gitdb.admin.v1.EraseUserRequest
+	72, // 85: gitdb.admin.v1.AdminService.EraseOrg:input_type -> gitdb.admin.v1.EraseOrgRequest
+	83, // 86: gitdb.admin.v1.AdminService.CreateRestorePoint:input_type -> gitdb.admin.v1.CreateRestorePointRequest
+	85, // 87: gitdb.admin.v1.AdminService.GetWALArchive:input_type -> gitdb.admin.v1.GetWALArchiveRequest
+	7,  // 88: gitdb.admin.v1.AdminService.CreateOrg:output_type -> gitdb.admin.v1.CreateOrgResponse
+	9,  // 89: gitdb.admin.v1.AdminService.GetOrg:output_type -> gitdb.admin.v1.GetOrgResponse
+	11, // 90: gitdb.admin.v1.AdminService.ListOrgs:output_type -> gitdb.admin.v1.ListOrgsResponse
+	13, // 91: gitdb.admin.v1.AdminService.CreateRepo:output_type -> gitdb.admin.v1.CreateRepoResponse
+	15, // 92: gitdb.admin.v1.AdminService.GetRepo:output_type -> gitdb.admin.v1.GetRepoResponse
+	17, // 93: gitdb.admin.v1.AdminService.ListRepos:output_type -> gitdb.admin.v1.ListReposResponse
+	19, // 94: gitdb.admin.v1.AdminService.RenameRepo:output_type -> gitdb.admin.v1.RenameRepoResponse
+	21, // 95: gitdb.admin.v1.AdminService.DeleteRepo:output_type -> gitdb.admin.v1.DeleteRepoResponse
+	24, // 96: gitdb.admin.v1.AdminService.RestoreRepo:output_type -> gitdb.admin.v1.RestoreRepoResponse
+	26, // 97: gitdb.admin.v1.AdminService.ListDeletedRepos:output_type -> gitdb.admin.v1.ListDeletedReposResponse
+	75, // 98: gitdb.admin.v1.AdminService.ListSigningKeys:output_type -> gitdb.admin.v1.ListSigningKeysResponse
+	78, // 99: gitdb.admin.v1.AdminService.RotateSigningKey:output_type -> gitdb.admin.v1.RotateSigningKeyResponse
+	80, // 100: gitdb.admin.v1.AdminService.SetOrgSigningMode:output_type -> gitdb.admin.v1.SetOrgSigningModeResponse
+	82, // 101: gitdb.admin.v1.AdminService.SetOrgSigningFormat:output_type -> gitdb.admin.v1.SetOrgSigningFormatResponse
+	28, // 102: gitdb.admin.v1.AdminService.ForkRepo:output_type -> gitdb.admin.v1.ForkRepoResponse
+	30, // 103: gitdb.admin.v1.AdminService.DetachFork:output_type -> gitdb.admin.v1.DetachForkResponse
+	32, // 104: gitdb.admin.v1.AdminService.OfferTransfer:output_type -> gitdb.admin.v1.OfferTransferResponse
+	34, // 105: gitdb.admin.v1.AdminService.ListTransfers:output_type -> gitdb.admin.v1.ListTransfersResponse
+	36, // 106: gitdb.admin.v1.AdminService.AcceptTransfer:output_type -> gitdb.admin.v1.AcceptTransferResponse
+	38, // 107: gitdb.admin.v1.AdminService.CancelTransfer:output_type -> gitdb.admin.v1.CancelTransferResponse
+	40, // 108: gitdb.admin.v1.AdminService.CreateUser:output_type -> gitdb.admin.v1.CreateUserResponse
+	42, // 109: gitdb.admin.v1.AdminService.GetUser:output_type -> gitdb.admin.v1.GetUserResponse
+	50, // 110: gitdb.admin.v1.AdminService.AddSSHKey:output_type -> gitdb.admin.v1.AddSSHKeyResponse
+	52, // 111: gitdb.admin.v1.AdminService.ListSSHKeys:output_type -> gitdb.admin.v1.ListSSHKeysResponse
+	54, // 112: gitdb.admin.v1.AdminService.RevokeSSHKey:output_type -> gitdb.admin.v1.RevokeSSHKeyResponse
+	46, // 113: gitdb.admin.v1.AdminService.AddSSHCA:output_type -> gitdb.admin.v1.AddSSHCAResponse
+	48, // 114: gitdb.admin.v1.AdminService.DisableSSHCA:output_type -> gitdb.admin.v1.DisableSSHCAResponse
+	56, // 115: gitdb.admin.v1.AdminService.SetRepoProtection:output_type -> gitdb.admin.v1.SetRepoProtectionResponse
+	58, // 116: gitdb.admin.v1.AdminService.ListSecretFindings:output_type -> gitdb.admin.v1.ListSecretFindingsResponse
+	61, // 117: gitdb.admin.v1.AdminService.ResolveSecretFinding:output_type -> gitdb.admin.v1.ResolveSecretFindingResponse
+	63, // 118: gitdb.admin.v1.AdminService.CreateBypassApproval:output_type -> gitdb.admin.v1.CreateBypassApprovalResponse
+	65, // 119: gitdb.admin.v1.AdminService.GetIssuer:output_type -> gitdb.admin.v1.GetIssuerResponse
+	67, // 120: gitdb.admin.v1.AdminService.LinkIdentity:output_type -> gitdb.admin.v1.LinkIdentityResponse
+	69, // 121: gitdb.admin.v1.AdminService.UnlinkIdentity:output_type -> gitdb.admin.v1.UnlinkIdentityResponse
+	71, // 122: gitdb.admin.v1.AdminService.EraseUser:output_type -> gitdb.admin.v1.EraseUserResponse
+	73, // 123: gitdb.admin.v1.AdminService.EraseOrg:output_type -> gitdb.admin.v1.EraseOrgResponse
+	84, // 124: gitdb.admin.v1.AdminService.CreateRestorePoint:output_type -> gitdb.admin.v1.CreateRestorePointResponse
+	86, // 125: gitdb.admin.v1.AdminService.GetWALArchive:output_type -> gitdb.admin.v1.GetWALArchiveResponse
+	88, // [88:126] is the sub-list for method output_type
+	50, // [50:88] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_admin_v1_admin_proto_init() }
@@ -5000,7 +5312,7 @@ func file_gitdb_admin_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_admin_v1_admin_proto_rawDesc), len(file_gitdb_admin_v1_admin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   83,
+			NumMessages:   87,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

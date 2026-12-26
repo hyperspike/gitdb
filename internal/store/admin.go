@@ -119,6 +119,40 @@ func (s AdminStore) EraseOrg(ctx context.Context, actor *auth.Principal, org str
 	return s.scalar(ctx, `SELECT gitdb.admin_erase_org($1, $2, $3)`, actor.ID, cred(actor), org)
 }
 
+// WALArchive implements adminapi.Store.
+func (s AdminStore) WALArchive(ctx context.Context, actor *auth.Principal) (adminapi.WALArchive, error) {
+	var (
+		w         adminapi.WALArchive
+		wal, curr *string
+	)
+	err := s.Pool.QueryRow(ctx, `SELECT archiving, last_archived_wal, last_archived_at, archive_failed,
+		  current_wal_file, now_ FROM gitdb.admin_wal_archive($1, $2)`,
+		actor.ID, cred(actor)).Scan(&w.Archiving, &wal, &w.LastArchivedAt, &w.ArchiveFailed, &curr, &w.Now)
+	if wal != nil {
+		w.LastArchivedWAL = *wal
+	}
+	if curr != nil {
+		w.CurrentWALFile = *curr
+	}
+	return w, adminErr(err)
+}
+
+// CreateRestorePoint implements adminapi.Store.
+func (s AdminStore) CreateRestorePoint(ctx context.Context, actor *auth.Principal, name string) (adminapi.RestorePoint, error) {
+	var (
+		rp  adminapi.RestorePoint
+		wal *string
+	)
+	err := s.Pool.QueryRow(ctx, `SELECT lsn, timeline, wal_file, created_at, archiving, last_archived_wal,
+		  last_archived_at, archive_failed FROM gitdb.admin_create_restore_point($1, $2, $3)`,
+		actor.ID, cred(actor), name).Scan(&rp.LSN, &rp.Timeline, &rp.WALFile, &rp.Created, &rp.Archiving,
+		&wal, &rp.LastArchivedAt, &rp.ArchiveFailed)
+	if wal != nil {
+		rp.LastArchivedWAL = *wal
+	}
+	return rp, adminErr(err)
+}
+
 // GetUser implements adminapi.Store.
 func (s AdminStore) GetUser(ctx context.Context, actor *auth.Principal, name string) (adminapi.User, error) {
 	var u adminapi.User

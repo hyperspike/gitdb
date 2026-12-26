@@ -242,6 +242,43 @@ func (g *GRPC) EraseOrg(ctx context.Context, req *adminv1.EraseOrgRequest) (*adm
 	return &adminv1.EraseOrgResponse{OrgId: id}, nil
 }
 
+// GetWALArchive implements adminv1.AdminServiceServer.
+func (g *GRPC) GetWALArchive(ctx context.Context, _ *adminv1.GetWALArchiveRequest) (*adminv1.GetWALArchiveResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, err := g.API.WALArchive(ctx, p)
+	if err != nil {
+		return nil, g.grpcErr(ctx, "GetWALArchive", err)
+	}
+	out := &adminv1.GetWALArchiveResponse{Archiving: w.Archiving, LastArchivedWal: w.LastArchivedWAL,
+		ArchiveFailed: w.ArchiveFailed, CurrentWalFile: w.CurrentWALFile, Now: timestamppb.New(w.Now)}
+	if w.LastArchivedAt != nil {
+		out.LastArchivedAt = timestamppb.New(*w.LastArchivedAt)
+	}
+	return out, nil
+}
+
+// CreateRestorePoint implements adminv1.AdminServiceServer.
+func (g *GRPC) CreateRestorePoint(ctx context.Context, req *adminv1.CreateRestorePointRequest) (*adminv1.CreateRestorePointResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rp, err := g.API.CreateRestorePoint(ctx, p, req.GetName())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "CreateRestorePoint", err)
+	}
+	out := &adminv1.CreateRestorePointResponse{Lsn: rp.LSN, Timeline: rp.Timeline, WalFile: rp.WALFile,
+		CreatedAt: timestamppb.New(rp.Created), Archiving: rp.Archiving, LastArchivedWal: rp.LastArchivedWAL,
+		ArchiveFailed: rp.ArchiveFailed}
+	if rp.LastArchivedAt != nil {
+		out.LastArchivedAt = timestamppb.New(*rp.LastArchivedAt)
+	}
+	return out, nil
+}
+
 // CreateUser implements adminv1.AdminServiceServer.
 func (g *GRPC) CreateUser(ctx context.Context, req *adminv1.CreateUserRequest) (*adminv1.CreateUserResponse, error) {
 	ctx, p, err := g.actor(ctx)

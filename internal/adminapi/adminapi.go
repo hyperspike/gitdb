@@ -105,6 +105,11 @@ type Store interface {
 	ErasePrincipal(ctx context.Context, actor *auth.Principal, id int64) error
 	// EraseOrg starts erasing the org named org and returns its id. Site admins only.
 	EraseOrg(ctx context.Context, actor *auth.Principal, org string) (int64, error)
+	// CreateRestorePoint names the current WAL location (pg_create_restore_point) and
+	// returns it with WAL archiving's state. Site admins only.
+	CreateRestorePoint(ctx context.Context, actor *auth.Principal, name string) (RestorePoint, error)
+	// WALArchive says how far WAL archiving has got. Site admins only.
+	WALArchive(ctx context.Context, actor *auth.Principal) (WALArchive, error)
 	// GetUser returns the user with this login; ErrNotFound when there is none. Site admins.
 	GetUser(ctx context.Context, actor *auth.Principal, name string) (User, error)
 	CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error)

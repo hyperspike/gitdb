@@ -73,6 +73,46 @@ func (a *API) EraseOrg(ctx context.Context, actor *auth.Principal, org string) (
 	return a.cfg.Store.EraseOrg(ctx, actor, org)
 }
 
+// RestorePoint is a named point in PostgreSQL's WAL, and how far archiving had got when it
+// was made: it can be restored once WALFile is archived.
+type RestorePoint struct {
+	LSN      string
+	Timeline int32
+	WALFile  string
+	Created  time.Time
+	// Archiving is false with archive_mode off.
+	Archiving       bool
+	LastArchivedWAL string     // "" before the first
+	LastArchivedAt  *time.Time // nil before the first
+	ArchiveFailed   int64
+}
+
+// WALArchive is how far WAL archiving has got.
+type WALArchive struct {
+	Archiving       bool
+	LastArchivedWAL string
+	LastArchivedAt  *time.Time
+	ArchiveFailed   int64
+	// CurrentWALFile holds the current WAL location ("" on a standby); equal to
+	// LastArchivedWAL when everything written is archived.
+	CurrentWALFile string
+	Now            time.Time
+}
+
+// WALArchive says how far WAL archiving has got. Site admins only.
+func (a *API) WALArchive(ctx context.Context, actor *auth.Principal) (WALArchive, error) {
+	return a.cfg.Store.WALArchive(ctx, actor)
+}
+
+// CreateRestorePoint names the current point in gitdb's WAL, so a forge can restore gitdb and
+// its own databases to one moment. Site admins only.
+func (a *API) CreateRestorePoint(ctx context.Context, actor *auth.Principal, name string) (RestorePoint, error) {
+	if name == "" {
+		return RestorePoint{}, bad("want a name")
+	}
+	return a.cfg.Store.CreateRestorePoint(ctx, actor, name)
+}
+
 // CreateUser creates a user. Site admins only.
 func (a *API) CreateUser(ctx context.Context, actor *auth.Principal, name string, siteAdmin bool) (User, error) {
 	if err := checkName("user", name); err != nil {

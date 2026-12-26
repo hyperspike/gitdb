@@ -169,6 +169,19 @@ service AdminService {
   // Irreversible. NOT_FOUND if there's no such org (a personal org goes with its user) or it is
   // already being erased. Site admins only.
   rpc EraseOrg(EraseOrgRequest) returns (EraseOrgResponse);
+
+  // CreateRestorePoint names the current point in gitdb's PostgreSQL WAL
+  // (pg_create_restore_point), so a forge can restore gitdb and its own databases to one
+  // moment: recovery_target_name in docs/ops/pg-pitr.md. It returns where the point is and how
+  // far WAL archiving has got, which says whether the point can be restored yet. Audited as
+  // restore_point.create. FAILED_PRECONDITION when PostgreSQL can't (wal_level minimal, or a
+  // standby); INVALID_ARGUMENT for a name that isn't 1 to 63 of [A-Za-z0-9._:-]. Site admins
+  // only. gRPC only.
+  rpc CreateRestorePoint(CreateRestorePointRequest) returns (CreateRestorePointResponse);
+  // GetWALArchive says how far WAL archiving has got (pg_stat_archiver), so a forge can tell
+  // when a restore point is archived and how much of the WAL isn't yet. Site admins only. gRPC
+  // only.
+  rpc GetWALArchive(GetWALArchiveRequest) returns (GetWALArchiveResponse);
 }
 
 message Org {
@@ -657,3 +670,43 @@ message SetOrgSigningFormatRequest {
 }
 
 message SetOrgSigningFormatResponse {}
+
+message CreateRestorePointRequest {
+  // name is the restore point's name, as recovery_target_name gives it.
+  string name = 1;
+}
+
+message CreateRestorePointResponse {
+  // lsn is the point's WAL location, as pg_lsn's text (such as "0/3000148").
+  string lsn = 1;
+  // timeline is the WAL timeline the point is on.
+  int32 timeline = 2;
+  // wal_file is the WAL segment that holds the point (pg_walfile_name); the point can be
+  // restored once that segment is archived.
+  string wal_file = 3;
+  // created_at is PostgreSQL's clock at the point.
+  google.protobuf.Timestamp created_at = 4;
+  // archiving is false when archive_mode is off: then nothing can be restored to the point.
+  bool archiving = 5;
+  // last_archived_wal is the last segment archived (pg_stat_archiver), empty before the first.
+  string last_archived_wal = 6;
+  google.protobuf.Timestamp last_archived_at = 7;
+  // archive_failed counts failed attempts to archive (pg_stat_archiver.failed_count) since the
+  // statistics were last reset.
+  int64 archive_failed = 8;
+}
+
+message GetWALArchiveRequest {}
+
+message GetWALArchiveResponse {
+  // archiving is false when archive_mode is off.
+  bool archiving = 1;
+  // last_archived_wal is the last segment archived, empty before the first.
+  string last_archived_wal = 2;
+  google.protobuf.Timestamp last_archived_at = 3;
+  int64 archive_failed = 4;
+  // current_wal_file is the segment that holds the current WAL location; when it is
+  // last_archived_wal, everything written so far is archived.
+  string current_wal_file = 5;
+  google.protobuf.Timestamp now = 6;
+}

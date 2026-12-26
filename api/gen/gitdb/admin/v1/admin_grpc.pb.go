@@ -55,6 +55,8 @@ const (
 	AdminService_UnlinkIdentity_FullMethodName       = "/gitdb.admin.v1.AdminService/UnlinkIdentity"
 	AdminService_EraseUser_FullMethodName            = "/gitdb.admin.v1.AdminService/EraseUser"
 	AdminService_EraseOrg_FullMethodName             = "/gitdb.admin.v1.AdminService/EraseOrg"
+	AdminService_CreateRestorePoint_FullMethodName   = "/gitdb.admin.v1.AdminService/CreateRestorePoint"
+	AdminService_GetWALArchive_FullMethodName        = "/gitdb.admin.v1.AdminService/GetWALArchive"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -212,6 +214,18 @@ type AdminServiceClient interface {
 	// Irreversible. NOT_FOUND if there's no such org (a personal org goes with its user) or it is
 	// already being erased. Site admins only.
 	EraseOrg(ctx context.Context, in *EraseOrgRequest, opts ...grpc.CallOption) (*EraseOrgResponse, error)
+	// CreateRestorePoint names the current point in gitdb's PostgreSQL WAL
+	// (pg_create_restore_point), so a forge can restore gitdb and its own databases to one
+	// moment: recovery_target_name in docs/ops/pg-pitr.md. It returns where the point is and how
+	// far WAL archiving has got, which says whether the point can be restored yet. Audited as
+	// restore_point.create. FAILED_PRECONDITION when PostgreSQL can't (wal_level minimal, or a
+	// standby); INVALID_ARGUMENT for a name that isn't 1 to 63 of [A-Za-z0-9._:-]. Site admins
+	// only. gRPC only.
+	CreateRestorePoint(ctx context.Context, in *CreateRestorePointRequest, opts ...grpc.CallOption) (*CreateRestorePointResponse, error)
+	// GetWALArchive says how far WAL archiving has got (pg_stat_archiver), so a forge can tell
+	// when a restore point is archived and how much of the WAL isn't yet. Site admins only. gRPC
+	// only.
+	GetWALArchive(ctx context.Context, in *GetWALArchiveRequest, opts ...grpc.CallOption) (*GetWALArchiveResponse, error)
 }
 
 type adminServiceClient struct {
@@ -582,6 +596,26 @@ func (c *adminServiceClient) EraseOrg(ctx context.Context, in *EraseOrgRequest, 
 	return out, nil
 }
 
+func (c *adminServiceClient) CreateRestorePoint(ctx context.Context, in *CreateRestorePointRequest, opts ...grpc.CallOption) (*CreateRestorePointResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateRestorePointResponse)
+	err := c.cc.Invoke(ctx, AdminService_CreateRestorePoint_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) GetWALArchive(ctx context.Context, in *GetWALArchiveRequest, opts ...grpc.CallOption) (*GetWALArchiveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetWALArchiveResponse)
+	err := c.cc.Invoke(ctx, AdminService_GetWALArchive_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -737,6 +771,18 @@ type AdminServiceServer interface {
 	// Irreversible. NOT_FOUND if there's no such org (a personal org goes with its user) or it is
 	// already being erased. Site admins only.
 	EraseOrg(context.Context, *EraseOrgRequest) (*EraseOrgResponse, error)
+	// CreateRestorePoint names the current point in gitdb's PostgreSQL WAL
+	// (pg_create_restore_point), so a forge can restore gitdb and its own databases to one
+	// moment: recovery_target_name in docs/ops/pg-pitr.md. It returns where the point is and how
+	// far WAL archiving has got, which says whether the point can be restored yet. Audited as
+	// restore_point.create. FAILED_PRECONDITION when PostgreSQL can't (wal_level minimal, or a
+	// standby); INVALID_ARGUMENT for a name that isn't 1 to 63 of [A-Za-z0-9._:-]. Site admins
+	// only. gRPC only.
+	CreateRestorePoint(context.Context, *CreateRestorePointRequest) (*CreateRestorePointResponse, error)
+	// GetWALArchive says how far WAL archiving has got (pg_stat_archiver), so a forge can tell
+	// when a restore point is archived and how much of the WAL isn't yet. Site admins only. gRPC
+	// only.
+	GetWALArchive(context.Context, *GetWALArchiveRequest) (*GetWALArchiveResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -854,6 +900,12 @@ func (UnimplementedAdminServiceServer) EraseUser(context.Context, *EraseUserRequ
 }
 func (UnimplementedAdminServiceServer) EraseOrg(context.Context, *EraseOrgRequest) (*EraseOrgResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EraseOrg not implemented")
+}
+func (UnimplementedAdminServiceServer) CreateRestorePoint(context.Context, *CreateRestorePointRequest) (*CreateRestorePointResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateRestorePoint not implemented")
+}
+func (UnimplementedAdminServiceServer) GetWALArchive(context.Context, *GetWALArchiveRequest) (*GetWALArchiveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetWALArchive not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -1524,6 +1576,42 @@ func _AdminService_EraseOrg_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_CreateRestorePoint_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateRestorePointRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CreateRestorePoint(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CreateRestorePoint_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CreateRestorePoint(ctx, req.(*CreateRestorePointRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_GetWALArchive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetWALArchiveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetWALArchive(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetWALArchive_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetWALArchive(ctx, req.(*GetWALArchiveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1674,6 +1762,14 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EraseOrg",
 			Handler:    _AdminService_EraseOrg_Handler,
+		},
+		{
+			MethodName: "CreateRestorePoint",
+			Handler:    _AdminService_CreateRestorePoint_Handler,
+		},
+		{
+			MethodName: "GetWALArchive",
+			Handler:    _AdminService_GetWALArchive_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
