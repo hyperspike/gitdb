@@ -185,12 +185,12 @@ func check(ctx context.Context, args []string, out io.Writer) error {
 	defer pool.Close()
 	env := invariant.Env{DB: pool, TxnTTL: ttl.D(), Repo: *repo}
 	if *full {
-		nodes, closeNodes, err := remoteNodes(ctx, *dsn, pool)
+		nodes, quorum, closeNodes, err := remoteNodes(ctx, *dsn, pool)
 		if err != nil {
 			return err
 		}
 		defer closeNodes()
-		env.Nodes = nodes
+		env.Nodes, env.Quorum = nodes, quorum
 	}
 	r, err := invariant.Run(ctx, env)
 	if err != nil {
@@ -232,18 +232,20 @@ func bootstrap(ctx context.Context, args []string, out io.Writer) error {
 	return err
 }
 
-// remoteNodes dials every node the way the reconciler does, for check --full.
-func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant.Nodes, func(), error) {
+// remoteNodes dials every node the way the reconciler does, for check --full,
+// and returns the write quorum I1 checks against: write_quorum, as the
+// reconciler has it (1 in the single-node profile).
+func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant.Nodes, int, func(), error) {
 	var cfg config.Reconciler
 	if err := config.Load("gitdb-admin", &cfg, config.Options{Environ: append(os.Environ(), "GITDB_PG_DSN="+dsn)}); err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	promReg := prometheus.NewRegistry()
 	rpc := telemetry.NewRPCMetrics(promReg, "client")
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	dialer, err := app.RouterDialer(ctx, cfg.Common, cfg.ControlRPCTimeout.D(), cfg.ReconnectMax.D(), 0, 0, rpc, log, promReg)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	reg := transport.NewRegistry(app.NodeSource(pool), dialer)
 	if err := reg.Refresh(ctx); err != nil {
@@ -252,7 +254,7 @@ func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant
 	scratch, err := os.MkdirTemp("", "gitdb-check-")
 	if err != nil {
 		_ = reg.Close()
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	// git's HOME, so no user config is read: inside the scratch directory,
 	// removed with it.
@@ -260,9 +262,9 @@ func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant
 	if err != nil {
 		_ = reg.Close()
 		_ = os.RemoveAll(scratch)
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
-	return invariant.Remote{Nodes: reg, Git: git, Scratch: scratch}, func() {
+	return invariant.Remote{Nodes: reg, Git: git, Scratch: scratch}, cfg.WriteQuorum, func() {
 		_ = reg.Close()
 		_ = os.RemoveAll(scratch)
 	}, nil

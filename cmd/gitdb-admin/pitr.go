@@ -29,7 +29,7 @@ func pitrResync(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	nodes, closeNodes, err := remoteNodes(ctx, *dsn, pool)
+	nodes, _, closeNodes, err := remoteNodes(ctx, *dsn, pool)
 	if err != nil {
 		return err
 	}
