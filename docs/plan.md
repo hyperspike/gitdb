@@ -392,6 +392,7 @@ Cold-repo archival and rehydration (design §9.3, F18–F20, F22) and bundle URI
 | M5.A1 | Token issuer: the forge issues the tokens gitdb verifies, or both trust the IdP (Hagane architecture §8 open 2; the forge is recommended there) | **Settled** 2026-12-20: the forge issues them (M5.A2) |
 | M5 | Event transport: Postgres outbox plus gRPC streams (recommended), or NATS (Hagane architecture §8 open 7) | **Settled** 2026-12-21: gRPC streams first, NATS later |
 | M5 | Licence for gitdb's public API and clients (Hagane architecture §8 open 8) | **Settled** 2026-12-21: Apache-2.0 for the `api` module |
+| — | Licence for gitdb's server | **Settled** 2026-12-27: proprietary, Hyperspike (`LICENSE`); Apache-2.0 to be reconsidered later. The `api` module stays Apache-2.0 |
 | M6 | Server-side commit signing | **Settled** 2026-12-21: org key, else instance key, in OpenBao Transit (M6.G1) |
 | M6 | Restoring deleted repos | **Settled** 2026-12-21: kept whole for `delete_grace` (30d), then purged; erasure skips the grace (M6.D1) |
 | M6 | Licence for the gitdb server | Open |

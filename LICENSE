@@ -1,0 +1,15 @@
+Copyright (c) 2026 Hyperspike. All rights reserved.
+
+gitdb, its source code, documentation and the images built from them are
+proprietary to Hyperspike. No licence to use, copy, modify, merge,
+publish, distribute, sublicense or sell them is granted except by a
+written agreement with Hyperspike, and only on that agreement's terms.
+
+Except: the api module (api/), gitdb's public API and its clients, is
+under the Apache License 2.0, as api/LICENSE says.
+
+The licences of the libraries gitdb is built with are recorded in
+docs/security/licences.csv; their texts ship with the images.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXCEPT AS
+A WRITTEN AGREEMENT WITH HYPERSPIKE PROVIDES.
