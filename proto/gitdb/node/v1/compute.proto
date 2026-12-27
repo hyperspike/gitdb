@@ -61,6 +61,9 @@ message ComputeHeader {
     // fetched objects; mirror_push pushes from the replica and answers with pushed (M6.X1).
     gitdb.git.v1.FetchMirrorRequest mirror_fetch = 20;
     gitdb.git.v1.PushMirrorRequest mirror_push = 21;
+    // import_bundle reads a bundle from the content that follows, one FileContent stream
+    // ended by last, and answers as mirror_fetch does.
+    gitdb.git.v1.ImportBundleRequest import_bundle = 22;
   }
 }
 
@@ -86,7 +89,8 @@ message ComputeResult {
   repeated gitdb.git.v1.SpeculativeResult speculative = 6;
   // commit_ids are ApplyPatch's commits, in order.
   repeated string commit_ids = 7;
-  // rejected are MirrorFetch's refs left as they were; pushed is MirrorPush's outcome.
+  // rejected are MirrorFetch's and ImportBundle's refs left as they were; pushed is
+  // MirrorPush's outcome.
   repeated gitdb.git.v1.MirrorRefStatus rejected = 8;
   repeated gitdb.git.v1.MirrorRefStatus pushed = 9;
 }

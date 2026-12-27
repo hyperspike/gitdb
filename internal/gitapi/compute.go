@@ -54,9 +54,13 @@ func (c computeServer) Compute(st grpc.BidiStreamingServer[nodev1.ComputeRequest
 	}
 	begin := c.s.begin
 	switch h.GetOp().(type) {
-	case *nodev1.ComputeHeader_MirrorFetch, *nodev1.ComputeHeader_MirrorPush:
+	case *nodev1.ComputeHeader_MirrorFetch, *nodev1.ComputeHeader_MirrorPush, *nodev1.ComputeHeader_ImportBundle:
+		timeout := h.GetMirrorFetch().GetTimeout()
+		if b := h.GetImportBundle(); b != nil {
+			timeout = b.GetTimeout()
+		}
 		begin = func(ctx context.Context) (context.Context, func(), error) {
-			return c.s.beginMirror(ctx, h.GetMirrorFetch().GetTimeout().AsDuration())
+			return c.s.beginMirror(ctx, timeout.AsDuration())
 		}
 	}
 	ctx, done, err := begin(st.Context())
@@ -225,6 +229,8 @@ func (o *op) run(ctx context.Context, h *nodev1.ComputeHeader) (*nodev1.ComputeR
 		res, err = o.mirrorFetch(ctx, gen, x.MirrorFetch)
 	case *nodev1.ComputeHeader_MirrorPush:
 		res, err = o.mirrorPush(ctx, gen, x.MirrorPush)
+	case *nodev1.ComputeHeader_ImportBundle:
+		res, err = o.importBundle(ctx, gen, x.ImportBundle)
 	default:
 		err = invalid("no operation")
 	}

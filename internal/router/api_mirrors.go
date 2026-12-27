@@ -2,8 +2,11 @@ package router
 
 import (
 	"context"
+	"errors"
+	"io"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -85,6 +88,56 @@ func (s mirrorServer) FetchMirror(ctx context.Context, req *gitv1.FetchMirrorReq
 		return nil, err
 	}
 	return &gitv1.FetchMirrorResponse{Header: out, Changes: res.GetChanges(), Rejected: res.GetRejected()}, nil
+}
+
+// ImportBundle implements gitv1.MirrorServiceServer: FetchMirror with import_history whose
+// pack and refs come from the bundle the caller streams, which the router forwards to the
+// compute node as content, ended by last.
+func (s mirrorServer) ImportBundle(st grpc.ClientStreamingServer[gitv1.ImportBundleRequest, gitv1.ImportBundleResponse]) error {
+	m, err := st.Recv()
+	if err != nil {
+		return err
+	}
+	if m.GetHeader() == nil {
+		return status.Error(codes.InvalidArgument, "the first message must carry the header")
+	}
+	req := &gitv1.ImportBundleRequest{Header: m.GetHeader(), Timeout: m.GetTimeout()}
+	res, out, err := s.r.writeCall(st.Context(), mirrorPrefix+"ImportBundle", req.GetHeader(),
+		&nodev1.ComputeHeader{Op: &nodev1.ComputeHeader_ImportBundle{ImportBundle: req}}, bundleContents(m.GetData(), st.Recv))
+	if err != nil {
+		return err
+	}
+	return st.SendAndClose(&gitv1.ImportBundleResponse{Header: out, Changes: res.GetChanges(), Rejected: res.GetRejected()})
+}
+
+// bundleContents forwards first and then each later message's data, and last when the
+// caller's stream ends.
+func bundleContents(first []byte, recv func() (*gitv1.ImportBundleRequest, error)) func(send func(*gitv1.FileContent) error) error {
+	return func(send func(*gitv1.FileContent) error) error {
+		if len(first) > 0 {
+			if err := send(&gitv1.FileContent{Data: first}); err != nil {
+				return err
+			}
+		}
+		for {
+			m, err := recv()
+			if errors.Is(err, io.EOF) {
+				return send(&gitv1.FileContent{Last: true})
+			}
+			if err != nil {
+				return err
+			}
+			if m.GetHeader() != nil || m.GetTimeout() != nil {
+				return status.Error(codes.InvalidArgument, "only the first message carries the header and timeout")
+			}
+			if len(m.GetData()) == 0 {
+				continue
+			}
+			if err := send(&gitv1.FileContent{Data: m.GetData()}); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // PushMirror implements gitv1.MirrorServiceServer.

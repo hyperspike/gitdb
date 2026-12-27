@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	MirrorService_FetchMirror_FullMethodName   = "/gitdb.git.v1.MirrorService/FetchMirror"
 	MirrorService_PushMirror_FullMethodName    = "/gitdb.git.v1.MirrorService/PushMirror"
+	MirrorService_ImportBundle_FullMethodName  = "/gitdb.git.v1.MirrorService/ImportBundle"
 	MirrorService_GetImportScan_FullMethodName = "/gitdb.git.v1.MirrorService/GetImportScan"
 )
 
@@ -41,8 +42,18 @@ type MirrorServiceClient interface {
 	// PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
 	// Needs admin: it sends the repository's contents outside.
 	PushMirror(ctx context.Context, in *PushMirrorRequest, opts ...grpc.CallOption) (*PushMirrorResponse, error)
-	// GetImportScan reports the secret scan of what FetchMirror imported with import_history.
-	// The authorization provider must allow OP_IMPORT.
+	// ImportBundle lands a git bundle's refs and history, as FetchMirror does with
+	// import_history, for an import whose repositories arrive as files rather than remotes (an
+	// org export's, say). The bundle's objects and ref updates go through the push path as one
+	// atomic push (via=api), with import_history's differences: OP_IMPORT stands for every ref,
+	// PolicyHook runs, and the secret scan never refuses it but runs afterwards on everything
+	// the bundle brought, as GetImportScan reports. Needs write, and an authorization provider
+	// that allows OP_IMPORT. The bundle is v2, or v3 with an object-format capability, as
+	// ArchiveService.GetBundle streams it; one with prerequisites is refused, since an import
+	// starts from nothing. Runs under the node's mirror admission (mirror_concurrency).
+	ImportBundle(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImportBundleRequest, ImportBundleResponse], error)
+	// GetImportScan reports the secret scan of what FetchMirror imported with import_history,
+	// and of what ImportBundle imported. The authorization provider must allow OP_IMPORT.
 	GetImportScan(ctx context.Context, in *GetImportScanRequest, opts ...grpc.CallOption) (*GetImportScanResponse, error)
 }
 
@@ -74,6 +85,19 @@ func (c *mirrorServiceClient) PushMirror(ctx context.Context, in *PushMirrorRequ
 	return out, nil
 }
 
+func (c *mirrorServiceClient) ImportBundle(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImportBundleRequest, ImportBundleResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &MirrorService_ServiceDesc.Streams[0], MirrorService_ImportBundle_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ImportBundleRequest, ImportBundleResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type MirrorService_ImportBundleClient = grpc.ClientStreamingClient[ImportBundleRequest, ImportBundleResponse]
+
 func (c *mirrorServiceClient) GetImportScan(ctx context.Context, in *GetImportScanRequest, opts ...grpc.CallOption) (*GetImportScanResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetImportScanResponse)
@@ -101,8 +125,18 @@ type MirrorServiceServer interface {
 	// PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
 	// Needs admin: it sends the repository's contents outside.
 	PushMirror(context.Context, *PushMirrorRequest) (*PushMirrorResponse, error)
-	// GetImportScan reports the secret scan of what FetchMirror imported with import_history.
-	// The authorization provider must allow OP_IMPORT.
+	// ImportBundle lands a git bundle's refs and history, as FetchMirror does with
+	// import_history, for an import whose repositories arrive as files rather than remotes (an
+	// org export's, say). The bundle's objects and ref updates go through the push path as one
+	// atomic push (via=api), with import_history's differences: OP_IMPORT stands for every ref,
+	// PolicyHook runs, and the secret scan never refuses it but runs afterwards on everything
+	// the bundle brought, as GetImportScan reports. Needs write, and an authorization provider
+	// that allows OP_IMPORT. The bundle is v2, or v3 with an object-format capability, as
+	// ArchiveService.GetBundle streams it; one with prerequisites is refused, since an import
+	// starts from nothing. Runs under the node's mirror admission (mirror_concurrency).
+	ImportBundle(grpc.ClientStreamingServer[ImportBundleRequest, ImportBundleResponse]) error
+	// GetImportScan reports the secret scan of what FetchMirror imported with import_history,
+	// and of what ImportBundle imported. The authorization provider must allow OP_IMPORT.
 	GetImportScan(context.Context, *GetImportScanRequest) (*GetImportScanResponse, error)
 	mustEmbedUnimplementedMirrorServiceServer()
 }
@@ -119,6 +153,9 @@ func (UnimplementedMirrorServiceServer) FetchMirror(context.Context, *FetchMirro
 }
 func (UnimplementedMirrorServiceServer) PushMirror(context.Context, *PushMirrorRequest) (*PushMirrorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushMirror not implemented")
+}
+func (UnimplementedMirrorServiceServer) ImportBundle(grpc.ClientStreamingServer[ImportBundleRequest, ImportBundleResponse]) error {
+	return status.Error(codes.Unimplemented, "method ImportBundle not implemented")
 }
 func (UnimplementedMirrorServiceServer) GetImportScan(context.Context, *GetImportScanRequest) (*GetImportScanResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetImportScan not implemented")
@@ -180,6 +217,13 @@ func _MirrorService_PushMirror_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MirrorService_ImportBundle_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(MirrorServiceServer).ImportBundle(&grpc.GenericServerStream[ImportBundleRequest, ImportBundleResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type MirrorService_ImportBundleServer = grpc.ClientStreamingServer[ImportBundleRequest, ImportBundleResponse]
+
 func _MirrorService_GetImportScan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetImportScanRequest)
 	if err := dec(in); err != nil {
@@ -218,6 +262,12 @@ var MirrorService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _MirrorService_GetImportScan_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ImportBundle",
+			Handler:       _MirrorService_ImportBundle_Handler,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "gitdb/git/v1/mirror.proto",
 }

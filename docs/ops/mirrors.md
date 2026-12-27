@@ -20,6 +20,8 @@
 
 An import of about 20,000 refs is the most one call can carry (`FAILED_PRECONDITION` past that). Split a larger one by refspec, for example `refs/pull/1*:refs/pull/1*`.
 
+**`ImportBundle`** is the same import from a git bundle the caller streams, as `ArchiveService.GetBundle` writes one (v2, or v3 for sha256), instead of from a remote: for an org export's repos, say. Everything above applies, `mirror_max_input_size` bounding the whole bundle, and it takes a `mirror_concurrency` slot like a fetch, though it dials nothing. Each ref in the bundle is a forced update, and no ref is deleted; `HEAD` is left out and listed in `rejected` (set it with `SetHead`). A bundle with prerequisites is refused (`FAILED_PRECONDITION`): an import starts from nothing. So is a filtered one, and a malformed bundle or pack is `INVALID_ARGUMENT`. Split a bundle of more than about 20,000 refs with `GetBundle`'s `prefixes`.
+
 **What one costs.** Measured with three replicas on one laptop, over loopback, with packs of random data (`TestMeasureImport`):
 
 | Pack | Time | Disk at peak, on the node that fetches | On the other replicas |

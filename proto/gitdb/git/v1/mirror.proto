@@ -20,8 +20,18 @@ service MirrorService {
   // PushMirror pushes refspecs from the repository to a remote. It changes nothing in gitdb.
   // Needs admin: it sends the repository's contents outside.
   rpc PushMirror(PushMirrorRequest) returns (PushMirrorResponse);
-  // GetImportScan reports the secret scan of what FetchMirror imported with import_history.
-  // The authorization provider must allow OP_IMPORT.
+  // ImportBundle lands a git bundle's refs and history, as FetchMirror does with
+  // import_history, for an import whose repositories arrive as files rather than remotes (an
+  // org export's, say). The bundle's objects and ref updates go through the push path as one
+  // atomic push (via=api), with import_history's differences: OP_IMPORT stands for every ref,
+  // PolicyHook runs, and the secret scan never refuses it but runs afterwards on everything
+  // the bundle brought, as GetImportScan reports. Needs write, and an authorization provider
+  // that allows OP_IMPORT. The bundle is v2, or v3 with an object-format capability, as
+  // ArchiveService.GetBundle streams it; one with prerequisites is refused, since an import
+  // starts from nothing. Runs under the node's mirror admission (mirror_concurrency).
+  rpc ImportBundle(stream ImportBundleRequest) returns (ImportBundleResponse);
+  // GetImportScan reports the secret scan of what FetchMirror imported with import_history,
+  // and of what ImportBundle imported. The authorization provider must allow OP_IMPORT.
   rpc GetImportScan(GetImportScanRequest) returns (GetImportScanResponse);
 }
 
@@ -73,6 +83,27 @@ message FetchMirrorRequest {
   // timeout bounds the fetch, up to the node's mirror_max_timeout; unset is its
   // mirror_timeout. Set it for a large import, so that its transaction is kept as long.
   google.protobuf.Duration timeout = 6;
+}
+
+// ImportBundleRequest streams one bundle: header and timeout on the first message only, data
+// on any, the bundle's bytes in order.
+message ImportBundleRequest {
+  WriteHeader header = 1;
+  // timeout bounds the import, as FetchMirrorRequest's does.
+  google.protobuf.Duration timeout = 2;
+  // data is the next part of the bundle. mirror_max_input_size bounds the whole bundle.
+  bytes data = 3;
+}
+
+message ImportBundleResponse {
+  WriteResponseHeader header = 1;
+  // changes are the ref updates the import made, every ref the bundle holds that wasn't at
+  // its target already: each is taken as a forced update, as FetchMirror's default
+  // refspecs are, and no ref the bundle lacks is deleted. Empty when nothing changed.
+  repeated RefChange changes = 2;
+  // rejected are the bundle's refs left out: HEAD (set it with SetHead) and names that
+  // aren't full ref names.
+  repeated MirrorRefStatus rejected = 3;
 }
 
 message GetImportScanRequest {

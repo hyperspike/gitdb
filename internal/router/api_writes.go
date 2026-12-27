@@ -335,13 +335,20 @@ func (r *Router) writeCall(ctx context.Context, method string, h *gitv1.WriteHea
 		return nil, nil, err
 	}
 	w := &write{r: r, repo: repo, p: p, role: role, key: h.GetIdempotencyKey(), pr: pullRequest(h.GetPullRequest()), contents: contents}
-	if f := hdr.GetMirrorFetch(); f != nil {
-		w.imported, w.openFor = f.GetImportHistory(), f.GetTimeout().AsDuration()
+	mirror := false
+	switch op := hdr.GetOp().(type) {
+	case *nodev1.ComputeHeader_MirrorFetch:
+		mirror, w.imported, w.openFor = true, op.MirrorFetch.GetImportHistory(), op.MirrorFetch.GetTimeout().AsDuration()
+	case *nodev1.ComputeHeader_ImportBundle:
+		mirror, w.imported, w.openFor = true, true, op.ImportBundle.GetTimeout().AsDuration()
+	}
+	if mirror {
 		if w.openFor < 0 || w.openFor > maxMirrorTimeout {
 			return nil, nil, status.Errorf(codes.InvalidArgument, "timeout must be between 0 and %v", maxMirrorTimeout)
 		}
 		if w.imported {
-			// Before the node fetches gigabytes for a push that would refuse them.
+			// Before the node fetches (or the caller sends) gigabytes for a push that would
+			// refuse them.
 			if err := r.importOpen(ctx, repo, p); err != nil {
 				return nil, nil, err
 			}
