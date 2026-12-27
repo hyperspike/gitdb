@@ -193,6 +193,9 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		if repo.ReadOnly {
 			return failAll(msgReadOnly)
 		}
+		if reason, ro := r.readOnly(actx); ro {
+			return failAll(maintenanceMsg(reason))
+		}
 		var pgGen transport.Generation
 		pgGen, replicas, err = r.cfg.Store.Replicas(actx, repo)
 		if err != nil {
@@ -455,11 +458,14 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 	commit.End()
 	ccancel()
 	r.observe("commit", cstart)
+	var ro *InstanceReadOnlyError
 	switch {
 	case errors.Is(err, ErrForbidden):
 		return refuseAll(reasonForbidden, msgForbidden)
 	case errors.Is(err, ErrReadOnly):
 		return failAll(msgReadOnly)
+	case errors.As(err, &ro):
+		return failAll(maintenanceMsg(ro.Reason))
 	case errors.Is(err, ErrBypassApprovalUsed):
 		return failAll("gitdb: the bypass approval was used by another push")
 	case err != nil:

@@ -110,6 +110,11 @@ type Store interface {
 	CreateRestorePoint(ctx context.Context, actor *auth.Principal, name string) (RestorePoint, error)
 	// WALArchive says how far WAL archiving has got. Site admins only.
 	WALArchive(ctx context.Context, actor *auth.Principal) (WALArchive, error)
+	// SetReadOnly turns gitdb's read-only on or off (0046); off clears only what source turned
+	// on, unless force. Site admins only.
+	SetReadOnly(ctx context.Context, actor *auth.Principal, on bool, reason, source string, force bool) (Instance, error)
+	// Instance returns the read-only switch and the schema's version. Site admins only.
+	Instance(ctx context.Context, actor *auth.Principal) (Instance, error)
 	// GetUser returns the user with this login; ErrNotFound when there is none. Site admins.
 	GetUser(ctx context.Context, actor *auth.Principal, name string) (User, error)
 	CreateServiceAccount(ctx context.Context, actor *auth.Principal, org int64, name string) (int64, error)
@@ -195,6 +200,11 @@ type Config struct {
 	SessionTTL time.Duration
 	// Signer lists the signing keys' public halves (ListSigningKeys, M6.G1); nil lists none.
 	Signer keys.Signer
+	// ReadOnly says whether gitdb is read-only (0046) and why; nil is never. While it is, the
+	// API's writes are refused but for those in readOnlyAllowed.
+	ReadOnly func(ctx context.Context) (string, bool)
+	// SchemaVersion is the schema this build knows (store.SchemaVersion), for GetVersion.
+	SchemaVersion int32
 }
 
 // API serves /api/v1.
@@ -302,6 +312,11 @@ func bad(format string, args ...any) error {
 func (a *API) wrap(f func(*request) (any, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if reason, ro := a.readOnly(r.Context()); ro && !readOnlyAllowedHTTP(r) {
+			w.Header().Set("Retry-After", "60")
+			writeErr(w, http.StatusServiceUnavailable, ReadOnlyMessage(reason))
+			return
+		}
 		secret, ok := auth.Credentials(r)
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="gitdb"`)

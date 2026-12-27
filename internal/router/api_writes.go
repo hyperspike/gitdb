@@ -81,6 +81,9 @@ func (r *Router) apiWriteOpen(ctx context.Context, h *gitv1.WriteHeader, need au
 	case repo.ReadOnly:
 		return ctx, Repo{}, nil, 0, status.Error(codes.FailedPrecondition, "repository is read-only")
 	}
+	if reason, ro := r.readOnly(ctx); ro {
+		return ctx, Repo{}, nil, 0, status.Error(codes.Unavailable, maintenanceMsg(reason))
+	}
 	return ctx, repo, p, role, nil
 }
 
@@ -299,6 +302,8 @@ func pushStatus(pr pushResult) error {
 		return status.Error(codes.Unavailable, reason)
 	case reason == msgReadOnly:
 		return status.Error(codes.FailedPrecondition, "repository is read-only")
+	case isMaintenance(reason):
+		return status.Error(codes.Unavailable, reason)
 	case reason == msgDeleteFirst:
 		return status.Error(codes.FailedPrecondition, "the default branch can't be deleted")
 	case reason == "funny refname":
@@ -571,7 +576,10 @@ func (s repositoryServer) SetHead(ctx context.Context, req *gitv1.SetHeadRequest
 		hreq.Authorized = true
 	}
 	gen, err := r.cfg.Store.SetHead(ctx, hreq)
+	var ro *InstanceReadOnlyError
 	switch {
+	case errors.As(err, &ro):
+		err = status.Error(codes.Unavailable, maintenanceMsg(ro.Reason))
 	case errors.Is(err, ErrHeadMoved):
 		err = w.keyed(ctx, status.Error(codes.Aborted, "HEAD is not at expected_head"), []*gitv1.RefChange{{Name: "HEAD"}})
 	case errors.Is(err, ErrNoBranch):

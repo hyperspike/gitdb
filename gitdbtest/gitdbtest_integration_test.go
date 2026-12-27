@@ -780,3 +780,49 @@ func TestWikis(t *testing.T) {
 		}
 	}
 }
+
+// AdminService.SetReadOnly and GetVersion (0046): the forge turns gitdb read-only, which
+// refuses admin writes and pushes with the reason and keeps reads; another source can't clear
+// it; GetVersion says the build and both schema versions.
+func TestAdminServiceReadOnly(t *testing.T) {
+	g := gitdbtest.Start(t, gitdbtest.Options{PostgresDSN: postgresDSN(t)})
+	ctx := context.Background()
+	forge := g.Client(t, g.ForgeToken).Admin
+	g.CreateOrg(t, "acme")
+	id := g.CreateRepo(t, "acme/api")
+	g.Push(t, "acme/api", "main", map[string]string{"a": "1\n"})
+
+	v, err := forge.GetVersion(ctx, &adminv1.GetVersionRequest{})
+	if err != nil || v.GetVersion() == "" || v.GetBinarySchemaVersion() == 0 || v.GetSchemaVersion() != v.GetBinarySchemaVersion() ||
+		v.GetMinBinary() == 0 || v.GetMode().GetReadOnly() {
+		t.Fatalf("GetVersion: %v %v", v, err)
+	}
+	if _, err := forge.SetReadOnly(ctx, &adminv1.SetReadOnlyRequest{ReadOnly: true, Source: "hagane"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("no reason: %v", err)
+	}
+	on, err := forge.SetReadOnly(ctx, &adminv1.SetReadOnlyRequest{ReadOnly: true, Reason: "upgrade to 0.43", Source: "hagane"})
+	if err != nil || !on.GetMode().GetReadOnly() || on.GetMode().GetSource() != "hagane" || on.GetMode().GetSince() == nil {
+		t.Fatalf("SetReadOnly: %v %v", on, err)
+	}
+	time.Sleep(2500 * time.Millisecond) // the router's cache
+	if _, err := forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "other"}); status.Code(err) != codes.Unavailable ||
+		!strings.Contains(err.Error(), "upgrade to 0.43") {
+		t.Fatalf("CreateRepo while read-only: %v", err)
+	}
+	if _, err := forge.GetRepo(ctx, &adminv1.GetRepoRequest{Repository: &gitv1.Repository{Repo: &gitv1.Repository_Id{Id: id}}}); err != nil {
+		t.Fatalf("GetRepo while read-only: %v", err)
+	}
+	if v, err := forge.GetVersion(ctx, &adminv1.GetVersionRequest{}); err != nil || !v.GetMode().GetReadOnly() || v.GetMode().GetReason() != "upgrade to 0.43" {
+		t.Fatalf("GetVersion while read-only: %v %v", v, err)
+	}
+	if off, err := forge.SetReadOnly(ctx, &adminv1.SetReadOnlyRequest{Source: "gitdb-admin"}); err != nil || !off.GetMode().GetReadOnly() {
+		t.Fatalf("off from another source: %v %v", off, err)
+	}
+	if off, err := forge.SetReadOnly(ctx, &adminv1.SetReadOnlyRequest{Source: "hagane"}); err != nil || off.GetMode().GetReadOnly() {
+		t.Fatalf("off: %v %v", off, err)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	if _, err := forge.CreateRepo(ctx, &adminv1.CreateRepoRequest{Org: "acme", Name: "other"}); err != nil {
+		t.Fatalf("CreateRepo after: %v", err)
+	}
+}

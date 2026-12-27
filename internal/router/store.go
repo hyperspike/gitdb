@@ -305,3 +305,8 @@ type ImportScanRule struct {
 	Category string `json:"category"`
 	Findings int64  `json:"findings"`
 }
+
+// InstanceReadOnlyError is the CAS's refusal while gitdb is read-only (migration 0046).
+type InstanceReadOnlyError struct{ Reason string }
+
+func (e *InstanceReadOnlyError) Error() string { return "router: gitdb is read-only: " + e.Reason }

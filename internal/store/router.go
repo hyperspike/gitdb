@@ -287,7 +287,9 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 	err := SecureTx(ctx, s.Pool, org, func(tx pgx.Tx) error {
 		var gen int64
 		var readOnly bool
-		err := tx.QueryRow(ctx, `SELECT generation, read_only FROM repos WHERE id = $1 FOR UPDATE`, int64(req.Repo.ID)).Scan(&gen, &readOnly)
+		var instance *string
+		err := tx.QueryRow(ctx, `SELECT generation, read_only, gitdb.instance_read_only() FROM repos WHERE id = $1 FOR UPDATE`,
+			int64(req.Repo.ID)).Scan(&gen, &readOnly, &instance)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return router.ErrNoOrgContext
 		}
@@ -296,6 +298,9 @@ func (s RouterStore) Commit(ctx context.Context, req router.CommitRequest) (rout
 		}
 		if readOnly {
 			return router.ErrReadOnly
+		}
+		if instance != nil {
+			return &router.InstanceReadOnlyError{Reason: *instance}
 		}
 		var role *string
 		var cred *int64

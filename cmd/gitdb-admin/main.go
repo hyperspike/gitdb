@@ -64,6 +64,11 @@ commands:
                      every replica, releases its pools, deletes its backups and destroys its
                      KEK. Run as the migrator.  flags: --yes (required)  --by <who>
   org erasure <org>  show an erasure's steps against the published windows
+  readonly on|off|status  make all of gitdb read-only, for an upgrade or a maintenance window:
+                     reads are served; pushes, API writes and the reconciler's loops that
+                     change repos stop. off clears only what gitdb-admin turned on (a forge's
+                     window ends from the forge). Run as the migrator.
+                     flags: --reason <why> (required for on)  --by <who>  --force (off)
   bucket init        set the backup bucket up (design §9.1): versioning, object lock in
                      compliance mode, and a policy letting nodes only put under repos/ and
                      pools/. Uses the GITDB_OBJECT_STORE_* settings or flags; once per bucket.
@@ -110,6 +115,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(args) >= 1 && args[0] == "org" {
 		return orgCmd(ctx, args[1:], out)
+	}
+	if len(args) >= 1 && args[0] == "readonly" {
+		return readOnlyCmd(ctx, args[1:], out)
 	}
 	if len(args) >= 1 && args[0] == "bucket" {
 		return bucketCmd(ctx, args[1:], out)

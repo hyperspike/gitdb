@@ -67,6 +67,9 @@ type Config struct {
 	// with a challenge waits for git's retry with credentials before it is recorded as a
 	// probe; 0 means 30s.
 	ChallengeHold time.Duration
+	// ReadOnly says whether gitdb is read-only (migration 0046) and why; nil is never. Writes
+	// are refused early with it; the ref CAS reads the row itself.
+	ReadOnly func(ctx context.Context) (string, bool)
 	// EventPoll is how often a caught-up event stream looks for rows no NOTIFY announced
 	// (M5.E1); 0 means 1s. Real time: it waits on PostgreSQL, not on a GitDB timeout.
 	EventPoll time.Duration

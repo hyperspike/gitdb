@@ -63,6 +63,21 @@ The orchestrator's grace period must cover the whole drain. Set `terminationGrac
 
     **A node that dies** (F27, `scripts/frontdoor-k8s.sh f27`) is different: its routers' connections are lost, and so are connections whose packets entered through it until the fabric stops using its route. For about `node-monitor-grace-period` (50s by default) Cilium still sends a share of new connections to the dead routers, until Kubernetes marks the node not ready. The fabric keeps the node's route for the BGP hold time plus graceful restart's `restartTimeSeconds` (120s in the rehearsal); check whether your fabric keeps hashing flows to a next hop whose neighbour is gone. When the node returns, the fabric rehashes some flows onto it, which can reset a few in-flight connections. Clients recover by retrying. A clone whose packets just stop waits until the client gives up: git has no timeout of its own unless `http.lowSpeedLimit` and `http.lowSpeedTime` (HTTPS) or `ServerAliveInterval` (SSH) are set, so recommend them to users with long clones.
 
+## Read-only
+
+`gitdb-admin readonly on --reason "…"` makes all of gitdb read-only, for an upgrade whose migration can't run under writes, or for a forge's maintenance window. A forge does the same with AdminService `SetReadOnly` (Hagane's `hagane maintenance on` does). While it's on:
+
+- clones and fetches are served, and so are the API's and the admin API's reads;
+- pushes are refused, each ref with `gitdb: read-only for maintenance: <reason>`, and the git API's writes with `UNAVAILABLE`. Every ref write checks the switch in its CAS, so a push that began before it is refused too;
+- the admin API's writes are refused with 503 (REST) or `UNAVAILABLE` (gRPC), except revoking a token or SSH key, disabling an issuer or SSH CA, unlinking an identity and creating a restore point;
+- the reconciler pauses the loops that change repos: transfer, erasure, purge-deleted, maintenance, pool-sync, import-scan, secret-rescan, restore and restore-test (`gitdb_reconciler_loop_runs_total{result="paused"}`). Heal, replace, mark-dead, backups and key rotation go on, so replicas stay safe.
+
+Routers read the switch every 2 seconds and the reconciler every 5. Each change is audited as `instance.read_only` or `instance.writable`.
+
+The switch records who turned it on. `gitdb-admin readonly off` clears only what gitdb-admin turned on, so it doesn't end a forge's window, and the forge's off doesn't end an upgrade started with gitdb-admin; `--force` clears it whoever did. `gitdb-admin readonly status` shows it, and AdminService `GetVersion` shows it with the router's build and the schema's version.
+
+The previous release doesn't know the switch: turn it on after the rollout that brings it.
+
 ## A stuck reconciler
 
 Every reconciler instance polls for the advisory lock `0x67697464625f7263` ("gitdb_rc"). The one holding it runs the loops. If several run, the others are hot spares (F16).

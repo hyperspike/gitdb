@@ -121,7 +121,9 @@ func (s RouterStore) SetHead(ctx context.Context, req router.HeadRequest) (trans
 	err := SecureTx(ctx, s.Pool, req.Repo.Org, func(tx pgx.Tx) error {
 		var head string
 		var readOnly bool
-		err := tx.QueryRow(ctx, `SELECT generation, head, read_only FROM repos WHERE id = $1 FOR UPDATE`, int64(req.Repo.ID)).Scan(&gen, &head, &readOnly)
+		var instance *string
+		err := tx.QueryRow(ctx, `SELECT generation, head, read_only, gitdb.instance_read_only() FROM repos WHERE id = $1 FOR UPDATE`,
+			int64(req.Repo.ID)).Scan(&gen, &head, &readOnly, &instance)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return router.ErrNoOrgContext
 		}
@@ -131,6 +133,8 @@ func (s RouterStore) SetHead(ctx context.Context, req router.HeadRequest) (trans
 		switch {
 		case readOnly:
 			return router.ErrReadOnly
+		case instance != nil:
+			return &router.InstanceReadOnlyError{Reason: *instance}
 		case req.Expected != "" && head != req.Expected:
 			return router.ErrHeadMoved
 		case head == req.Head:

@@ -115,6 +115,15 @@ type Grant struct {
 	Role        string
 }
 
+type InstanceMode struct {
+	ID       bool
+	ReadOnly bool
+	Reason   string
+	Source   string
+	SetBy    string
+	Since    pgtype.Timestamptz
+}
+
 type Node struct {
 	ID                string
 	ControlAddr       string

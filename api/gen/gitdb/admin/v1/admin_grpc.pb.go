@@ -57,6 +57,8 @@ const (
 	AdminService_EraseOrg_FullMethodName             = "/gitdb.admin.v1.AdminService/EraseOrg"
 	AdminService_CreateRestorePoint_FullMethodName   = "/gitdb.admin.v1.AdminService/CreateRestorePoint"
 	AdminService_GetWALArchive_FullMethodName        = "/gitdb.admin.v1.AdminService/GetWALArchive"
+	AdminService_SetReadOnly_FullMethodName          = "/gitdb.admin.v1.AdminService/SetReadOnly"
+	AdminService_GetVersion_FullMethodName           = "/gitdb.admin.v1.AdminService/GetVersion"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -226,6 +228,18 @@ type AdminServiceClient interface {
 	// when a restore point is archived and how much of the WAL isn't yet. Site admins only. gRPC
 	// only.
 	GetWALArchive(ctx context.Context, in *GetWALArchiveRequest, opts ...grpc.CallOption) (*GetWALArchiveResponse, error)
+	// SetReadOnly turns gitdb's read-only on or off, for a cell's maintenance window or gitdb's
+	// own upgrade. While it's on, reads are served and every write is refused with UNAVAILABLE:
+	// ref writes (pushes and the API's), the admin API's writes but for revoking access, and the
+	// reconciler's loops that change repos, which pause. Turning it on while it's on keeps the
+	// first source and reason; turning it off clears it only for the same source, unless force.
+	// Audited as instance.read_only and instance.writable. INVALID_ARGUMENT for on without a
+	// reason. Site admins only. gRPC only.
+	SetReadOnly(ctx context.Context, in *SetReadOnlyRequest, opts ...grpc.CallOption) (*SetReadOnlyResponse, error)
+	// GetVersion says which build the answering router runs, the schema version it was built
+	// for and the database's, and the read-only switch, for a forge's upgrade check. Site admins
+	// only. gRPC only.
+	GetVersion(ctx context.Context, in *GetVersionRequest, opts ...grpc.CallOption) (*GetVersionResponse, error)
 }
 
 type adminServiceClient struct {
@@ -616,6 +630,26 @@ func (c *adminServiceClient) GetWALArchive(ctx context.Context, in *GetWALArchiv
 	return out, nil
 }
 
+func (c *adminServiceClient) SetReadOnly(ctx context.Context, in *SetReadOnlyRequest, opts ...grpc.CallOption) (*SetReadOnlyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetReadOnlyResponse)
+	err := c.cc.Invoke(ctx, AdminService_SetReadOnly_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) GetVersion(ctx context.Context, in *GetVersionRequest, opts ...grpc.CallOption) (*GetVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetVersionResponse)
+	err := c.cc.Invoke(ctx, AdminService_GetVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -783,6 +817,18 @@ type AdminServiceServer interface {
 	// when a restore point is archived and how much of the WAL isn't yet. Site admins only. gRPC
 	// only.
 	GetWALArchive(context.Context, *GetWALArchiveRequest) (*GetWALArchiveResponse, error)
+	// SetReadOnly turns gitdb's read-only on or off, for a cell's maintenance window or gitdb's
+	// own upgrade. While it's on, reads are served and every write is refused with UNAVAILABLE:
+	// ref writes (pushes and the API's), the admin API's writes but for revoking access, and the
+	// reconciler's loops that change repos, which pause. Turning it on while it's on keeps the
+	// first source and reason; turning it off clears it only for the same source, unless force.
+	// Audited as instance.read_only and instance.writable. INVALID_ARGUMENT for on without a
+	// reason. Site admins only. gRPC only.
+	SetReadOnly(context.Context, *SetReadOnlyRequest) (*SetReadOnlyResponse, error)
+	// GetVersion says which build the answering router runs, the schema version it was built
+	// for and the database's, and the read-only switch, for a forge's upgrade check. Site admins
+	// only. gRPC only.
+	GetVersion(context.Context, *GetVersionRequest) (*GetVersionResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -906,6 +952,12 @@ func (UnimplementedAdminServiceServer) CreateRestorePoint(context.Context, *Crea
 }
 func (UnimplementedAdminServiceServer) GetWALArchive(context.Context, *GetWALArchiveRequest) (*GetWALArchiveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetWALArchive not implemented")
+}
+func (UnimplementedAdminServiceServer) SetReadOnly(context.Context, *SetReadOnlyRequest) (*SetReadOnlyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetReadOnly not implemented")
+}
+func (UnimplementedAdminServiceServer) GetVersion(context.Context, *GetVersionRequest) (*GetVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetVersion not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -1612,6 +1664,42 @@ func _AdminService_GetWALArchive_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_SetReadOnly_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetReadOnlyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SetReadOnly(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SetReadOnly_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SetReadOnly(ctx, req.(*SetReadOnlyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_GetVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetVersion(ctx, req.(*GetVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1770,6 +1858,14 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetWALArchive",
 			Handler:    _AdminService_GetWALArchive_Handler,
+		},
+		{
+			MethodName: "SetReadOnly",
+			Handler:    _AdminService_SetReadOnly_Handler,
+		},
+		{
+			MethodName: "GetVersion",
+			Handler:    _AdminService_GetVersion_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

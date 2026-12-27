@@ -182,6 +182,19 @@ service AdminService {
   // when a restore point is archived and how much of the WAL isn't yet. Site admins only. gRPC
   // only.
   rpc GetWALArchive(GetWALArchiveRequest) returns (GetWALArchiveResponse);
+
+  // SetReadOnly turns gitdb's read-only on or off, for a cell's maintenance window or gitdb's
+  // own upgrade. While it's on, reads are served and every write is refused with UNAVAILABLE:
+  // ref writes (pushes and the API's), the admin API's writes but for revoking access, and the
+  // reconciler's loops that change repos, which pause. Turning it on while it's on keeps the
+  // first source and reason; turning it off clears it only for the same source, unless force.
+  // Audited as instance.read_only and instance.writable. INVALID_ARGUMENT for on without a
+  // reason. Site admins only. gRPC only.
+  rpc SetReadOnly(SetReadOnlyRequest) returns (SetReadOnlyResponse);
+  // GetVersion says which build the answering router runs, the schema version it was built
+  // for and the database's, and the read-only switch, for a forge's upgrade check. Site admins
+  // only. gRPC only.
+  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
 }
 
 message Org {
@@ -709,4 +722,46 @@ message GetWALArchiveResponse {
   // last_archived_wal, everything written so far is archived.
   string current_wal_file = 5;
   google.protobuf.Timestamp now = 6;
+}
+
+// InstanceMode is gitdb's read-only switch.
+message InstanceMode {
+  bool read_only = 1;
+  string reason = 2;
+  // source says who turned it on: "hagane", "gitdb-admin", ...
+  string source = 3;
+  // set_by is the principal or person who turned it on.
+  string set_by = 4;
+  // since is when it last changed; unset before the first change.
+  google.protobuf.Timestamp since = 5;
+}
+
+message SetReadOnlyRequest {
+  bool read_only = 1;
+  // reason is required to turn it on; people see it in every refusal.
+  string reason = 2;
+  string source = 3;
+  // force turns it off whoever turned it on.
+  bool force = 4;
+}
+
+message SetReadOnlyResponse {
+  // mode is the switch after the call.
+  InstanceMode mode = 1;
+}
+
+message GetVersionRequest {}
+
+message GetVersionResponse {
+  // version is the answering router's release, "(devel)" for a build from a checkout.
+  string version = 1;
+  // revision is the VCS revision it was built from, empty when unknown.
+  string revision = 2;
+  // binary_schema_version is the schema version the router was built for.
+  int32 binary_schema_version = 3;
+  // schema_version is the database's (gitdb.schema_version), and min_binary the oldest
+  // binary's schema version that may run against it (0 when the schema doesn't say).
+  int32 schema_version = 4;
+  int32 min_binary = 5;
+  InstanceMode mode = 6;
 }

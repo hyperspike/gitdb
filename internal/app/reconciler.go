@@ -114,6 +114,7 @@ func RunReconciler(ctx context.Context, cfg config.Reconciler, d ReconcilerDeps)
 		KEK: kek, SessionKeyRotation: cfg.SessionKeyRotation.D(), RulesVersion: rules,
 		OrgKEKs: orgKEKs, BackupInterval: cfg.BackupInterval.D(), BackupFullInterval: cfg.BackupFullInterval.D(),
 		BackupRetention: cfg.BackupRetention.D(), DeleteGrace: cfg.DeleteGrace.D(), GitAccessRetention: cfg.GitAccessRetention.D(), KEKRotation: cfg.KEKRotation.D(), Objects: objects,
+		ReadOnly: store.NewReadOnlyCache(pool, 5*time.Second).ReadOnly,
 	})
 	leader := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gitdb_reconciler_leader",
 		Help: "1 while this reconciler holds the advisory lock and runs the loops."})

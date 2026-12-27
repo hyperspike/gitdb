@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -39,6 +41,11 @@ func (g *GRPC) actor(ctx context.Context) (context.Context, *auth.Principal, err
 	}
 	if p.ScopedWithoutCredential() {
 		return ctx, nil, status.Error(codes.PermissionDenied, "a scoped credential cannot administer")
+	}
+	if reason, ro := g.API.readOnly(ctx); ro {
+		if m, _ := grpc.Method(ctx); !ReadOnlyAllowedRPC(m[strings.LastIndexByte(m, '/')+1:]) {
+			return ctx, nil, status.Error(codes.Unavailable, ReadOnlyMessage(reason))
+		}
 	}
 	return ctx, p, nil
 }
@@ -727,4 +734,39 @@ func (g *GRPC) RevokeSSHKey(ctx context.Context, req *adminv1.RevokeSSHKeyReques
 		return nil, g.grpcErr(ctx, "RevokeSSHKey", err)
 	}
 	return &adminv1.RevokeSSHKeyResponse{}, nil
+}
+
+func instancePB(m Instance) *adminv1.InstanceMode {
+	out := &adminv1.InstanceMode{ReadOnly: m.ReadOnly, Reason: m.Reason, Source: m.Source, SetBy: m.SetBy}
+	if !m.Since.IsZero() {
+		out.Since = timestamppb.New(m.Since)
+	}
+	return out
+}
+
+// SetReadOnly implements adminv1.AdminServiceServer.
+func (g *GRPC) SetReadOnly(ctx context.Context, req *adminv1.SetReadOnlyRequest) (*adminv1.SetReadOnlyResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, err := g.API.SetReadOnly(ctx, p, req.GetReadOnly(), req.GetReason(), req.GetSource(), req.GetForce())
+	if err != nil {
+		return nil, g.grpcErr(ctx, "SetReadOnly", err)
+	}
+	return &adminv1.SetReadOnlyResponse{Mode: instancePB(m)}, nil
+}
+
+// GetVersion implements adminv1.AdminServiceServer.
+func (g *GRPC) GetVersion(ctx context.Context, _ *adminv1.GetVersionRequest) (*adminv1.GetVersionResponse, error) {
+	ctx, p, err := g.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := g.API.Version(ctx, p)
+	if err != nil {
+		return nil, g.grpcErr(ctx, "GetVersion", err)
+	}
+	return &adminv1.GetVersionResponse{Version: v.Version, Revision: v.Revision, BinarySchemaVersion: v.BinarySchema,
+		SchemaVersion: v.SchemaVersion, MinBinary: v.MinBinary, Mode: instancePB(v.Instance)}, nil
 }

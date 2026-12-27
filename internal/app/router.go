@@ -566,6 +566,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	if d.AccessLog != nil {
 		accessLog = telemetry.NewAccessLogger("gitdb-router", instance, d.AccessLog)
 	}
+	readOnly := store.NewReadOnlyCache(pool, 2*time.Second)
 	cfgR := router.Config{
 		ID: instance, Store: store.RouterStore{Pool: pool}, Nodes: reg, Tee: t,
 		Auth:  authn,
@@ -576,6 +577,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 		MaxPackInputSize: int64(cfg.MaxPackInputSize),
 		BreakerFailures:  cfg.BreakerFailures, BreakerCooldown: cfg.BreakerCooldown.D(),
 		GitAccess: cfg.GitAccess, ChallengeHold: cfg.GitAccessChallengeHold.D(),
+		ReadOnly: readOnly.ReadOnly,
 	}
 	if provider != nil {
 		cfgR.Provider = provider
@@ -594,7 +596,7 @@ func newRouter(cfg config.Router, d RouterDeps, instance string, pool *pgxpool.P
 	admin := adminapi.New(adminapi.Config{
 		Store: store.AdminStore{Pool: pool}, Nodes: reg, Auth: authn, Clock: d.Clock, Log: d.Log,
 		Replication: cfg.ReplicationFactor, HeartbeatTTL: cfg.HeartbeatTTL.D(), RPCTimeout: cfg.ControlRPCTimeout.D(), SessionTTL: cfg.SessionTTL.D(),
-		Signer: signer,
+		Signer: signer, ReadOnly: readOnly.ReadOnly, SchemaVersion: store.SchemaVersion,
 	})
 	mux.Handle("/api/v1/", admin)
 	mux.Handle("/", git)

@@ -156,6 +156,9 @@ type Config struct {
 	// Objects is the bucket (read credentials), for restores and restore tests; nodes get
 	// presigned URLs from it (M4.B2).
 	Objects objstore.Store
+	// ReadOnly says whether gitdb is read-only (migration 0046); the loops marked Changes
+	// pause while it is. nil is never.
+	ReadOnly func(ctx context.Context) (string, bool)
 }
 
 // Reconciler runs the loops of design §7. It holds no state between passes: every loop reads
@@ -314,6 +317,10 @@ type Loop struct {
 	Name     string
 	Interval time.Duration
 	Run      func(ctx context.Context) error
+	// Changes marks a loop that changes repos or their records; it pauses while gitdb is
+	// read-only (migration 0046). Healing, replacing, marking dead, backups and keys go on:
+	// replicas have to be kept safe whatever the mode.
+	Changes bool
 }
 
 // Loops returns the reconciler's loops.
@@ -326,20 +333,20 @@ func (r *Reconciler) Loops() []Loop {
 		{Name: "status", Interval: 15 * time.Second, Run: r.Status},
 		{Name: "sweep-txns", Interval: max(min(r.cfg.TxnTTL/4, time.Minute), time.Second), Run: r.SweepTxns},
 	}
-	loops = append(loops, Loop{Name: "secret-rescan", Interval: r.rescanInterval(), Run: r.Rescan},
-		Loop{Name: "import-scan", Interval: r.rescanInterval(), Run: r.ScanImports},
-		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain},
-		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools},
-		Loop{Name: "erasure", Interval: time.Minute, Run: r.Erasures},
-		Loop{Name: "purge-deleted", Interval: time.Minute, Run: r.PurgeDeleted},
-		Loop{Name: "transfer", Interval: 10 * time.Second, Run: r.Transfers},
+	loops = append(loops, Loop{Name: "secret-rescan", Interval: r.rescanInterval(), Run: r.Rescan, Changes: true},
+		Loop{Name: "import-scan", Interval: r.rescanInterval(), Run: r.ScanImports, Changes: true},
+		Loop{Name: "maintenance", Interval: time.Minute, Run: r.Maintain, Changes: true},
+		Loop{Name: "pool-sync", Interval: time.Minute, Run: r.SyncPools, Changes: true},
+		Loop{Name: "erasure", Interval: time.Minute, Run: r.Erasures, Changes: true},
+		Loop{Name: "purge-deleted", Interval: time.Minute, Run: r.PurgeDeleted, Changes: true},
+		Loop{Name: "transfer", Interval: 10 * time.Second, Run: r.Transfers, Changes: true},
 		Loop{Name: "git-access-prune", Interval: 10 * time.Minute, Run: r.PruneGitAccess})
 	if r.cfg.OrgKEKs != nil {
 		loops = append(loops, Loop{Name: "backup", Interval: time.Minute, Run: r.Backups},
 			Loop{Name: "rotate-keks", Interval: time.Hour, Run: r.RotateKEKs})
 		if r.cfg.Objects != nil {
-			loops = append(loops, Loop{Name: "restore", Interval: 5 * time.Second, Run: r.Restores},
-				Loop{Name: "restore-test", Interval: time.Hour, Run: r.RestoreTests},
+			loops = append(loops, Loop{Name: "restore", Interval: 5 * time.Second, Run: r.Restores, Changes: true},
+				Loop{Name: "restore-test", Interval: time.Hour, Run: r.RestoreTests, Changes: true},
 				Loop{Name: "backup-expire", Interval: time.Hour, Run: r.ExpireBackups})
 		}
 	}
@@ -391,6 +398,12 @@ func (r *Reconciler) runLoop(ctx context.Context, l Loop) {
 
 // Pass runs one pass of l with metrics and logging.
 func (r *Reconciler) Pass(ctx context.Context, l Loop) {
+	if l.Changes && r.cfg.ReadOnly != nil {
+		if _, ro := r.cfg.ReadOnly(ctx); ro {
+			r.m.runs.WithLabelValues(l.Name, "paused").Inc()
+			return
+		}
+	}
 	start := r.cfg.Clock.Now()
 	err := l.Run(ctx)
 	r.m.seconds.WithLabelValues(l.Name).Observe(r.cfg.Clock.Since(start).Seconds())
