@@ -34,6 +34,13 @@ func (f *lfsForge) LFSAuthenticate(_ context.Context, r authzprovider.Request) (
 		Header: map[string]string{"Authorization": "Bearer s3cr3t"}, ExpiresIn: 15 * time.Minute}, f.err
 }
 
+// asked returns the last request, under the lock the server's goroutine takes.
+func (f *lfsForge) asked() authzprovider.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.last
+}
+
 // git-lfs-authenticate on the SSH door answers with the forge's LFS address and credential, for
 // callers who may read or write; without a forge that has LFS, there is no such command.
 func TestLFSAuthenticate(t *testing.T) {
@@ -73,11 +80,11 @@ func TestLFSAuthenticate(t *testing.T) {
 		got.Header["Authorization"] != "Bearer s3cr3t" || got.ExpiresIn != 900 {
 		t.Fatalf("download: %d %q %q %v", code, out, msg, err)
 	}
-	if f.last.AuthMethod != "ssh_key" || f.last.Credential == 0 || f.last.Repo != int64(repo) || f.last.ClientIP == "" || f.last.Op != authzprovider.Read {
-		t.Fatalf("the forge was asked %+v", f.last)
+	if last := f.asked(); last.AuthMethod != "ssh_key" || last.Credential == 0 || last.Repo != int64(repo) || last.ClientIP == "" || last.Op != authzprovider.Read {
+		t.Fatalf("the forge was asked %+v", last)
 	}
-	if out, _, code := run(wanda, "git-lfs-authenticate acme/api.git upload"); code != 0 || !strings.Contains(out, "forge.test") || f.last.Op != authzprovider.Write {
-		t.Fatalf("upload: %d %q %+v", code, out, f.last)
+	if out, _, code := run(wanda, "git-lfs-authenticate acme/api.git upload"); code != 0 || !strings.Contains(out, "forge.test") || f.asked().Op != authzprovider.Write {
+		t.Fatalf("upload: %d %q %+v", code, out, f.asked())
 	}
 	for _, x := range []struct {
 		what, key, cmd, msg string
