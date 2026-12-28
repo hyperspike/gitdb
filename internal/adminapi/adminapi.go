@@ -253,6 +253,7 @@ func New(cfg Config) *API {
 	h("POST /api/v1/issuers", a.addIssuer)
 	h("POST /api/v1/issuers/{id}/revocations", a.revokeSSHCert)
 	h("GET /api/v1/issuers", a.listIssuers)
+	h("PATCH /api/v1/issuers/{id}", a.setIssuerFetch)
 	h("DELETE /api/v1/issuers/{id}", a.disableIssuer)
 	h("POST /api/v1/orgs/{org}/trust-policies", a.addTrustPolicy)
 	h("GET /api/v1/orgs/{org}/trust-policies", a.listTrustPolicies)

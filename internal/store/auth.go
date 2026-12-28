@@ -113,8 +113,9 @@ var _ auth.FederationStore = AuthStore{}
 func (s AuthStore) LookupOIDCIssuer(ctx context.Context, issuer string) (auth.OIDCIssuer, bool, error) {
 	iss := auth.OIDCIssuer{Issuer: issuer}
 	var org *int64
-	err := s.Pool.QueryRow(ctx, `SELECT issuer_id, audience, owner_org_id, login, auto_provision, user_tokens
-		FROM gitdb.lookup_oidc_issuer($1)`, issuer).Scan(&iss.ID, &iss.Audience, &org, &iss.Login, &iss.AutoProvision, &iss.UserTokens)
+	err := s.Pool.QueryRow(ctx, `SELECT issuer_id, audience, owner_org_id, login, auto_provision, user_tokens,
+		coalesce(jwks_url, ''), coalesce(ca_pem, '') FROM gitdb.lookup_oidc_issuer($1)`, issuer).
+		Scan(&iss.ID, &iss.Audience, &org, &iss.Login, &iss.AutoProvision, &iss.UserTokens, &iss.JWKSURL, &iss.CAPEM)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.OIDCIssuer{}, false, nil
 	}

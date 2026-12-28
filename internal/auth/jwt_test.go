@@ -2,8 +2,18 @@ package auth_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -202,4 +212,69 @@ func TestUserTokens(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
+}
+
+// 0047: an issuer with a JWKS URL has its keys fetched from there, trusting only its CA
+// bundle, while its public URL is unreachable; tokens must still name the public issuer.
+func TestFederatedJWTInternalJWKS(t *testing.T) {
+	idp := oidctest.New(t)
+	idp.SetDown(true) // the public issuer doesn't resolve in the cluster
+	internal, caPEM := tlsServer(t, idp.JWKSHandler())
+	_, otherPEM := tlsServer(t, http.NotFoundHandler())
+
+	authWith := func(jwksURL, ca string) *auth.Authenticator {
+		clock := clockwork.NewFakeClockAt(time.Now())
+		idp.Now = clock.Now
+		s := &fedStore{iss: auth.OIDCIssuer{ID: 1, Issuer: idp.Issuer(), Audience: "gitdb", JWKSURL: jwksURL, CAPEM: ca},
+			pols: []auth.TrustPolicy{{ID: 1, Principal: 50, Claims: map[string]string{"sub": "ci"}}}}
+		a := auth.NewAuthenticator(s, 30*time.Second, clock)
+		// http.DefaultClient's system roots don't have httptest's CA: only the bundle does.
+		a.SetFederation(&auth.Federation{Store: s, ClockSkew: time.Minute, MaxTTL: time.Hour,
+			Keys: &auth.KeySets{Client: http.DefaultClient, Refresh: 15 * time.Minute, Clock: clock}})
+		return a
+	}
+	ctx := context.Background()
+	good := map[string]any{"aud": "gitdb", "sub": "ci"}
+
+	p, err := authWith(internal.URL, caPEM).Authenticate(ctx, idp.Token(good))
+	if err != nil || p.ID != 50 {
+		t.Fatalf("internal JWKS with its CA: %+v %v", p, err)
+	}
+	if _, err := authWith(internal.URL, caPEM).Authenticate(ctx, idp.Token(map[string]any{"aud": "gitdb", "sub": "ci",
+		"iss": internal.URL})); !errors.Is(err, auth.ErrUnauthenticated) {
+		t.Fatalf("a token naming the JWKS host as its issuer: %v", err)
+	}
+	for name, a := range map[string]*auth.Authenticator{
+		"no CA bundle":        authWith(internal.URL, ""),
+		"another CA":          authWith(internal.URL, otherPEM),
+		"public issuer only":  authWith("", caPEM),
+		"bundle without cert": authWith(internal.URL, "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
+	} {
+		if _, err := a.Authenticate(ctx, idp.Token(good)); !errors.Is(err, auth.ErrIssuerUnavailable) {
+			t.Errorf("%s: %v, want ErrIssuerUnavailable", name, err)
+		}
+	}
+}
+
+// tlsServer serves h over TLS with a certificate of its own (httptest's is shared by every
+// server), returning it as PEM.
+func tlsServer(t *testing.T, h http.Handler) (*httptest.Server, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "jwks"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }

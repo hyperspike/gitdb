@@ -62,7 +62,11 @@ const usage = `usage: gitdb <command> [args]
   ssh-key remove <id>
   issuer add --ssh-ca <public-key-file> [--org <org>] [--principal-pattern <glob>]
   issuer add --oidc <issuer-url> --audience <aud> [--org <org>] [--login] [--user-tokens] [--auto-provision]
+             [--jwks-url <url>] [--ca-file <pem-file|->]
   issuer list
+  issuer set <id> [--jwks-url <url>] [--ca-file <pem-file|->]
+                                              where an OIDC issuer's keys are fetched, and the CA
+                                              that fetch trusts; an omitted one is cleared
   issuer remove <id>                          disable the issuer
   trust-policy add <org> --issuer <id> --service-account <name> --claim <name>=<value|glob>...
                    [--repo <id>]... [--max-role read|write|admin] [--ref-pattern <glob>]... [--description <text>]
@@ -501,12 +505,22 @@ func Run(ctx context.Context, args []string, env Env) error {
 		userTokens := fs.Bool("user-tokens", false, "oidc: the issuer's tokens authenticate the users their subjects are linked to (a forge)")
 		org := fs.String("org", "", "trust the issuer for this org only (default: site-wide)")
 		pattern := fs.String("principal-pattern", "", "glob the certified user names must match")
+		jwksURL := fs.String("jwks-url", "", "oidc: fetch the keys here, not through the issuer's discovery document (an in-cluster address)")
+		fetchCA := fs.String("ca-file", "", "oidc: the PEM CA bundle the key fetch trusts, in place of the system roots")
 		if err := parse(fs, args, 0); err != nil {
 			return err
 		}
 		if *oidc != "" {
+			ca, err := c.optionalFileArg(*fetchCA)
+			if err != nil {
+				return err
+			}
 			return c.print(c.call(ctx, http.MethodPost, "/api/v1/issuers", map[string]any{"kind": "oidc", "issuer": *oidc,
-				"audience": *aud, "org": *org, "login": *login, "auto_provision": *provision, "user_tokens": *userTokens}))
+				"audience": *aud, "org": *org, "login": *login, "auto_provision": *provision, "user_tokens": *userTokens,
+				"jwks_url": *jwksURL, "ca_pem": ca}))
+		}
+		if *jwksURL != "" || *fetchCA != "" {
+			return errors.New("--jwks-url and --ca-file are for an --oidc issuer")
 		}
 		if *caFile == "" {
 			return ErrUsage
@@ -519,6 +533,19 @@ func Run(ctx context.Context, args []string, env Env) error {
 			map[string]any{"kind": "ssh_ca", "public_key": key, "org": *org, "principal_pattern": *pattern}))
 	case "issuer list":
 		return c.print(c.call(ctx, http.MethodGet, "/api/v1/issuers", nil))
+	case "issuer set":
+		fs := newFlags("issuer set")
+		jwksURL := fs.String("jwks-url", "", "fetch the keys here, not through the issuer's discovery document")
+		fetchCA := fs.String("ca-file", "", "the PEM CA bundle the key fetch trusts, in place of the system roots")
+		if err := parse(fs, args, 1); err != nil {
+			return err
+		}
+		ca, err := c.optionalFileArg(*fetchCA)
+		if err != nil {
+			return err
+		}
+		return c.print(c.call(ctx, http.MethodPatch, "/api/v1/issuers/"+url.PathEscape(fs.Arg(0)),
+			map[string]any{"jwks_url": *jwksURL, "ca_pem": ca}))
 	case "issuer remove":
 		if len(args) != 1 {
 			return ErrUsage
@@ -824,6 +851,14 @@ func (c *client) print(raw json.RawMessage, err error) error {
 	}
 	_, err = fmt.Fprintln(c.env.Stdout, string(b))
 	return err
+}
+
+// optionalFileArg is readFileArg, or "" for no file.
+func (c *client) optionalFileArg(name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	return c.readFileArg(name)
 }
 
 // readFileArg reads a small file argument, or stdin for "-".

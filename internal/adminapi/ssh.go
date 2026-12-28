@@ -141,12 +141,15 @@ func (a *API) addIssuer(r *request) (any, error) {
 		Login         bool   `json:"login"`
 		AutoProvision bool   `json:"auto_provision"`
 		UserTokens    bool   `json:"user_tokens"`
+		JWKSURL       string `json:"jwks_url"`
+		CAPEM         string `json:"ca_pem"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	if in.Kind == "oidc" {
-		return a.addOIDCIssuer(r, in.Issuer, in.Audience, in.Org, in.Login, in.AutoProvision, in.UserTokens)
+		return a.addOIDCIssuer(r, OIDCIssuerInput{Issuer: in.Issuer, Audience: in.Audience, Login: in.Login,
+			AutoProvision: in.AutoProvision, UserTokens: in.UserTokens, JWKSURL: in.JWKSURL, CAPEM: in.CAPEM}, in.Org)
 	}
 	if in.Kind != "ssh_ca" {
 		return nil, bad("kind must be ssh_ca or oidc")

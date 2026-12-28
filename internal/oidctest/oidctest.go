@@ -63,6 +63,11 @@ func (p *Provider) Issuer() string { return p.srv.URL }
 // Addr is the provider's host:port.
 func (p *Provider) Addr() string { return p.srv.Listener.Addr().(*net.TCPAddr).String() }
 
+// JWKSHandler serves the provider's JWKS without its other endpoints, and isn't affected by
+// SetDown: mounted on another server, it is an in-cluster address for the keys while the
+// public issuer is unreachable.
+func (p *Provider) JWKSHandler() http.Handler { return http.HandlerFunc(p.jwks) }
+
 // SetDown makes every endpoint fail (F30) until called with false.
 func (p *Provider) SetDown(down bool) {
 	p.mu.Lock()

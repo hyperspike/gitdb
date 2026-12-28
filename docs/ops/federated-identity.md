@@ -115,6 +115,19 @@ A forge such as Hagane issues the tokens its users, bots and agents present to G
 
    The token can then do no more than the user can, and no more than its scope allows. GitDB refuses a token whose scope has an unknown key or an unknown role. Without the claim, the token carries the user's own access.
 
+### Fetching the keys in-cluster
+
+Tokens carry the forge's public URL as `iss`, and by default the routers fetch its keys from that URL's discovery document. Inside a Kubernetes cluster the public name often doesn't resolve, or it resolves to a load balancer the pods can't hairpin through. Its certificate may also come from a CA the router image doesn't have. In that case, give the issuer an in-cluster JWKS URL and the CA bundle that serves it (migration 0047):
+
+```sh
+gitdb issuer add --oidc https://forge.example.com --audience gitdb --user-tokens \
+  --jwks-url https://hagane-authz.forge.svc:8444/.well-known/jwks.json --ca-file internal-ca.crt
+```
+
+With `--jwks-url`, the router fetches the JWKS from that URL and skips discovery. With `--ca-file`, the fetch trusts only that PEM bundle, and the system roots aren't used for it. A `--ca-file` without `--jwks-url` is the CA for the public discovery document. Neither flag changes what `iss` must be: a token naming the in-cluster host is refused. The URL must be https, because whoever serves the keys decides whom every token names. Plain http is allowed only on loopback, for tests.
+
+`gitdb issuer set <id> [--jwks-url <url>] [--ca-file <pem>]` replaces both values, for example after a CA rotation or when a Service moves. A flag left out is cleared. The change is audited as `issuer.update` and reaches every router through `NOTIFY gitdb_authz`. The routers then fetch the keys again from the new place. Hagane serves its discovery document and JWKS this way on `HAGANE_ISSUER_LISTEN`, over TLS 1.3 with its AuthzProvider's certificate. forge-operator sets both values when it bootstraps gitdb.
+
 The forge's own service identity, and its bots and agents, are workloads. They're best given SPIFFE JWT-SVIDs, which trust policies on the same issuer map to service accounts. For example: `--claim sub=spiffe://forge.example.com/forge`. A token is refused if it would be both a linked user and a service account. To call the public API for a user, the forge's service account needs `act_as` (`gitdb service-account act-as <org> <name> on`). It then names the user in the `gitdb-acting-for` metadata, which the Go client (`github.com/hyperspike/gitdb/api/client`, `client.ActingFor`) sets.
 
 ref_log records a user token's pushes as `issuer_token`. Unlinking an identity (`gitdb identity unlink`) or disabling the issuer cuts its tokens off through `NOTIFY gitdb_authz`. Tokens are bounded by `federated_token_max_ttl` like any federated JWT, so keep them short-lived.

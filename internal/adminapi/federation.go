@@ -2,7 +2,9 @@ package adminapi
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/url"
 	"strings"
 	"time"
@@ -22,6 +24,20 @@ type Issuer struct {
 	PrincipalPattern string `json:"principal_pattern,omitempty"`
 	Disabled         bool   `json:"disabled,omitempty"`
 	UserTokens       bool   `json:"user_tokens,omitempty"`
+	// JWKSURL and CAPEM are where an OIDC issuer's keys are fetched and the CA bundle that
+	// fetch trusts (0047); iss is still Issuer.
+	JWKSURL string `json:"jwks_url,omitempty"`
+	CAPEM   string `json:"ca_pem,omitempty"`
+}
+
+// OIDCIssuerInput is an OIDC issuer to trust.
+type OIDCIssuerInput struct {
+	Issuer, Audience                 string
+	Login, AutoProvision, UserTokens bool
+	// JWKSURL, when set, is fetched for the keys in place of the issuer's discovery document.
+	JWKSURL string
+	// CAPEM, when set, is the only CA the key fetches trust.
+	CAPEM string
 }
 
 // TrustPolicy is a trust policy as the API shows it.
@@ -38,7 +54,8 @@ type TrustPolicy struct {
 
 // FederationStore is the Store's OIDC part (M3.O2).
 type FederationStore interface {
-	AddOIDCIssuer(ctx context.Context, actor *auth.Principal, issuer, audience string, org *int64, login, autoProvision, userTokens bool) (int64, error)
+	AddOIDCIssuer(ctx context.Context, actor *auth.Principal, in OIDCIssuerInput, org *int64) (int64, error)
+	SetIssuerFetch(ctx context.Context, actor *auth.Principal, id int64, jwksURL, caPEM string) error
 	ListIssuers(ctx context.Context, actor *auth.Principal) ([]Issuer, error)
 	DisableIssuer(ctx context.Context, actor *auth.Principal, id int64) error
 	AddTrustPolicy(ctx context.Context, actor *auth.Principal, issuer int64, claims map[string]string, principal int64, scope json.RawMessage, desc string) (int64, error)
@@ -46,19 +63,54 @@ type FederationStore interface {
 	DisableTrustPolicy(ctx context.Context, actor *auth.Principal, org, id int64) error
 }
 
-func (a *API) addOIDCIssuer(r *request, issuer, audience, org string, login, autoProvision, userTokens bool) (any, error) {
-	u, err := url.Parse(issuer)
+// checkIssuerFetch checks an OIDC issuer's JWKS URL and CA bundle, either of which may be empty.
+func checkIssuerFetch(jwksURL, caPEM string) error {
+	if jwksURL != "" {
+		u, err := url.Parse(jwksURL)
+		if err != nil || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && (u.Scheme != "http" || !loopbackHost(u.Hostname()))) {
+			return bad("jwks_url must be an https URL")
+		}
+	}
+	if caPEM != "" {
+		rest, n := []byte(caPEM), 0
+		for {
+			var b *pem.Block
+			if b, rest = pem.Decode(rest); b == nil {
+				break
+			}
+			if b.Type != "CERTIFICATE" {
+				return bad("ca_pem holds a %s; it must be only certificates", b.Type)
+			}
+			if _, err := x509.ParseCertificate(b.Bytes); err != nil {
+				return bad("ca_pem: %v", err)
+			}
+			n++
+		}
+		if n == 0 || strings.TrimSpace(string(rest)) != "" {
+			return bad("ca_pem must be PEM certificates")
+		}
+	}
+	return nil
+}
+
+func loopbackHost(h string) bool { return h == "localhost" || h == "127.0.0.1" }
+
+func (a *API) addOIDCIssuer(r *request, in OIDCIssuerInput, org string) (any, error) {
+	u, err := url.Parse(in.Issuer)
 	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, bad("issuer must be an https URL")
 	}
-	if audience == "" {
+	if in.Audience == "" {
 		return nil, bad("audience is required")
 	}
-	if autoProvision && !login && !userTokens {
+	if in.AutoProvision && !in.Login && !in.UserTokens {
 		return nil, bad("auto_provision needs login or user_tokens")
 	}
-	if (login || userTokens) && org != "" {
+	if (in.Login || in.UserTokens) && org != "" {
 		return nil, bad("a login or user-token issuer is site-wide")
+	}
+	if err := checkIssuerFetch(in.JWKSURL, in.CAPEM); err != nil {
+		return nil, err
 	}
 	var orgID *int64
 	if org != "" {
@@ -68,7 +120,7 @@ func (a *API) addOIDCIssuer(r *request, issuer, audience, org string, login, aut
 		}
 		orgID = &o.ID
 	}
-	id, err := a.cfg.Store.AddOIDCIssuer(r.ctx, r.actor, issuer, audience, orgID, login, autoProvision, userTokens)
+	id, err := a.cfg.Store.AddOIDCIssuer(r.ctx, r.actor, in, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +133,29 @@ func (a *API) listIssuers(r *request) (any, error) {
 		out = []Issuer{}
 	}
 	return out, err
+}
+
+// setIssuerFetch is PATCH /api/v1/issuers/{id}: an OIDC issuer's JWKS URL and CA bundle, both
+// replaced; an empty one goes back to discovery from the public issuer, or the system roots.
+func (a *API) setIssuerFetch(r *request) (any, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		JWKSURL string `json:"jwks_url"`
+		CAPEM   string `json:"ca_pem"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkIssuerFetch(in.JWKSURL, in.CAPEM); err != nil {
+		return nil, err
+	}
+	if err := a.cfg.Store.SetIssuerFetch(r.ctx, r.actor, id, in.JWKSURL, in.CAPEM); err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": id}, nil
 }
 
 func (a *API) disableIssuer(r *request) (any, error) {

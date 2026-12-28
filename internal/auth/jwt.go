@@ -29,6 +29,12 @@ type OIDCIssuer struct {
 	// UserTokens: the issuer's tokens authenticate the user their subject is linked to (M5.A2),
 	// as the forge's do. Such an issuer is site-wide.
 	UserTokens bool
+	// JWKSURL is where its keys are fetched, in place of the public issuer's discovery
+	// (0047): an in-cluster address the public one can't be reached at. Tokens still carry,
+	// and are checked against, Issuer.
+	JWKSURL string
+	// CAPEM is the PEM bundle the key fetches trust in place of the system roots.
+	CAPEM string
 }
 
 // TrustPolicy maps a federated workload identity to a service account (design §11.2).
@@ -100,7 +106,7 @@ func (a *Authenticator) VerifyJWT(ctx context.Context, raw string) (*OIDCIssuer,
 	if iss == nil {
 		return nil, nil, ErrUnauthenticated
 	}
-	key, err := a.fed.Keys.Key(ctx, iss.Issuer, tok.Headers[0].KeyID)
+	key, err := a.fed.Keys.Key(ctx, iss, tok.Headers[0].KeyID)
 	if errors.Is(err, ErrUnknownKey) {
 		return nil, nil, ErrUnauthenticated
 	}

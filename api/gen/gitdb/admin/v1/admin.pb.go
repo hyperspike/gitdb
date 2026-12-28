@@ -374,6 +374,11 @@ type Issuer struct {
 	// auto_provision: an unlinked subject becomes a new user, named by the token's username.
 	AutoProvision bool `protobuf:"varint,6,opt,name=auto_provision,json=autoProvision,proto3" json:"auto_provision,omitempty"`
 	Disabled      bool `protobuf:"varint,7,opt,name=disabled,proto3" json:"disabled,omitempty"`
+	// jwks_url is where the router fetches its keys, in place of the issuer's discovery
+	// document; empty when it uses discovery.
+	JwksUrl string `protobuf:"bytes,8,opt,name=jwks_url,json=jwksUrl,proto3" json:"jwks_url,omitempty"`
+	// ca_pem is the PEM bundle that fetch trusts in place of the system roots; empty for those.
+	CaPem         string `protobuf:"bytes,9,opt,name=ca_pem,json=caPem,proto3" json:"ca_pem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -455,6 +460,20 @@ func (x *Issuer) GetDisabled() bool {
 		return x.Disabled
 	}
 	return false
+}
+
+func (x *Issuer) GetJwksUrl() string {
+	if x != nil {
+		return x.JwksUrl
+	}
+	return ""
+}
+
+func (x *Issuer) GetCaPem() string {
+	if x != nil {
+		return x.CaPem
+	}
+	return ""
 }
 
 type Identity struct {
@@ -5054,7 +5073,7 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"site_admin\x18\x03 \x01(\bR\tsiteAdmin\x12\x1a\n" +
-	"\bdisabled\x18\x04 \x01(\bR\bdisabled\"\xc6\x01\n" +
+	"\bdisabled\x18\x04 \x01(\bR\bdisabled\"\xf8\x01\n" +
 	"\x06Issuer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x1a\n" +
@@ -5063,7 +5082,9 @@ const file_gitdb_admin_v1_admin_proto_rawDesc = "" +
 	"\vuser_tokens\x18\x05 \x01(\bR\n" +
 	"userTokens\x12%\n" +
 	"\x0eauto_provision\x18\x06 \x01(\bR\rautoProvision\x12\x1a\n" +
-	"\bdisabled\x18\a \x01(\bR\bdisabled\"P\n" +
+	"\bdisabled\x18\a \x01(\bR\bdisabled\x12\x19\n" +
+	"\bjwks_url\x18\b \x01(\tR\ajwksUrl\x12\x15\n" +
+	"\x06ca_pem\x18\t \x01(\tR\x05caPem\"P\n" +
 	"\bIdentity\x12\x12\n" +
 	"\x04user\x18\x01 \x01(\tR\x04user\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x18\n" +

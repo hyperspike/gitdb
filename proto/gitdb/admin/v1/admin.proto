@@ -253,6 +253,11 @@ message Issuer {
   // auto_provision: an unlinked subject becomes a new user, named by the token's username.
   bool auto_provision = 6;
   bool disabled = 7;
+  // jwks_url is where the router fetches its keys, in place of the issuer's discovery
+  // document; empty when it uses discovery.
+  string jwks_url = 8;
+  // ca_pem is the PEM bundle that fetch trusts in place of the system roots; empty for those.
+  string ca_pem = 9;
 }
 
 message Identity {

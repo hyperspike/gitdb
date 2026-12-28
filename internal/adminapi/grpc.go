@@ -314,7 +314,7 @@ func (g *GRPC) GetUser(ctx context.Context, req *adminv1.GetUserRequest) (*admin
 
 func issuerPB(i Issuer) *adminv1.Issuer {
 	return &adminv1.Issuer{Id: i.ID, Issuer: i.Issuer, Audience: i.Audience, Login: i.Login,
-		UserTokens: i.UserTokens, AutoProvision: i.AutoProvision, Disabled: i.Disabled}
+		UserTokens: i.UserTokens, AutoProvision: i.AutoProvision, Disabled: i.Disabled, JwksUrl: i.JWKSURL, CaPem: i.CAPEM}
 }
 
 // GetIssuer implements adminv1.AdminServiceServer.

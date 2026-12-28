@@ -432,6 +432,8 @@ type TrustedIssuer struct {
 	AutoProvision    bool
 	DisabledAt       pgtype.Timestamptz
 	UserTokens       bool
+	JwksUrl          *string
+	CaPem            *string
 }
 
 type Txn struct {
