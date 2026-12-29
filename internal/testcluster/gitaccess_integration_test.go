@@ -121,7 +121,7 @@ func streamAccessErr(ctx context.Context, ev gitv1.EventServiceClient, req *gitv
 	return err
 }
 
-// M5.E2: clones, fetches, ls-refs and advertisements over HTTP and SSH, refused pushes and
+// M5.E2: clones, fetches, ls-refs and advertisements over HTTP and SSH, pushes and
 // front-door refusals reach StreamGitAccess and ListGitAccess, for org and site admins only;
 // cursors resume, and a cursor retention has passed is OUT_OF_RANGE.
 func TestGitAccessStream(t *testing.T) {
@@ -158,7 +158,7 @@ func TestGitAccessStream(t *testing.T) {
 	g.commit(src, "a", "1")
 	g.run(src, "push", "-q", c.RepoURL(0, "acme/api", alice), "main")
 	g.run(src, "push", "-q", c.RepoURL(0, "globex/app", gus), "main")
-	// A push is recorded only when a ref of it is refused.
+	// Each push is recorded: these two that commit, and the refused one.
 	wantIn(t, g.pushFails(src, c.RepoURL(0, "acme/api", alice), "main:refs/heads/protected"), "pushing needs admin")
 	clone := t.TempDir()
 	g.run(clone, "clone", "-q", c.RepoURL(0, "acme/api", rita), ".")
@@ -180,7 +180,7 @@ func TestGitAccessStream(t *testing.T) {
 	refusedGus := func(r *gitv1.GitAccess) bool { return r.GetPrincipalId() == ids["gus"] && r.GetOutcome() == "refused" }
 	got := org.until(func(rs []*gitv1.GitAccess) bool {
 		return count(rs, byRita("clone")) >= 2 && count(rs, byRita("fetch")) >= 1 && count(rs, refusedGus) >= 1 &&
-			count(rs, func(r *gitv1.GitAccess) bool { return r.GetKind() == "push" }) >= 1
+			count(rs, func(r *gitv1.GitAccess) bool { return r.GetKind() == "push" }) >= 3
 	})
 	for _, r := range got {
 		if r.GetOrgId() == 0 || r.GetRepositoryId() != api || r.GetRepositoryPath() != "acme/api" || r.GetTransport() != "http" || r.GetAt() == nil {
@@ -188,8 +188,19 @@ func TestGitAccessStream(t *testing.T) {
 		}
 		switch r.GetKind() {
 		case "push":
-			if r.GetPrincipalId() != ids["alice"] || r.GetService() != "receive-pack" || r.GetOutcome() != "refused" || r.GetReason() != "ref_rule" ||
-				r.GetRef() != "refs/heads/protected" || !strings.Contains(r.GetDetail(), "pushing needs admin") {
+			if r.GetPrincipalId() != ids["alice"] || r.GetService() != "receive-pack" || r.GetAuthMethod() != "token" || r.GetClientIp() != "127.0.0.1" {
+				t.Errorf("push record %s", show([]*gitv1.GitAccess{r}))
+			}
+			switch r.GetOutcome() {
+			case "refused":
+				if r.GetReason() != "ref_rule" || r.GetRef() != "refs/heads/protected" || !strings.Contains(r.GetDetail(), "pushing needs admin") {
+					t.Errorf("refused push %s", show([]*gitv1.GitAccess{r}))
+				}
+			case "ok":
+				if r.GetReason() != "" || r.GetRef() != "refs/heads/main" {
+					t.Errorf("push %s", show([]*gitv1.GitAccess{r}))
+				}
+			default:
 				t.Errorf("push record %s", show([]*gitv1.GitAccess{r}))
 			}
 		case "auth":
@@ -227,18 +238,19 @@ func TestGitAccessStream(t *testing.T) {
 		t.Fatalf("other records in acme's stream: %s", show(got))
 	}
 
-	// A site admin streams every org from the start: globex's push leaves no record (it
-	// succeeded), but the clone of a path that isn't there does, with repository_id 0.
+	// A site admin streams every org from the start: globex's push, and the clone of a path
+	// that isn't there, with repository_id 0.
 	all := openAccess(bearer(tctx(t), root), t, ev, &gitv1.StreamGitAccessRequest{})
 	everything := all.until(func(rs []*gitv1.GitAccess) bool {
-		return count(rs, func(r *gitv1.GitAccess) bool { return r.GetRepositoryPath() == "acme/nope" }) == 1 && len(rs) >= len(got)+1
+		return count(rs, func(r *gitv1.GitAccess) bool { return r.GetRepositoryPath() == "acme/nope" }) == 1 &&
+			count(rs, func(r *gitv1.GitAccess) bool { return r.GetRepositoryId() == app }) == 1 && len(rs) >= len(got)+2
 	})
 	for _, r := range everything {
 		if r.GetRepositoryPath() == "acme/nope" && (r.GetRepositoryId() != 0 || r.GetOrgId() != 0 || r.GetReason() != "not_found" || r.GetPrincipalId() != ids["gus"]) {
 			t.Fatalf("unknown path's record %s", show([]*gitv1.GitAccess{r}))
 		}
-		if r.GetRepositoryId() == app {
-			t.Fatalf("a successful push recorded %s", show([]*gitv1.GitAccess{r}))
+		if r.GetRepositoryId() == app && (r.GetKind() != "push" || r.GetOutcome() != "ok" || r.GetPrincipalId() != ids["gus"]) {
+			t.Fatalf("globex's push %s", show([]*gitv1.GitAccess{r}))
 		}
 	}
 	all.quiet(1500 * time.Millisecond)

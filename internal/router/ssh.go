@@ -275,7 +275,7 @@ func (r *Router) sshReceivePack(ctx context.Context, repo Repo, p *auth.Principa
 		prog = &progress{w: pw}
 	}
 	res := r.push(ctx, repo, p, role, req, prog)
-	r.pushRefused(ctx, viaSSH, repo, p, gitProtocol, start, res)
+	r.pushed(ctx, viaSSH, repo, p, gitProtocol, start, res)
 	// A client sends a pack when any of its commands isn't a delete; read the rest of it (to
 	// the pack's end, as packEnd finds it: libgit2 keeps the channel open) so the client gets
 	// the report instead of a broken pipe. With only deletes there is no pack.

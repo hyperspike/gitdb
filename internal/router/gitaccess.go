@@ -32,6 +32,7 @@ const (
 	svcUploadPack  = "upload-pack"
 	svcReceivePack = "receive-pack"
 
+	outcomeOK      = "ok"
 	outcomeRefused = "refused"
 )
 
@@ -345,29 +346,47 @@ func (r *Router) retried(ctx context.Context, path string) {
 	}
 }
 
-// pushRefused records a push some of whose refs were refused for access, a ref rule, the
-// policy hook or the secret scan: one record, naming the first such ref and its message.
-func (r *Router) pushRefused(ctx context.Context, via string, repo Repo, p *auth.Principal, gitProtocol string, start time.Time, res pushResult) {
+// pushed records a push: one record of the push that committed, outcome ok, so the credential
+// that pushed is seen where it was used from as a fetch's is (a forge sights SSH keys from
+// these); or, when some of its refs were refused for access, a ref rule, the policy hook or
+// the secret scan, one refused record naming the first such ref and its message. A push that
+// committed nothing and refused nothing (stale refs, a failed unpack) isn't recorded.
+func (r *Router) pushed(ctx context.Context, via string, repo Repo, p *auth.Principal, gitProtocol string, start time.Time, res pushResult) {
 	if r.access == nil {
 		return
 	}
 	var first *command
-	n := 0
+	n, ok := 0, 0
 	for _, c := range res.cmds {
 		if c.refusal != "" {
 			if first == nil {
 				first = c
 			}
 			n++
+		} else if c.Result == "" {
+			ok++
 		}
 	}
-	if first == nil {
-		return
-	}
 	a := r.newAccess(ctx, via, svcReceivePack, p, start)
-	a.Kind, a.Outcome, a.Reason, a.Ref, a.Detail = kindPush, outcomeRefused, first.refusal, first.Name, first.refusalMsg
-	if n > 1 {
-		a.Detail += " (and " + strconv.Itoa(n-1) + " more refs)"
+	switch {
+	case first != nil:
+		a.Kind, a.Outcome, a.Reason, a.Ref, a.Detail = kindPush, outcomeRefused, first.refusal, first.Name, first.refusalMsg
+		if n > 1 {
+			a.Detail += " (and " + strconv.Itoa(n-1) + " more refs)"
+		}
+	case res.gen != 0:
+		a.Kind, a.Outcome = kindPush, outcomeOK
+		for _, c := range res.cmds {
+			if c.Result == "" {
+				a.Ref = c.Name
+				break
+			}
+		}
+		if ok > 1 {
+			a.Detail = strconv.Itoa(ok) + " refs"
+		}
+	default:
+		return
 	}
 	a.Org, a.Repo, a.RepoPath, a.GitProtocol = repo.Org, repo.ID, repo.Path, gitProtocol
 	a.Duration = time.Since(start)

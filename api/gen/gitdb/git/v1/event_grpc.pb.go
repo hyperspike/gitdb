@@ -49,8 +49,9 @@ type EventServiceClient interface {
 	StreamRefUpdates(ctx context.Context, in *StreamRefUpdatesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamRefUpdatesResponse], error)
 	// StreamGitAccess sends every git access record (git_access, M5.E2) committed after the
 	// cursor, then keeps the stream open and sends new ones as they commit: each upload-pack
-	// exchange (clones, fetches, ref advertisements), and every refusal at the git front door
-	// or of a pushed ref. Successful pushes are in StreamRefUpdates, not here.
+	// exchange (clones, fetches, ref advertisements), each push that committed (who pushed,
+	// from where; what it changed is in StreamRefUpdates), and every refusal at the git front
+	// door or of a pushed ref.
 	//
 	// Delivery, ordering and cursors are as for StreamRefUpdates; handlers are keyed by the
 	// record's id. Records name who read what, so a repository's readers may not stream it:
@@ -144,8 +145,9 @@ type EventServiceServer interface {
 	StreamRefUpdates(*StreamRefUpdatesRequest, grpc.ServerStreamingServer[StreamRefUpdatesResponse]) error
 	// StreamGitAccess sends every git access record (git_access, M5.E2) committed after the
 	// cursor, then keeps the stream open and sends new ones as they commit: each upload-pack
-	// exchange (clones, fetches, ref advertisements), and every refusal at the git front door
-	// or of a pushed ref. Successful pushes are in StreamRefUpdates, not here.
+	// exchange (clones, fetches, ref advertisements), each push that committed (who pushed,
+	// from where; what it changed is in StreamRefUpdates), and every refusal at the git front
+	// door or of a pushed ref.
 	//
 	// Delivery, ordering and cursors are as for StreamRefUpdates; handlers are keyed by the
 	// record's id. Records name who read what, so a repository's readers may not stream it:

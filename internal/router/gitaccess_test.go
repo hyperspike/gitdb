@@ -240,7 +240,8 @@ func TestGitAccessFrontDoor(t *testing.T) {
 }
 
 // A push with refused refs is one record naming the first; refusals that aren't access, rule,
-// policy or secret ones (a stale ref) are not recorded, nor are successful pushes.
+// policy or secret ones (a stale ref) are not recorded. A push that committed is one ok
+// record, naming its first ref and the credential that pushed it.
 func TestGitAccessPushRefused(t *testing.T) {
 	r, rec := testRouter(fakeStore{})
 	repo := Repo{ID: 7, Org: 3, Path: "acme/api"}
@@ -258,10 +259,14 @@ func TestGitAccessPushRefused(t *testing.T) {
 		t.Fatalf("refusals %q %q %q", cmds[0].refusal, cmds[1].refusal, cmds[2].refusal)
 	}
 	ctx := withCaller(context.Background(), viaSSH, p)
-	r.pushRefused(ctx, viaSSH, repo, p, "", time.Now(), pushResult{cmds: cmds})
-	r.pushRefused(ctx, viaSSH, repo, p, "", time.Now(), pushResult{cmds: []*command{{Name: "refs/heads/ok"}, {Name: "x", Result: msgStale}}})
+	r.pushed(ctx, viaSSH, repo, p, "", time.Now(), pushResult{cmds: cmds})
+	// Stale, and nothing committed: no record.
+	r.pushed(ctx, viaSSH, repo, p, "", time.Now(), pushResult{cmds: []*command{{Name: "x", Result: msgStale}}})
+	key := &auth.Principal{ID: 11, CredentialID: 13, Method: "ssh_key"}
+	r.pushed(withCaller(context.Background(), viaSSH, key), viaSSH, repo, key, "", time.Now(),
+		pushResult{gen: 4, cmds: []*command{{Name: "x", Result: msgStale}, {Name: "refs/heads/ok"}, {Name: "refs/heads/also"}}})
 	got := rec.drain(t, r)
-	if len(got) != 1 {
+	if len(got) != 2 {
 		t.Fatalf("records %+v", got)
 	}
 	a := got[0]
@@ -269,6 +274,10 @@ func TestGitAccessPushRefused(t *testing.T) {
 		a.Ref != "refs/heads/dev" || !strings.HasPrefix(a.Detail, msgRefMinRole) || !strings.Contains(a.Detail, "2 more refs") ||
 		a.Repo != 7 || a.Org != 3 || a.Principal != 11 || a.Credential != 12 || a.AuthMethod != "token" {
 		t.Fatalf("record %+v", a)
+	}
+	if a := got[1]; a.Kind != kindPush || a.Outcome != outcomeOK || a.Reason != "" || a.Ref != "refs/heads/ok" || a.Detail != "2 refs" ||
+		a.Repo != 7 || a.Credential != 13 || a.AuthMethod != "ssh_key" || a.Transport != viaSSH {
+		t.Fatalf("push %+v", a)
 	}
 }
 

@@ -234,7 +234,7 @@ func (r *Router) receivePack(ctx context.Context, w http.ResponseWriter, repo Re
 		prog = &progress{w: pw}
 	}
 	res := r.push(ctx, repo, p, role, req, prog)
-	r.pushRefused(ctx, viaHTTP, repo, p, gitProtocol, start, res)
+	r.pushed(ctx, viaHTTP, repo, p, gitProtocol, start, res)
 	// Read what's left of the pack, so the client sees our report rather than a reset.
 	_, _ = io.Copy(io.Discard, io.LimitReader(req.Pack, r.cfg.MaxPackInputSize+1))
 	if req.Caps.Has("report-status") {
