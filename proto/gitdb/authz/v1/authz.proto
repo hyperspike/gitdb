@@ -26,6 +26,15 @@ service AuthzProviderService {
   // refuses with PERMISSION_DENIED. With UNIMPLEMENTED (a forge without LFS) the client is told
   // there is no such command, and guesses an HTTPS address instead.
   rpc LFSAuthenticate(LFSAuthenticateRequest) returns (LFSAuthenticateResponse);
+  // CountExchange is asked, never cached, before each git exchange that an answer marked
+  // count_exchanges admits: so a forge whose rules count clones, fetches and pushes as they're
+  // made (a threshold per principal, say) sees every one, though the role answers that let the
+  // caller in are cached. An exchange is what git_access records one row for: each upload-pack
+  // request (an advertisement, an ls-refs, a clone or a fetch; over HTTPS each POST of a
+  // negotiation, over SSH each v2 command, or a v0 session as a whole), and a push as it
+  // commits. A deny refuses the exchange, recorded as refused; an error fails it as retryable,
+  // never open.
+  rpc CountExchange(CountExchangeRequest) returns (CountExchangeResponse);
 }
 
 // Op is what the caller wants to do.
@@ -82,6 +91,9 @@ message CheckRequest {
   // trusted_proxies, the one X-Forwarded-For gives), for a forge's IP allowlist; empty when
   // unknown. Answers are cached per address.
   string client_ip = 13;
+  // counts_exchanges says the router asks CountExchange before each exchange an answer marked
+  // count_exchanges admits. A provider that needs the count can refuse a router that doesn't.
+  bool counts_exchanges = 14;
 }
 
 message CheckResponse {
@@ -91,6 +103,37 @@ message CheckResponse {
   google.protobuf.Duration ttl = 2;
   // reason is shown to the caller on a deny.
   string reason = 3;
+  // count_exchanges, on an allow with no ref, asks the router to call CountExchange before each
+  // exchange this answer admits, for as long as it uses the answer. It is cached with the answer.
+  bool count_exchanges = 4;
+}
+
+// CountExchangeRequest is one exchange, as git_access will record it, less what is known only
+// after it (bytes, duration, outcome).
+message CountExchangeRequest {
+  // check is who asks and where, as for the role: op OP_READ for upload-pack, OP_WRITE for a
+  // push, and no ref.
+  CheckRequest check = 1;
+  // kind: clone, fetch, ls-refs or advertise for upload-pack; push for receive-pack.
+  string kind = 2;
+  // service: upload-pack or receive-pack.
+  string service = 3;
+  // transport: http or ssh.
+  string transport = 4;
+  // wants, haves, shallow and filter are what an upload-pack request asked for.
+  int32 wants = 5;
+  int32 haves = 6;
+  bool shallow = 7;
+  bool filter = 8;
+  // git_protocol is the Git-Protocol header or GIT_PROTOCOL; user_agent the client's.
+  string git_protocol = 9;
+  string user_agent = 10;
+}
+
+message CountExchangeResponse {
+  bool allow = 1;
+  // reason is shown to the caller on a deny.
+  string reason = 2;
 }
 
 message LFSAuthenticateRequest {

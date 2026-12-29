@@ -75,11 +75,27 @@ func (r *Router) ServeSSH(ctx context.Context, service, rawPath, gitProtocol str
 	if strings.Contains(gitProtocol, "version=2") {
 		err = r.sshUploadPackV2(ctx, repo, gitProtocol, rw)
 	} else {
-		_, err = r.uploadPackAny(ctx, repo, transport.UploadPackHeader{GitProtocol: gitProtocol, Stateful: true}, rw, rw)
+		var in io.Reader = rw
+		var gate *v0Gate
+		if counted(ctx) {
+			gate = newV0Gate(rw, func(q sniffed) error { return r.countExchange(ctx, svcUploadPack, q.kind(), q, false) })
+			in = gate
+			ctx = context.WithValue(ctx, gateKey{}, gate)
+		}
+		_, err = r.uploadPackAny(ctx, repo, transport.UploadPackHeader{GitProtocol: gitProtocol, Stateful: true}, in, rw)
+		if gerr := gate.result(); gerr != nil {
+			err = gerr
+		}
 	}
+	var rejected *exchangeRefused
 	switch {
 	case err == nil:
 		return exitOK
+	case errors.As(err, &rejected):
+		return fatal(rejected.msg + "\n")
+	case errors.Is(err, ErrAuthzUnavailable):
+		r.cfg.Log.WarnContext(ctx, "ssh: count an exchange", "err", err)
+		return fatal(msgAuthzRetry + "\n")
 	case errors.Is(err, errNoReplica), errors.Is(err, transport.ErrUnavailable):
 		return fatal("gitdb: no replica available, retry\n")
 	default:
@@ -112,7 +128,8 @@ func (r *Router) sshAdmit(ctx context.Context, rawPath string, p *auth.Principal
 		return ctx, repo, role, internalMsg(err)
 	}
 	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaSSH, p)
-	role, err = r.role(ctx, repo, p)
+	role, count, err := r.roleCounted(ctx, repo, p)
+	ctx = withCounting(ctx, count, repo, p, viaSSH, gitProtocol)
 	if errors.Is(err, ErrAuthzUnavailable) {
 		r.cfg.Log.WarnContext(ctx, "ssh: authorize", "err", err)
 		return ctx, repo, role, msgAuthzRetry + "\n"
@@ -181,6 +198,9 @@ func (r *Router) ServeLFSAuthenticate(ctx context.Context, rawPath, operation st
 // therefore goes through the same want check as over HTTP (F5), and the session's reads stay
 // consistent with each other without a session token: the connection is the session.
 func (r *Router) sshUploadPackV2(ctx context.Context, repo Repo, gitProtocol string, rw io.ReadWriter) error {
+	if err := r.countExchange(ctx, svcUploadPack, kindAdvertise, sniffed{}, true); err != nil {
+		return err
+	}
 	pin, err := r.uploadPackAny(ctx, repo, transport.UploadPackHeader{GitProtocol: gitProtocol, AdvertiseRefs: true}, nil, rw)
 	if err != nil {
 		return err
@@ -196,6 +216,12 @@ func (r *Router) sshUploadPackV2(ctx context.Context, repo Repo, gitProtocol str
 		}
 		if req == nil {
 			return nil // a bare flush: the client is done
+		}
+		if counted(ctx) {
+			q := sniffRequest(req)
+			if err := r.countExchange(ctx, svcUploadPack, q.kind(), q, true); err != nil {
+				return err
+			}
 		}
 		hdr := transport.UploadPackHeader{Repo: repo.ID, GitProtocol: gitProtocol, MinGeneration: pin.gen}
 		op, in, out := r.beginRead(ctx, "fetch", repo, gitProtocol, bytes.NewReader(req), rw)

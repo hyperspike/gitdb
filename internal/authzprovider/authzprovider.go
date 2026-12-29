@@ -61,12 +61,26 @@ type Request struct {
 	// ClientIP is the caller's address, as CheckRequest.client_ip.
 	ClientIP      string
 	ActingForName string
+	// CountsExchanges, as a Server reads it, is CheckRequest.counts_exchanges: the router asks
+	// CountExchange when told to. A Client always sends it.
+	CountsExchanges bool
 }
 
 // Decision is the provider's answer.
 type Decision struct {
 	Allow  bool
 	Reason string
+	// Count asks for CountExchange before each exchange the answer admits (an allow with no
+	// ref): the forge counts clones, fetches and pushes as they're made.
+	Count bool
+}
+
+// Exchange is one git exchange for CountExchange, as git_access will record it.
+type Exchange struct {
+	Kind, Service, Transport string
+	Wants, Haves             int32
+	Shallow, Filter          bool
+	GitProtocol, UserAgent   string
 }
 
 type key struct {
@@ -105,8 +119,9 @@ type Client struct {
 	// epoch counts invalidations: an answer asked for before one isn't cached after it.
 	epoch uint64
 
-	// Counters for metrics: answers from the cache, from the provider, and failures.
-	Hits, Calls, Errors atomic.Int64
+	// Counters for metrics: answers from the cache, from the provider, and failures; and
+	// exchanges counted (CountExchange calls).
+	Hits, Calls, Errors, Counts atomic.Int64
 }
 
 // Dial connects to target; tls nil dials in plaintext (unix sockets).
@@ -180,7 +195,7 @@ func (c *Client) ask(ctx context.Context, r Request, k key) (Decision, error) {
 		c.o.Log.WarnContext(ctx, "authz provider unreachable", "op", r.Op.String(), "repo", r.Repo, "err", err)
 		return Decision{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	d := Decision{Allow: resp.GetAllow(), Reason: resp.GetReason()}
+	d := Decision{Allow: resp.GetAllow(), Reason: resp.GetReason(), Count: resp.GetAllow() && resp.GetCountExchanges() && r.Ref == ""}
 	if ttl := min(resp.GetTtl().AsDuration(), c.o.MaxTTL); ttl > 0 {
 		now := c.o.Clock.Now()
 		c.mu.Lock()
@@ -204,7 +219,25 @@ func (c *Client) request(ctx context.Context, r Request) *authzv1.CheckRequest {
 	return &authzv1.CheckRequest{PrincipalId: r.Principal,
 		CredentialId: r.Credential, AuthMethod: r.AuthMethod, OrgId: r.Org, RepositoryId: r.Repo, RepositoryPath: r.RepoPath,
 		Op: r.Op, Ref: r.Ref, ActingForPrincipalId: r.ActingFor, PrincipalName: c.nameOf(ctx, r),
-		Subject: r.Subject, ActingForPrincipalName: r.ActingForName, ClientIp: r.ClientIP}
+		Subject: r.Subject, ActingForPrincipalName: r.ActingForName, ClientIp: r.ClientIP, CountsExchanges: true}
+}
+
+// CountExchange asks the provider to count x, an exchange r's answer (marked Count) admits,
+// and whether it may go ahead. It is never cached. Any failure, a provider without the method
+// included, is ErrUnavailable: an exchange the forge must count is never served uncounted.
+func (c *Client) CountExchange(ctx context.Context, r Request, x Exchange) (Decision, error) {
+	c.Counts.Add(1)
+	ctx, cancel := context.WithTimeout(ctx, c.o.Timeout)
+	defer cancel()
+	resp, err := c.c.CountExchange(ctx, &authzv1.CountExchangeRequest{Check: c.request(ctx, r), Kind: x.Kind, Service: x.Service,
+		Transport: x.Transport, Wants: x.Wants, Haves: x.Haves, Shallow: x.Shallow, Filter: x.Filter, GitProtocol: x.GitProtocol,
+		UserAgent: x.UserAgent})
+	if err != nil {
+		c.Errors.Add(1)
+		c.o.Log.WarnContext(ctx, "authz provider: count an exchange", "kind", x.Kind, "repo", r.Repo, "err", err)
+		return Decision{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return Decision{Allow: resp.GetAllow(), Reason: resp.GetReason()}, nil
 }
 
 // LFSAuth is where a client finds a repo's Git LFS files, and what it sends there.

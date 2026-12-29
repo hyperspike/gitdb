@@ -24,6 +24,12 @@ type LFSHandler interface {
 	LFSAuthenticate(ctx context.Context, r Request) (LFSAuth, error)
 }
 
+// ExchangeHandler is a Handler that counts exchanges (CountExchange): its Check sets
+// Decision.Count on the allows whose exchanges it counts.
+type ExchangeHandler interface {
+	CountExchange(ctx context.Context, r Request, x Exchange) (Decision, error)
+}
+
 // HandlerFunc adapts a function to Handler.
 type HandlerFunc func(ctx context.Context, r Request) (Decision, time.Duration, error)
 
@@ -54,14 +60,30 @@ func (s *Server) Check(ctx context.Context, req *authzv1.CheckRequest) (*authzv1
 	if err != nil {
 		return nil, err
 	}
-	return &authzv1.CheckResponse{Allow: d.Allow, Reason: d.Reason, Ttl: durationpb.New(ttl)}, nil
+	return &authzv1.CheckResponse{Allow: d.Allow, Reason: d.Reason, Ttl: durationpb.New(ttl), CountExchanges: d.Count}, nil
+}
+
+// CountExchange implements authzv1.AuthzProviderServiceServer.
+func (s *Server) CountExchange(ctx context.Context, req *authzv1.CountExchangeRequest) (*authzv1.CountExchangeResponse, error) {
+	h, ok := s.h.(ExchangeHandler)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "no exchanges counted here")
+	}
+	d, err := h.CountExchange(ctx, fromProto(req.GetCheck()), Exchange{Kind: req.GetKind(), Service: req.GetService(),
+		Transport: req.GetTransport(), Wants: req.GetWants(), Haves: req.GetHaves(), Shallow: req.GetShallow(), Filter: req.GetFilter(),
+		GitProtocol: req.GetGitProtocol(), UserAgent: req.GetUserAgent()})
+	if err != nil {
+		return nil, err
+	}
+	return &authzv1.CountExchangeResponse{Allow: d.Allow, Reason: d.Reason}, nil
 }
 
 func fromProto(req *authzv1.CheckRequest) Request {
 	return Request{Principal: req.GetPrincipalId(), Credential: req.GetCredentialId(),
 		AuthMethod: req.GetAuthMethod(), Org: req.GetOrgId(), Repo: req.GetRepositoryId(),
 		RepoPath: req.GetRepositoryPath(), Op: req.GetOp(), Ref: req.GetRef(), ActingFor: req.GetActingForPrincipalId(),
-		PrincipalName: req.GetPrincipalName(), Subject: req.GetSubject(), ActingForName: req.GetActingForPrincipalName(), ClientIP: req.GetClientIp()}
+		PrincipalName: req.GetPrincipalName(), Subject: req.GetSubject(), ActingForName: req.GetActingForPrincipalName(), ClientIP: req.GetClientIp(),
+		CountsExchanges: req.GetCountsExchanges()}
 }
 
 // LFSAuthenticate implements authzv1.AuthzProviderServiceServer.

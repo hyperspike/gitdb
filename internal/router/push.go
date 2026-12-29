@@ -441,6 +441,15 @@ func (r *Router) push(ctx context.Context, repo Repo, p *auth.Principal, role au
 		case !ok:
 			return refuseAll(reasonForbidden, msgForbidden)
 		}
+		// A counted caller's push is counted here, as git_access records the pushes that
+		// commit (exchange.go).
+		var rejected *exchangeRefused
+		if err := r.countExchange(ctx, svcReceivePack, kindPush, sniffed{}, false); errors.As(err, &rejected) {
+			return refuseAll(reasonSecurity, rejected.msg)
+		} else if err != nil {
+			r.cfg.Log.WarnContext(ctx, "push: count the push", "err", err)
+			return failAll(msgAuthzRetry)
+		}
 		creq.Authorized = true
 	}
 	cstart := r.cfg.Clock.Now()

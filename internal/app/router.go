@@ -630,6 +630,8 @@ func dialAuthzProvider(cfg config.Router, d RouterDeps, names func(context.Conte
 		Help: "AuthzProvider Check calls (M5.A1)."}, func() float64 { return float64(c.Calls.Load()) }))
 	_ = d.Registry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_router_authz_provider_errors_total",
 		Help: "AuthzProvider calls that failed; past the cache, these fail closed (M5.A1)."}, func() float64 { return float64(c.Errors.Load()) }))
+	_ = d.Registry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "gitdb_router_authz_provider_exchanges_counted_total",
+		Help: "Exchanges the AuthzProvider was asked to count (CountExchange), for answers that asked for it."}, func() float64 { return float64(c.Counts.Load()) }))
 	return c, nil
 }
 

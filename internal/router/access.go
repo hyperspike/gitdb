@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync/atomic"
@@ -126,6 +127,16 @@ func (r *Router) recordRead(op *readOp, c caller, node transport.NodeID, in, out
 	a.Kind, a.Wants, a.Haves, a.Shallow, a.Filter = q.kind(), q.wants, q.haves, q.shallow, q.filter
 	a.Org, a.Repo, a.RepoPath, a.GitProtocol, a.Node = op.repo.Org, op.repo.ID, op.repo.Path, op.proto, string(node)
 	a.BytesIn, a.BytesOut, a.Duration, a.Outcome = in, out, r.cfg.Clock.Since(op.start), outcome
+	// A v0 SSH session held for its count (exchange.go) and refused, or not counted.
+	if g, _ := op.ctx.Value(gateKey{}).(*v0Gate); g != nil {
+		var rejected *exchangeRefused
+		switch err := g.result(); {
+		case errors.As(err, &rejected):
+			a.Outcome, a.Reason, a.Detail = outcomeRefused, reasonSecurity, rejected.msg
+		case err != nil:
+			a.Outcome = "unavailable"
+		}
+	}
 	r.record(a)
 }
 

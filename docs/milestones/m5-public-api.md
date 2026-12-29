@@ -353,7 +353,7 @@ This is a second way into the push path's existing steps (design §5.1), not a n
 - **Config.**
   - The router settings are `authz_provider_addr`, `authz_provider_ca_file`, `authz_provider_timeout` (default 2s) and `authz_provider_max_ttl` (default 5m, which caps every TTL).
   - Plaintext is refused except over a unix socket, so a decision can't be forged on the wire.
-  - Metrics: `gitdb_router_authz_provider_{cache_hits,calls,errors}_total`.
+  - Metrics: `gitdb_router_authz_provider_{cache_hits,calls,errors}_total` (and, since counted exchanges, `..._exchanges_counted_total`).
 - **Where it's asked.** The router asks in `role()` (`internal/router/authz.go`). Every repo-level decision goes through `role()`: git over HTTPS and SSH, and every public API call. It asks for admin, write and read in turn and takes the highest allowed.
   - A principal's `OrgLimit` (org CA certificates) and its credential or trust-policy scope still narrow the answer.
   - Anonymous callers are asked as principal 0, so public-read is the forge's call too.
@@ -375,6 +375,18 @@ This is a second way into the push path's existing steps (design §5.1), not a n
   - a silent revocation caught by the fresh re-check, then reads cut off by an invalidation;
   - with the provider stopped: cached reads, writes failing at once over git and the API, and reads failing with 503 past the capped TTL.
   - Unit tests in `internal/authzprovider` cover the cache, the TTL cap, fail-closed and Watch.
+
+*As built (counted exchanges), 2026-12-29:* for a forge whose security rules count clones, fetches and pushes as they're made (Hagane's in-line threshold rules), which cached role answers would hide.
+- **Proto.** `CheckResponse.count_exchanges` marks an allow with no ref: the router then calls `CountExchange` before each exchange that answer admits, never from a cache, for as long as it uses the answer. The answer is cached as before (the mark with it), so the role costs what it did. `CheckRequest.counts_exchanges` says the router does this, so a forge that needs the count can refuse an older router. Without the mark nothing is asked.
+- **An exchange** is what `git_access` records one row for, with the kind it records (`clone`, `fetch`, `ls-refs`, `advertise`, `push`), told before anything is served (`internal/router/exchange.go`):
+  - an advertisement: `GET info/refs` for upload-pack, or a v2 SSH session's first exchange;
+  - an HTTPS upload-pack `POST`, whose request (up to the sniffer's 1 MiB) is read before it goes to the node: each POST of a negotiation;
+  - a v2 SSH command, which is read whole already;
+  - a v0 SSH session, held at its `done` (the node sends the pack only after it), or at the flush that ends a request that wants nothing; the negotiation before it goes on line by line;
+  - a push, after its commit-time re-check, right before the commit, as `git_access` records the pushes that commit.
+- **A deny** refuses the exchange: an `ERR` packet over HTTPS (git prints "remote error"), the reason on stderr over SSH, the commands' report for a push. It's recorded as refused, reason `security_rule`. A failure, a provider without `CountExchange` included, fails it as retryable (503, "authorization is unavailable, retry"): never served uncounted.
+- **Metric:** `gitdb_router_authz_provider_exchanges_counted_total`.
+- **Test.** `TestCountExchange` (testcluster): with no answer marked, nothing is counted; marked, the exchanges counted over HTTPS, SSH v0 and v2 and pushes are the `git_access` records, kind for kind, while the role answers stay cached; refused clones and pushes don't run and are recorded refused; a provider that can't count fails them over both transports. `TestV0Gate` holds a v0 session at its end, and `internal/authzprovider`'s `TestCountExchange` covers the mark's caching and fail-closed.
 
 #### M5.A2 Tokens
 

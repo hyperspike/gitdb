@@ -202,3 +202,88 @@ func TestNamesAndSubject(t *testing.T) {
 		t.Fatalf("failed lookup: %v %+v", err, got[len(got)-1])
 	}
 }
+
+// counter is a provider that marks its allows for counting and counts exchanges.
+type counter struct {
+	checks, counts atomic.Int64
+	reports        atomic.Bool // the last Check said the router counts exchanges
+	last           atomic.Pointer[Exchange]
+	refuse         atomic.Bool
+}
+
+func (c *counter) Check(_ context.Context, r Request) (Decision, time.Duration, error) {
+	c.checks.Add(1)
+	c.reports.Store(r.CountsExchanges)
+	return Decision{Allow: true, Count: true}, time.Hour, nil
+}
+
+func (c *counter) CountExchange(_ context.Context, _ Request, x Exchange) (Decision, error) {
+	c.counts.Add(1)
+	c.last.Store(&x)
+	if c.refuse.Load() {
+		return Decision{Reason: "over the limit"}, nil
+	}
+	return Decision{Allow: true}, nil
+}
+
+func dial(t *testing.T, h Handler) *Client {
+	t.Helper()
+	lis := bufconn.Listen(1 << 20)
+	g := grpc.NewServer()
+	Register(g, h)
+	go func() { _ = g.Serve(lis) }()
+	t.Cleanup(g.Stop)
+	conn, err := grpc.NewClient("passthrough:///bufnet", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(conn, Options{Clock: clockwork.NewFakeClock(), MaxTTL: time.Minute, Timeout: time.Second})
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// CountExchange: the mark is cached with the answer and only on an allow with no ref; every
+// count reaches the provider; a provider that can't count fails closed.
+func TestCountExchange(t *testing.T) {
+	ctx := context.Background()
+	h := &counter{}
+	c := dial(t, h)
+	role := Request{Principal: 1, Org: 2, Repo: 3, Op: Read}
+	for range 3 {
+		d, err := c.Check(ctx, role)
+		if err != nil || !d.Allow || !d.Count {
+			t.Fatalf("Check = %v, %v", d, err)
+		}
+	}
+	if h.checks.Load() != 1 || !h.reports.Load() {
+		t.Fatalf("checks = %d (want 1, cached), counts_exchanges sent = %v", h.checks.Load(), h.reports.Load())
+	}
+	if d, _ := c.Check(ctx, Request{Principal: 1, Org: 2, Repo: 3, Op: Write, Ref: "refs/heads/main"}); d.Count {
+		t.Fatal("a ref's answer is marked for counting")
+	}
+	x := Exchange{Kind: "clone", Service: "upload-pack", Transport: "http", Wants: 2}
+	for range 3 {
+		if d, err := c.CountExchange(ctx, role, x); err != nil || !d.Allow {
+			t.Fatalf("CountExchange = %v, %v", d, err)
+		}
+	}
+	if h.counts.Load() != 3 || c.Counts.Load() != 3 || *h.last.Load() != x {
+		t.Fatalf("counts = %d at the provider, %d at the client (want 3, never cached); last = %+v", h.counts.Load(), c.Counts.Load(), h.last.Load())
+	}
+	h.refuse.Store(true)
+	if d, err := c.CountExchange(ctx, role, x); err != nil || d.Allow || d.Reason != "over the limit" {
+		t.Fatalf("refused CountExchange = %v, %v", d, err)
+	}
+
+	// A provider without CountExchange can't count: unavailable, not allowed.
+	plain := dial(t, HandlerFunc(func(context.Context, Request) (Decision, time.Duration, error) {
+		return Decision{Allow: true}, time.Hour, nil
+	}))
+	if d, err := plain.Check(ctx, role); err != nil || d.Count {
+		t.Fatalf("plain Check = %v, %v", d, err)
+	}
+	if _, err := plain.CountExchange(ctx, role, x); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("CountExchange without the method = %v, want ErrUnavailable", err)
+	}
+}

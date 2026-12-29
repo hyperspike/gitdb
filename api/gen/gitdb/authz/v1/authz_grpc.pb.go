@@ -22,6 +22,7 @@ const (
 	AuthzProviderService_Check_FullMethodName           = "/gitdb.authz.v1.AuthzProviderService/Check"
 	AuthzProviderService_Watch_FullMethodName           = "/gitdb.authz.v1.AuthzProviderService/Watch"
 	AuthzProviderService_LFSAuthenticate_FullMethodName = "/gitdb.authz.v1.AuthzProviderService/LFSAuthenticate"
+	AuthzProviderService_CountExchange_FullMethodName   = "/gitdb.authz.v1.AuthzProviderService/CountExchange"
 )
 
 // AuthzProviderServiceClient is the client API for AuthzProviderService service.
@@ -50,6 +51,15 @@ type AuthzProviderServiceClient interface {
 	// refuses with PERMISSION_DENIED. With UNIMPLEMENTED (a forge without LFS) the client is told
 	// there is no such command, and guesses an HTTPS address instead.
 	LFSAuthenticate(ctx context.Context, in *LFSAuthenticateRequest, opts ...grpc.CallOption) (*LFSAuthenticateResponse, error)
+	// CountExchange is asked, never cached, before each git exchange that an answer marked
+	// count_exchanges admits: so a forge whose rules count clones, fetches and pushes as they're
+	// made (a threshold per principal, say) sees every one, though the role answers that let the
+	// caller in are cached. An exchange is what git_access records one row for: each upload-pack
+	// request (an advertisement, an ls-refs, a clone or a fetch; over HTTPS each POST of a
+	// negotiation, over SSH each v2 command, or a v0 session as a whole), and a push as it
+	// commits. A deny refuses the exchange, recorded as refused; an error fails it as retryable,
+	// never open.
+	CountExchange(ctx context.Context, in *CountExchangeRequest, opts ...grpc.CallOption) (*CountExchangeResponse, error)
 }
 
 type authzProviderServiceClient struct {
@@ -99,6 +109,16 @@ func (c *authzProviderServiceClient) LFSAuthenticate(ctx context.Context, in *LF
 	return out, nil
 }
 
+func (c *authzProviderServiceClient) CountExchange(ctx context.Context, in *CountExchangeRequest, opts ...grpc.CallOption) (*CountExchangeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CountExchangeResponse)
+	err := c.cc.Invoke(ctx, AuthzProviderService_CountExchange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AuthzProviderServiceServer is the server API for AuthzProviderService service.
 // All implementations must embed UnimplementedAuthzProviderServiceServer
 // for forward compatibility.
@@ -125,6 +145,15 @@ type AuthzProviderServiceServer interface {
 	// refuses with PERMISSION_DENIED. With UNIMPLEMENTED (a forge without LFS) the client is told
 	// there is no such command, and guesses an HTTPS address instead.
 	LFSAuthenticate(context.Context, *LFSAuthenticateRequest) (*LFSAuthenticateResponse, error)
+	// CountExchange is asked, never cached, before each git exchange that an answer marked
+	// count_exchanges admits: so a forge whose rules count clones, fetches and pushes as they're
+	// made (a threshold per principal, say) sees every one, though the role answers that let the
+	// caller in are cached. An exchange is what git_access records one row for: each upload-pack
+	// request (an advertisement, an ls-refs, a clone or a fetch; over HTTPS each POST of a
+	// negotiation, over SSH each v2 command, or a v0 session as a whole), and a push as it
+	// commits. A deny refuses the exchange, recorded as refused; an error fails it as retryable,
+	// never open.
+	CountExchange(context.Context, *CountExchangeRequest) (*CountExchangeResponse, error)
 	mustEmbedUnimplementedAuthzProviderServiceServer()
 }
 
@@ -143,6 +172,9 @@ func (UnimplementedAuthzProviderServiceServer) Watch(*WatchRequest, grpc.ServerS
 }
 func (UnimplementedAuthzProviderServiceServer) LFSAuthenticate(context.Context, *LFSAuthenticateRequest) (*LFSAuthenticateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LFSAuthenticate not implemented")
+}
+func (UnimplementedAuthzProviderServiceServer) CountExchange(context.Context, *CountExchangeRequest) (*CountExchangeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CountExchange not implemented")
 }
 func (UnimplementedAuthzProviderServiceServer) mustEmbedUnimplementedAuthzProviderServiceServer() {}
 func (UnimplementedAuthzProviderServiceServer) testEmbeddedByValue()                              {}
@@ -212,6 +244,24 @@ func _AuthzProviderService_LFSAuthenticate_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthzProviderService_CountExchange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CountExchangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthzProviderServiceServer).CountExchange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthzProviderService_CountExchange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthzProviderServiceServer).CountExchange(ctx, req.(*CountExchangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthzProviderService_ServiceDesc is the grpc.ServiceDesc for AuthzProviderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -226,6 +276,10 @@ var AuthzProviderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LFSAuthenticate",
 			Handler:    _AuthzProviderService_LFSAuthenticate_Handler,
+		},
+		{
+			MethodName: "CountExchange",
+			Handler:    _AuthzProviderService_CountExchange_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

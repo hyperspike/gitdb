@@ -127,9 +127,12 @@ type CheckRequest struct {
 	// client_ip is the caller's address as the router saw it (over HTTPS, behind
 	// trusted_proxies, the one X-Forwarded-For gives), for a forge's IP allowlist; empty when
 	// unknown. Answers are cached per address.
-	ClientIp      string `protobuf:"bytes,13,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ClientIp string `protobuf:"bytes,13,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
+	// counts_exchanges says the router asks CountExchange before each exchange an answer marked
+	// count_exchanges admits. A provider that needs the count can refuse a router that doesn't.
+	CountsExchanges bool `protobuf:"varint,14,opt,name=counts_exchanges,json=countsExchanges,proto3" json:"counts_exchanges,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CheckRequest) Reset() {
@@ -253,6 +256,13 @@ func (x *CheckRequest) GetClientIp() string {
 	return ""
 }
 
+func (x *CheckRequest) GetCountsExchanges() bool {
+	if x != nil {
+		return x.CountsExchanges
+	}
+	return false
+}
+
 type CheckResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Allow bool                   `protobuf:"varint,1,opt,name=allow,proto3" json:"allow,omitempty"`
@@ -260,9 +270,12 @@ type CheckResponse struct {
 	// router caps it (authz_provider_max_ttl).
 	Ttl *durationpb.Duration `protobuf:"bytes,2,opt,name=ttl,proto3" json:"ttl,omitempty"`
 	// reason is shown to the caller on a deny.
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// count_exchanges, on an allow with no ref, asks the router to call CountExchange before each
+	// exchange this answer admits, for as long as it uses the answer. It is cached with the answer.
+	CountExchanges bool `protobuf:"varint,4,opt,name=count_exchanges,json=countExchanges,proto3" json:"count_exchanges,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CheckResponse) Reset() {
@@ -316,6 +329,191 @@ func (x *CheckResponse) GetReason() string {
 	return ""
 }
 
+func (x *CheckResponse) GetCountExchanges() bool {
+	if x != nil {
+		return x.CountExchanges
+	}
+	return false
+}
+
+// CountExchangeRequest is one exchange, as git_access will record it, less what is known only
+// after it (bytes, duration, outcome).
+type CountExchangeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// check is who asks and where, as for the role: op OP_READ for upload-pack, OP_WRITE for a
+	// push, and no ref.
+	Check *CheckRequest `protobuf:"bytes,1,opt,name=check,proto3" json:"check,omitempty"`
+	// kind: clone, fetch, ls-refs or advertise for upload-pack; push for receive-pack.
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// service: upload-pack or receive-pack.
+	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
+	// transport: http or ssh.
+	Transport string `protobuf:"bytes,4,opt,name=transport,proto3" json:"transport,omitempty"`
+	// wants, haves, shallow and filter are what an upload-pack request asked for.
+	Wants   int32 `protobuf:"varint,5,opt,name=wants,proto3" json:"wants,omitempty"`
+	Haves   int32 `protobuf:"varint,6,opt,name=haves,proto3" json:"haves,omitempty"`
+	Shallow bool  `protobuf:"varint,7,opt,name=shallow,proto3" json:"shallow,omitempty"`
+	Filter  bool  `protobuf:"varint,8,opt,name=filter,proto3" json:"filter,omitempty"`
+	// git_protocol is the Git-Protocol header or GIT_PROTOCOL; user_agent the client's.
+	GitProtocol   string `protobuf:"bytes,9,opt,name=git_protocol,json=gitProtocol,proto3" json:"git_protocol,omitempty"`
+	UserAgent     string `protobuf:"bytes,10,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CountExchangeRequest) Reset() {
+	*x = CountExchangeRequest{}
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CountExchangeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CountExchangeRequest) ProtoMessage() {}
+
+func (x *CountExchangeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CountExchangeRequest.ProtoReflect.Descriptor instead.
+func (*CountExchangeRequest) Descriptor() ([]byte, []int) {
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *CountExchangeRequest) GetCheck() *CheckRequest {
+	if x != nil {
+		return x.Check
+	}
+	return nil
+}
+
+func (x *CountExchangeRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *CountExchangeRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *CountExchangeRequest) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
+}
+
+func (x *CountExchangeRequest) GetWants() int32 {
+	if x != nil {
+		return x.Wants
+	}
+	return 0
+}
+
+func (x *CountExchangeRequest) GetHaves() int32 {
+	if x != nil {
+		return x.Haves
+	}
+	return 0
+}
+
+func (x *CountExchangeRequest) GetShallow() bool {
+	if x != nil {
+		return x.Shallow
+	}
+	return false
+}
+
+func (x *CountExchangeRequest) GetFilter() bool {
+	if x != nil {
+		return x.Filter
+	}
+	return false
+}
+
+func (x *CountExchangeRequest) GetGitProtocol() string {
+	if x != nil {
+		return x.GitProtocol
+	}
+	return ""
+}
+
+func (x *CountExchangeRequest) GetUserAgent() string {
+	if x != nil {
+		return x.UserAgent
+	}
+	return ""
+}
+
+type CountExchangeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Allow bool                   `protobuf:"varint,1,opt,name=allow,proto3" json:"allow,omitempty"`
+	// reason is shown to the caller on a deny.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CountExchangeResponse) Reset() {
+	*x = CountExchangeResponse{}
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CountExchangeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CountExchangeResponse) ProtoMessage() {}
+
+func (x *CountExchangeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CountExchangeResponse.ProtoReflect.Descriptor instead.
+func (*CountExchangeResponse) Descriptor() ([]byte, []int) {
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *CountExchangeResponse) GetAllow() bool {
+	if x != nil {
+		return x.Allow
+	}
+	return false
+}
+
+func (x *CountExchangeResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type LFSAuthenticateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// check is who asks, as Check is told: OP_READ to download, OP_WRITE to upload.
@@ -326,7 +524,7 @@ type LFSAuthenticateRequest struct {
 
 func (x *LFSAuthenticateRequest) Reset() {
 	*x = LFSAuthenticateRequest{}
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[2]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -338,7 +536,7 @@ func (x *LFSAuthenticateRequest) String() string {
 func (*LFSAuthenticateRequest) ProtoMessage() {}
 
 func (x *LFSAuthenticateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[2]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -351,7 +549,7 @@ func (x *LFSAuthenticateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LFSAuthenticateRequest.ProtoReflect.Descriptor instead.
 func (*LFSAuthenticateRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{2}
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *LFSAuthenticateRequest) GetCheck() *CheckRequest {
@@ -375,7 +573,7 @@ type LFSAuthenticateResponse struct {
 
 func (x *LFSAuthenticateResponse) Reset() {
 	*x = LFSAuthenticateResponse{}
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[3]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +585,7 @@ func (x *LFSAuthenticateResponse) String() string {
 func (*LFSAuthenticateResponse) ProtoMessage() {}
 
 func (x *LFSAuthenticateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[3]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +598,7 @@ func (x *LFSAuthenticateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LFSAuthenticateResponse.ProtoReflect.Descriptor instead.
 func (*LFSAuthenticateResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{3}
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *LFSAuthenticateResponse) GetHref() string {
@@ -432,7 +630,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[4]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -444,7 +642,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[4]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -457,7 +655,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{4}
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{6}
 }
 
 type WatchResponse struct {
@@ -469,7 +667,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[5]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -481,7 +679,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[5]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -494,7 +692,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{5}
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *WatchResponse) GetInvalidation() *Invalidation {
@@ -518,7 +716,7 @@ type Invalidation struct {
 
 func (x *Invalidation) Reset() {
 	*x = Invalidation{}
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[6]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -530,7 +728,7 @@ func (x *Invalidation) String() string {
 func (*Invalidation) ProtoMessage() {}
 
 func (x *Invalidation) ProtoReflect() protoreflect.Message {
-	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[6]
+	mi := &file_gitdb_authz_v1_authz_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -543,7 +741,7 @@ func (x *Invalidation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invalidation.ProtoReflect.Descriptor instead.
 func (*Invalidation) Descriptor() ([]byte, []int) {
-	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{6}
+	return file_gitdb_authz_v1_authz_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Invalidation) GetAll() bool {
@@ -578,7 +776,7 @@ var File_gitdb_authz_v1_authz_proto protoreflect.FileDescriptor
 
 const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\n" +
-	"\x1agitdb/authz/v1/authz.proto\x12\x0egitdb.authz.v1\x1a\x1egoogle/protobuf/duration.proto\"\xe2\x03\n" +
+	"\x1agitdb/authz/v1/authz.proto\x12\x0egitdb.authz.v1\x1a\x1egoogle/protobuf/duration.proto\"\x8d\x04\n" +
 	"\fCheckRequest\x12!\n" +
 	"\fprincipal_id\x18\x01 \x01(\x03R\vprincipalId\x12#\n" +
 	"\rcredential_id\x18\x02 \x01(\x03R\fcredentialId\x12\x1f\n" +
@@ -594,11 +792,29 @@ const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	" \x01(\tR\rprincipalName\x12\x18\n" +
 	"\asubject\x18\v \x01(\tR\asubject\x129\n" +
 	"\x19acting_for_principal_name\x18\f \x01(\tR\x16actingForPrincipalName\x12\x1b\n" +
-	"\tclient_ip\x18\r \x01(\tR\bclientIp\"j\n" +
+	"\tclient_ip\x18\r \x01(\tR\bclientIp\x12)\n" +
+	"\x10counts_exchanges\x18\x0e \x01(\bR\x0fcountsExchanges\"\x93\x01\n" +
 	"\rCheckResponse\x12\x14\n" +
 	"\x05allow\x18\x01 \x01(\bR\x05allow\x12+\n" +
 	"\x03ttl\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"L\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12'\n" +
+	"\x0fcount_exchanges\x18\x04 \x01(\bR\x0ecountExchanges\"\xb6\x02\n" +
+	"\x14CountExchangeRequest\x122\n" +
+	"\x05check\x18\x01 \x01(\v2\x1c.gitdb.authz.v1.CheckRequestR\x05check\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x18\n" +
+	"\aservice\x18\x03 \x01(\tR\aservice\x12\x1c\n" +
+	"\ttransport\x18\x04 \x01(\tR\ttransport\x12\x14\n" +
+	"\x05wants\x18\x05 \x01(\x05R\x05wants\x12\x14\n" +
+	"\x05haves\x18\x06 \x01(\x05R\x05haves\x12\x18\n" +
+	"\ashallow\x18\a \x01(\bR\ashallow\x12\x16\n" +
+	"\x06filter\x18\b \x01(\bR\x06filter\x12!\n" +
+	"\fgit_protocol\x18\t \x01(\tR\vgitProtocol\x12\x1d\n" +
+	"\n" +
+	"user_agent\x18\n" +
+	" \x01(\tR\tuserAgent\"E\n" +
+	"\x15CountExchangeResponse\x12\x14\n" +
+	"\x05allow\x18\x01 \x01(\bR\x05allow\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"L\n" +
 	"\x16LFSAuthenticateRequest\x122\n" +
 	"\x05check\x18\x01 \x01(\v2\x1c.gitdb.authz.v1.CheckRequestR\x05check\"\xef\x01\n" +
 	"\x17LFSAuthenticateResponse\x12\x12\n" +
@@ -624,11 +840,12 @@ const file_gitdb_authz_v1_authz_proto_rawDesc = "" +
 	"\rOP_FORCE_PUSH\x10\x03\x12\x11\n" +
 	"\rOP_DELETE_REF\x10\x04\x12\f\n" +
 	"\bOP_ADMIN\x10\x05\x12\r\n" +
-	"\tOP_IMPORT\x10\x062\x88\x02\n" +
+	"\tOP_IMPORT\x10\x062\xe6\x02\n" +
 	"\x14AuthzProviderService\x12D\n" +
 	"\x05Check\x12\x1c.gitdb.authz.v1.CheckRequest\x1a\x1d.gitdb.authz.v1.CheckResponse\x12F\n" +
 	"\x05Watch\x12\x1c.gitdb.authz.v1.WatchRequest\x1a\x1d.gitdb.authz.v1.WatchResponse0\x01\x12b\n" +
-	"\x0fLFSAuthenticate\x12&.gitdb.authz.v1.LFSAuthenticateRequest\x1a'.gitdb.authz.v1.LFSAuthenticateResponseB\xb6\x01\n" +
+	"\x0fLFSAuthenticate\x12&.gitdb.authz.v1.LFSAuthenticateRequest\x1a'.gitdb.authz.v1.LFSAuthenticateResponse\x12\\\n" +
+	"\rCountExchange\x12$.gitdb.authz.v1.CountExchangeRequest\x1a%.gitdb.authz.v1.CountExchangeResponseB\xb6\x01\n" +
 	"\x12com.gitdb.authz.v1B\n" +
 	"AuthzProtoP\x01Z:github.com/hyperspike/gitdb/api/gen/gitdb/authz/v1;authzv1\xa2\x02\x03GAX\xaa\x02\x0eGitdb.Authz.V1\xca\x02\x0eGitdb\\Authz\\V1\xe2\x02\x1aGitdb\\Authz\\V1\\GPBMetadata\xea\x02\x10Gitdb::Authz::V1b\x06proto3"
 
@@ -645,37 +862,42 @@ func file_gitdb_authz_v1_authz_proto_rawDescGZIP() []byte {
 }
 
 var file_gitdb_authz_v1_authz_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gitdb_authz_v1_authz_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_gitdb_authz_v1_authz_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_gitdb_authz_v1_authz_proto_goTypes = []any{
 	(Op)(0),                         // 0: gitdb.authz.v1.Op
 	(*CheckRequest)(nil),            // 1: gitdb.authz.v1.CheckRequest
 	(*CheckResponse)(nil),           // 2: gitdb.authz.v1.CheckResponse
-	(*LFSAuthenticateRequest)(nil),  // 3: gitdb.authz.v1.LFSAuthenticateRequest
-	(*LFSAuthenticateResponse)(nil), // 4: gitdb.authz.v1.LFSAuthenticateResponse
-	(*WatchRequest)(nil),            // 5: gitdb.authz.v1.WatchRequest
-	(*WatchResponse)(nil),           // 6: gitdb.authz.v1.WatchResponse
-	(*Invalidation)(nil),            // 7: gitdb.authz.v1.Invalidation
-	nil,                             // 8: gitdb.authz.v1.LFSAuthenticateResponse.HeaderEntry
-	(*durationpb.Duration)(nil),     // 9: google.protobuf.Duration
+	(*CountExchangeRequest)(nil),    // 3: gitdb.authz.v1.CountExchangeRequest
+	(*CountExchangeResponse)(nil),   // 4: gitdb.authz.v1.CountExchangeResponse
+	(*LFSAuthenticateRequest)(nil),  // 5: gitdb.authz.v1.LFSAuthenticateRequest
+	(*LFSAuthenticateResponse)(nil), // 6: gitdb.authz.v1.LFSAuthenticateResponse
+	(*WatchRequest)(nil),            // 7: gitdb.authz.v1.WatchRequest
+	(*WatchResponse)(nil),           // 8: gitdb.authz.v1.WatchResponse
+	(*Invalidation)(nil),            // 9: gitdb.authz.v1.Invalidation
+	nil,                             // 10: gitdb.authz.v1.LFSAuthenticateResponse.HeaderEntry
+	(*durationpb.Duration)(nil),     // 11: google.protobuf.Duration
 }
 var file_gitdb_authz_v1_authz_proto_depIdxs = []int32{
-	0, // 0: gitdb.authz.v1.CheckRequest.op:type_name -> gitdb.authz.v1.Op
-	9, // 1: gitdb.authz.v1.CheckResponse.ttl:type_name -> google.protobuf.Duration
-	1, // 2: gitdb.authz.v1.LFSAuthenticateRequest.check:type_name -> gitdb.authz.v1.CheckRequest
-	8, // 3: gitdb.authz.v1.LFSAuthenticateResponse.header:type_name -> gitdb.authz.v1.LFSAuthenticateResponse.HeaderEntry
-	9, // 4: gitdb.authz.v1.LFSAuthenticateResponse.expires_in:type_name -> google.protobuf.Duration
-	7, // 5: gitdb.authz.v1.WatchResponse.invalidation:type_name -> gitdb.authz.v1.Invalidation
-	1, // 6: gitdb.authz.v1.AuthzProviderService.Check:input_type -> gitdb.authz.v1.CheckRequest
-	5, // 7: gitdb.authz.v1.AuthzProviderService.Watch:input_type -> gitdb.authz.v1.WatchRequest
-	3, // 8: gitdb.authz.v1.AuthzProviderService.LFSAuthenticate:input_type -> gitdb.authz.v1.LFSAuthenticateRequest
-	2, // 9: gitdb.authz.v1.AuthzProviderService.Check:output_type -> gitdb.authz.v1.CheckResponse
-	6, // 10: gitdb.authz.v1.AuthzProviderService.Watch:output_type -> gitdb.authz.v1.WatchResponse
-	4, // 11: gitdb.authz.v1.AuthzProviderService.LFSAuthenticate:output_type -> gitdb.authz.v1.LFSAuthenticateResponse
-	9, // [9:12] is the sub-list for method output_type
-	6, // [6:9] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	0,  // 0: gitdb.authz.v1.CheckRequest.op:type_name -> gitdb.authz.v1.Op
+	11, // 1: gitdb.authz.v1.CheckResponse.ttl:type_name -> google.protobuf.Duration
+	1,  // 2: gitdb.authz.v1.CountExchangeRequest.check:type_name -> gitdb.authz.v1.CheckRequest
+	1,  // 3: gitdb.authz.v1.LFSAuthenticateRequest.check:type_name -> gitdb.authz.v1.CheckRequest
+	10, // 4: gitdb.authz.v1.LFSAuthenticateResponse.header:type_name -> gitdb.authz.v1.LFSAuthenticateResponse.HeaderEntry
+	11, // 5: gitdb.authz.v1.LFSAuthenticateResponse.expires_in:type_name -> google.protobuf.Duration
+	9,  // 6: gitdb.authz.v1.WatchResponse.invalidation:type_name -> gitdb.authz.v1.Invalidation
+	1,  // 7: gitdb.authz.v1.AuthzProviderService.Check:input_type -> gitdb.authz.v1.CheckRequest
+	7,  // 8: gitdb.authz.v1.AuthzProviderService.Watch:input_type -> gitdb.authz.v1.WatchRequest
+	5,  // 9: gitdb.authz.v1.AuthzProviderService.LFSAuthenticate:input_type -> gitdb.authz.v1.LFSAuthenticateRequest
+	3,  // 10: gitdb.authz.v1.AuthzProviderService.CountExchange:input_type -> gitdb.authz.v1.CountExchangeRequest
+	2,  // 11: gitdb.authz.v1.AuthzProviderService.Check:output_type -> gitdb.authz.v1.CheckResponse
+	8,  // 12: gitdb.authz.v1.AuthzProviderService.Watch:output_type -> gitdb.authz.v1.WatchResponse
+	6,  // 13: gitdb.authz.v1.AuthzProviderService.LFSAuthenticate:output_type -> gitdb.authz.v1.LFSAuthenticateResponse
+	4,  // 14: gitdb.authz.v1.AuthzProviderService.CountExchange:output_type -> gitdb.authz.v1.CountExchangeResponse
+	11, // [11:15] is the sub-list for method output_type
+	7,  // [7:11] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_gitdb_authz_v1_authz_proto_init() }
@@ -689,7 +911,7 @@ func file_gitdb_authz_v1_authz_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gitdb_authz_v1_authz_proto_rawDesc), len(file_gitdb_authz_v1_authz_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

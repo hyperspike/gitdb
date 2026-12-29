@@ -21,6 +21,8 @@ type AuthzProvider interface {
 	Fresh(ctx context.Context, r authzprovider.Request) (authzprovider.Decision, error)
 	// LFSAuthenticate is the caller's access to the repo's Git LFS files at the forge.
 	LFSAuthenticate(ctx context.Context, r authzprovider.Request) (authzprovider.LFSAuth, error)
+	// CountExchange counts one exchange a Decision.Count answer admits (exchange.go).
+	CountExchange(ctx context.Context, r authzprovider.Request, x authzprovider.Exchange) (authzprovider.Decision, error)
 }
 
 // ErrAuthzUnavailable means the provider couldn't answer and nothing cached could. Callers report
@@ -40,17 +42,24 @@ func providerRequest(ctx context.Context, repo Repo, p *auth.Principal, op authz
 // role is p's effective role on repo: from gitdb's grants, or with a provider, the highest of
 // admin, write and read it allows.
 func (r *Router) role(ctx context.Context, repo Repo, p *auth.Principal) (auth.Role, error) {
+	role, _, err := r.roleCounted(ctx, repo, p)
+	return role, err
+}
+
+// roleCounted is role, and whether the provider's answer asked for the caller's exchanges to
+// be counted (exchange.go).
+func (r *Router) roleCounted(ctx context.Context, repo Repo, p *auth.Principal) (_ auth.Role, count bool, _ error) {
 	if r.cfg.Provider == nil {
 		role, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, p)
 		if err != nil || p == nil || p.ActingFor == 0 {
-			return role, err
+			return role, false, err
 		}
 		// Acting for a user (M5.A3): the lesser of the service's role and the user's.
 		user, err := r.cfg.Authz.Role(ctx, repo.Org, int64(repo.ID), repo.PublicRead, &auth.Principal{ID: p.ActingFor, Kind: "user", Method: p.Method})
-		return min(role, user), err
+		return min(role, user), false, err
 	}
 	if p != nil && p.OrgLimit != 0 && p.OrgLimit != repo.Org {
-		return auth.NoAccess, nil // an org CA's certificate is for that org only (design §11.5)
+		return auth.NoAccess, false, nil // an org CA's certificate is for that org only (design §11.5)
 	}
 	for _, x := range []struct {
 		op   authzprovider.Op
@@ -58,13 +67,13 @@ func (r *Router) role(ctx context.Context, repo Repo, p *auth.Principal) (auth.R
 	}{{authzprovider.Admin, auth.Admin}, {authzprovider.Write, auth.Write}, {authzprovider.Read, auth.Read}} {
 		d, err := r.cfg.Provider.Check(ctx, providerRequest(ctx, repo, p, x.op, ""))
 		if err != nil {
-			return auth.NoAccess, errors.Join(ErrAuthzUnavailable, err)
+			return auth.NoAccess, false, errors.Join(ErrAuthzUnavailable, err)
 		}
 		if d.Allow {
-			return p.CapScope(int64(repo.ID), x.role), nil
+			return p.CapScope(int64(repo.ID), x.role), d.Count, nil
 		}
 	}
-	return auth.NoAccess, nil
+	return auth.NoAccess, false, nil
 }
 
 // providerAdmit is admitRefs with a provider (M5.A1): each command needs write on its ref,

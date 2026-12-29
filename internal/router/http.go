@@ -128,7 +128,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ctx = withCaller(telemetry.WithRepoID(ctx, int64(repo.ID)), viaHTTP, p)
-	role, err := r.role(ctx, repo, p)
+	role, count, err := r.roleCounted(ctx, repo, p)
 	if errors.Is(err, ErrAuthzUnavailable) {
 		r.cfg.Log.WarnContext(ctx, "authorize", "err", err)
 		w.Header().Set("Retry-After", "1")
@@ -163,6 +163,34 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	ctx = withCounting(ctx, count, repo, p, viaHTTP, gitProtocol)
+	// countFailed answers an exchange the provider refused or couldn't count. A refusal is an
+	// ERR packet, which git shows ("remote error: ..."), as it shows no body with a 403.
+	countFailed := func(err error) {
+		var refused *exchangeRefused
+		if errors.As(err, &refused) {
+			pw := pktline.NewWriter(w)
+			if endpoint == "info/refs" {
+				w.Header().Set("Content-Type", "application/x-"+service+"-advertisement")
+				_ = pw.Line("# service=%s", service)
+				_ = pw.Flush()
+			} else {
+				w.Header().Set("Content-Type", "application/x-"+service+"-result")
+			}
+			_ = pw.Line("ERR %s", refused.msg)
+			return
+		}
+		r.cfg.Log.WarnContext(ctx, "count an exchange", "err", err)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "authorization is unavailable; retry", http.StatusServiceUnavailable)
+	}
+	if endpoint == "info/refs" && service == "git-upload-pack" {
+		if err := r.countExchange(ctx, svcUploadPack, kindAdvertise, sniffed{}, true); err != nil {
+			countFailed(err)
+			return
+		}
+	}
+
 	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
 	if endpoint == "info/refs" {
 		w.Header().Set("Content-Type", "application/x-"+service+"-advertisement")
@@ -193,6 +221,18 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		defer func() { _ = gz.Close() }()
 		body = gz
+	}
+	if service == "git-upload-pack" && counted(ctx) {
+		q, all, err := readRequest(body)
+		if err != nil {
+			http.Error(w, "bad request body", http.StatusBadRequest)
+			return
+		}
+		if err := r.countExchange(ctx, svcUploadPack, q.kind(), q, true); err != nil {
+			countFailed(err)
+			return
+		}
+		body = all
 	}
 	w.Header().Set("Content-Type", "application/x-"+service+"-result")
 	if service == "git-upload-pack" {
