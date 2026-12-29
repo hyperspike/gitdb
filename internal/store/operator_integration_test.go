@@ -94,6 +94,24 @@ func TestOperatorStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// gitdb-admin node login makes one too, with a pool of its own, and lets a disabled one
+	// log in again; the id's hyphens are quoted.
+	for i, want := range []bool{true, false} {
+		created, err := store.EnsureNodeLoginDSN(ctx(t), db.DSN("gitdb_operator"), "hg-pod-0")
+		if err != nil || created != want {
+			t.Fatalf("try %d: created %v (%v), want %v", i, created, err, want)
+		}
+	}
+	if err := op.DisableNodeLogin(ctx(t), "hg-pod-0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureNodeLoginDSN(ctx(t), db.DSN("gitdb_operator"), "hg-pod-0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Super.QueryRow(ctx(t), `SELECT rolcanlogin AND pg_has_role(oid, 'gitdb_node', 'USAGE') FROM pg_roles WHERE rolname = 'node_hg-pod-0'`).Scan(&login); err != nil || !login {
+		t.Fatalf("node_hg-pod-0 doesn't log in as a node (%v)", err)
+	}
+
 	// What it may not do.
 	conn := db.Conn(t, "gitdb_operator")
 	for _, q := range []string{

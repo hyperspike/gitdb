@@ -43,6 +43,9 @@ commands:
   node undrain <id>  make a draining node active again
   node dead <id>     mark a node dead now, so its replicas are replaced without waiting for
                      dead_after; a dead node can't be brought back
+  node login <id>    make the node's PostgreSQL login (node_<id>, in gitdb_node, no password:
+                     it presents a client certificate), or let it log in again, as
+                     gitdb_operator; for nodes gitdb-operator doesn't run. Safe to run again.
   restore <org/repo|id>  restore a repo from its backups, as a forward push (run as
                      gitdb_reconciler; the reconciler does the work and needs kek_store and
                      object_store). Shows the plan, then waits for the result.
@@ -278,19 +281,31 @@ func remoteNodes(ctx context.Context, dsn string, pool *pgxpool.Pool) (invariant
 	}, nil
 }
 
-// nodeCmd is `gitdb-admin node drain|undrain|dead <id>` (M2.L1).
+// nodeCmd is `gitdb-admin node drain|undrain|dead|login <id>` (M2.L1).
 func nodeCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 {
 		return flag.ErrHelp
 	}
 	action, id := args[0], args[1]
 	fs := flag.NewFlagSet("node", flag.ContinueOnError)
-	dsn := fs.String("dsn", os.Getenv("GITDB_ADMIN_DSN"), "PostgreSQL DSN of the migrator role")
+	dsn := fs.String("dsn", os.Getenv("GITDB_ADMIN_DSN"), "PostgreSQL DSN: the migrator, or gitdb_operator")
 	if err := fs.Parse(args[2:]); err != nil {
 		return err
 	}
 	if *dsn == "" {
 		return errors.New("--dsn or GITDB_ADMIN_DSN is required")
+	}
+	if action == "login" {
+		created, err := store.EnsureNodeLoginDSN(ctx, *dsn, id)
+		if err != nil {
+			return err
+		}
+		what := "logs in"
+		if created {
+			what = "created"
+		}
+		_, err = fmt.Fprintf(out, "node %s: login %s %s\n", id, store.NodeLogin(id), what)
+		return err
 	}
 	prev, err := store.SetNodeState(ctx, *dsn, id, action)
 	if err != nil {

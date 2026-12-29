@@ -114,6 +114,18 @@ func (s OperatorStore) EnsureNodeLogin(ctx context.Context, id string) (bool, er
 	return err == nil, err
 }
 
+// EnsureNodeLoginDSN is EnsureNodeLogin on a pool of its own, for `gitdb-admin node login`:
+// a deployer that runs a node without gitdb-operator (forge-operator's one-pod Hagane) makes
+// the node's login as gitdb_operator, as gitdb-operator would.
+func EnsureNodeLoginDSN(ctx context.Context, dsn, id string) (bool, error) {
+	pool, err := Open(ctx, dsn)
+	if err != nil {
+		return false, err
+	}
+	defer pool.Close()
+	return OperatorStore{Pool: pool}.EnsureNodeLogin(ctx, id)
+}
+
 // DisableNodeLogin stops a retired node's login from connecting. The role stays: rows name
 // node ids, not roles, but the audit trail is clearer with the login kept.
 func (s OperatorStore) DisableNodeLogin(ctx context.Context, id string) error {
