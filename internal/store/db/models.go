@@ -281,6 +281,7 @@ type Repo struct {
 	PurgeNow           bool
 	PurgeStartedAt     pgtype.Timestamptz
 	WikiOf             *int64
+	Incarnation        pgtype.UUID
 }
 
 type RepoRedirect struct {

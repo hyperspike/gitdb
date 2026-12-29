@@ -260,7 +260,10 @@ func RunNode(ctx context.Context, cfg config.Node, d NodeDeps) error {
 				func() float64 { a, _ := n.Load(); return float64(a) }),
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_replicas_missing",
 				Help: "Replicas PostgreSQL says this node holds that its last check found missing from disk (stamped lost)."},
-				func() float64 { return float64(n.MissingReplicas()) }))
+				func() float64 { return float64(n.MissingReplicas()) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "gitdb_node_quarantined_repos",
+				Help: "Repo directories in quarantine/repos: found on disk but made for another repo (another database, or an id reused after PITR), so never served. Alert on any."},
+				func() float64 { return float64(n.Quarantined()) }))
 	}
 	srv := tgrpc.NewServer(d.Handler, opts)
 

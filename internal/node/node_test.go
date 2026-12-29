@@ -28,7 +28,13 @@ type fakeStore struct {
 	held    []transport.RepoID // HeldReplicas
 	lost    []transport.RepoID // the last SetReplicasLost
 	bytes   map[transport.RepoID]int64
+	// incarnation is repos.incarnation; "" is fakeIncarnation.
+	incarnation string
+	// orphan is a repo with no replica row for this node: Applied finds none.
+	orphan bool
 }
+
+const fakeIncarnation = "00000000-0000-4000-8000-000000000001"
 
 func (s *fakeStore) RefLog(_ context.Context, _ transport.RepoID, g transport.Generation) ([]reflog.Update, error) {
 	s.mu.Lock()
@@ -40,9 +46,12 @@ func (s *fakeStore) RefLog(_ context.Context, _ transport.RepoID, g transport.Ge
 	return u, nil
 }
 
-func (s *fakeStore) Applied(context.Context, transport.RepoID) (transport.Generation, error) {
+func (s *fakeStore) Applied(_ context.Context, repo transport.RepoID) (transport.Generation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.orphan {
+		return 0, fmt.Errorf("%w: no replica row for repo %d", transport.ErrRepoNotFound, repo)
+	}
 	return s.applied, nil
 }
 
@@ -92,7 +101,10 @@ func (s *fakeStore) PruneGuard(context.Context, transport.RepoID) (applied, gene
 func (s *fakeStore) Snapshot(context.Context, transport.RepoID) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap := Snapshot{ObjectFormat: "sha1", Refs: map[string]string{}}
+	snap := Snapshot{ObjectFormat: "sha1", Refs: map[string]string{}, Incarnation: s.incarnation}
+	if snap.Incarnation == "" {
+		snap.Incarnation = fakeIncarnation
+	}
 	for g := transport.Generation(1); ; g++ {
 		ups, ok := s.log[g]
 		if !ok {
@@ -174,7 +186,7 @@ func setup(t *testing.T) (*Node, *fakeStore, *client) {
 		t.Skipf("no usable git: %v", err)
 	}
 	st := &fakeStore{log: map[transport.Generation][]reflog.Update{}}
-	n, err := New(Config{ID: "n1", DataDir: t.TempDir(), Git: git, Store: st, MaxInputSize: 1 << 30})
+	n, err := New(Config{ID: "n1", DataDir: t.TempDir(), Git: git, Store: st, MaxInputSize: 1 << 30, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

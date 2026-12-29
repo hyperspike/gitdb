@@ -30,6 +30,10 @@ tests:
         values: 0 0 1 1
       - series: gitdb_node_heartbeat_age_seconds{instance="rc1", node_id="n2"}
         values: 5 60 120 180
+      - series: gitdb_node_quarantined_repos{instance="n1"}
+        values: 0 0 2 2
+      - series: gitdb_node_quarantined_repos{instance="n2"}
+        values: 0x4
       - series: gitdb_reconciler_leader{instance="rc1"}
         values: 1x10
       - series: gitdb_reconciler_leader{instance="rc2"}
@@ -57,6 +61,17 @@ tests:
               summary: 1 repos have no replica left on disk
               description: Pushes and reads of them fail. Restore them from backups with gitdb-admin restore --rebuild.
               runbook: docs/ops/runbooks.md#gitdbreporeplicaslost
+      - eval_time: 1m
+        alertname: GitDBRepoQuarantined
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: GitDBRepoQuarantined
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: n1}
+            exp_annotations:
+              summary: 2 repo directories are quarantined on n1
+              description: They belong to no repo of this database. Inspect them, then remove them by hand.
+              runbook: docs/ops/runbooks.md#gitdbrepoquarantined
       - eval_time: 3m
         alertname: GitDBReplicasBehind
         exp_alerts: []

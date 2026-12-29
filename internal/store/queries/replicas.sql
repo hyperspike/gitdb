@@ -16,7 +16,7 @@ UPDATE replicas
 -- name: RepoSnapshot :many
 -- PostgreSQL's refs and generation in one statement, so they are consistent (design §7 step 3).
 -- RLS shows a node the refs of repos it holds a replica of; an empty repo is one row with no ref.
-SELECT p.generation, p.object_format, p.pool_id, p.head, r.name, r.target
+SELECT p.generation, p.object_format, p.pool_id, p.head, p.incarnation, r.name, r.target
   FROM repos p LEFT JOIN refs r ON r.repo_id = p.id
  WHERE p.id = @repo_id;
 

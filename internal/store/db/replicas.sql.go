@@ -183,7 +183,7 @@ func (q *Queries) PruneGuard(ctx context.Context, arg PruneGuardParams) (PruneGu
 }
 
 const repoSnapshot = `-- name: RepoSnapshot :many
-SELECT p.generation, p.object_format, p.pool_id, p.head, r.name, r.target
+SELECT p.generation, p.object_format, p.pool_id, p.head, p.incarnation, r.name, r.target
   FROM repos p LEFT JOIN refs r ON r.repo_id = p.id
  WHERE p.id = $1
 `
@@ -193,6 +193,7 @@ type RepoSnapshotRow struct {
 	ObjectFormat string
 	PoolID       *int64
 	Head         string
+	Incarnation  pgtype.UUID
 	Name         *string
 	Target       []byte
 }
@@ -213,6 +214,7 @@ func (q *Queries) RepoSnapshot(ctx context.Context, repoID int64) ([]RepoSnapsho
 			&i.ObjectFormat,
 			&i.PoolID,
 			&i.Head,
+			&i.Incarnation,
 			&i.Name,
 			&i.Target,
 		); err != nil {

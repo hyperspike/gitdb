@@ -32,6 +32,16 @@ The procedures they point to:
 - If the node can't come back soon, `gitdb-admin node dead <id>`. The reconciler then places replacements without waiting for `dead_after`, under-replicated repos first.
 - If its disk is lost, follow [Disk loss](disk-loss.md).
 
+## GitDBRepoQuarantined
+
+**Meaning.** A node found a directory under `repos/` that was made for a different repo than the one PostgreSQL now gives that id, and moved it to `quarantine/repos/<id>-<unix-nanos>.git`. The causes are another database on this disk (a reinstall that reused the volume), an id handed out again after a PostgreSQL PITR, or a pre-0048 directory whose refs weren't PostgreSQL's at the upgrade. Nothing was served from it ([Repo incarnations](repo-incarnation.md)). If PostgreSQL's repo has refs, the replica is missing until the heal loop reseeds it, and GitDBRepoReplicasLost fires if no other replica has it.
+
+**Look at.** The node's log line `quarantined a repo directory that isn't this repo's` names the repo, the reason and the new path. Its `gitdb-incarnation` file (if any) and its refs show what it was.
+
+**Act.**
+- After a PITR, its objects may hold pushes the recovery lost (step 7 of [PITR](pg-pitr.md)); fetch them from it before removing it.
+- Otherwise remove it: `rm -rf <data_dir>/quarantine/repos/<id>-<…>.git`. The node never deletes quarantined directories itself.
+
 ## GitDBRepoReplicasLost
 
 **Meaning.** At least one repo has no healthy replica left that is on disk and on a node that isn't dead. Each node checks every `replica_check_interval` (1m) that the repos PostgreSQL says it holds are in its data directory, and stamps `replicas.lost_at` on the missing ones. The repo's only copy is now its backups. Pushes to it fail ("temporarily unable to replicate") and reads fail.

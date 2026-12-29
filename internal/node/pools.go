@@ -60,7 +60,7 @@ func (n *Node) SyncPool(ctx context.Context, req transport.PoolSync) (int, error
 	for _, m := range req.Members {
 		prefix := fmt.Sprintf("%s%d/", membersPrefix, m)
 		keep[prefix] = true
-		src, err := n.repoExists(m)
+		src, err := n.checkedRepo(ctx, m)
 		if errors.Is(err, transport.ErrRepoNotFound) {
 			continue // not a replica here; its pool refs stay until it leaves the network
 		}
@@ -246,7 +246,7 @@ func (n *Node) LeavePool(ctx context.Context, repo transport.RepoID) error {
 	if err := n.inject(ctx, false); err != nil {
 		return err
 	}
-	dir, err := n.repoExists(repo)
+	dir, err := n.checkedRepo(ctx, repo)
 	if err != nil {
 		return err
 	}

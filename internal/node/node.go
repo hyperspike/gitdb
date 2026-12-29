@@ -66,7 +66,10 @@ type Snapshot struct {
 	PoolID int64
 	// Head is the ref HEAD points to.
 	Head string
-	Refs map[string]string
+	// Incarnation is repos.incarnation (migration 0048): which repo, of any that had this id,
+	// a directory must belong to.
+	Incarnation string
+	Refs        map[string]string
 }
 
 // Peers gives the node a client for a sibling node, for healing; *transport.Registry
@@ -213,9 +216,13 @@ func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectForm
 	if objectFormat != "sha1" && objectFormat != "sha256" {
 		return 0, fmt.Errorf("%w: object format %q", transport.ErrRejected, objectFormat)
 	}
+	snap, err := n.cfg.Store.Snapshot(ctx, repo)
+	if err != nil {
+		return 0, err
+	}
 	unlock := n.locks.lock(repo)
 	defer unlock()
-	if err := n.createLocked(ctx, repo, objectFormat); err != nil {
+	if err := n.createLocked(ctx, repo, objectFormat, snap.Incarnation); err != nil {
 		return 0, err
 	}
 	if pool > 0 {
@@ -230,14 +237,33 @@ func (n *Node) CreateRepo(ctx context.Context, repo transport.RepoID, objectForm
 	return 0, nil
 }
 
-// createLocked creates the repo if it doesn't exist, and checks its object format if it does.
-// The caller holds the repo lock.
-func (n *Node) createLocked(ctx context.Context, repo transport.RepoID, objectFormat string) error {
+// createLocked creates the repo if it doesn't exist, stamped with incarnation, and checks its
+// object format if it does. A directory there that was made for another incarnation, or before
+// incarnations, is another repo's: it is quarantined and a new one created. The caller holds
+// the repo lock.
+func (n *Node) createLocked(ctx context.Context, repo transport.RepoID, objectFormat, incarnation string) error {
 	if objectFormat != "sha1" && objectFormat != "sha256" {
 		return fmt.Errorf("%w: object format %q", transport.ErrRejected, objectFormat)
 	}
+	if incarnation == "" {
+		return fmt.Errorf("%w: repo %d has no incarnation", transport.ErrRejected, repo)
+	}
 	dir := n.RepoDir(repo)
 	if _, err := os.Stat(dir); err == nil {
+		stamp, err := readIncarnation(dir)
+		if err != nil {
+			return err
+		}
+		if stamp != incarnation {
+			why := "created again for incarnation " + incarnation + ", but stamped " + stamp
+			if stamp == "" {
+				why = "created again for incarnation " + incarnation + ", but unstamped"
+			}
+			if err := n.quarantineRepo(ctx, repo, dir, why); err != nil {
+				return err
+			}
+			return n.createLocked(ctx, repo, objectFormat, incarnation)
+		}
 		got, err := n.cfg.Git.ConfigGet(ctx, dir, "extensions.objectFormat", false)
 		if err != nil && !gitexec.IsExit(err, 1) {
 			return err
@@ -268,6 +294,9 @@ func (n *Node) createLocked(ctx context.Context, repo transport.RepoID, objectFo
 			return err
 		}
 	}
+	if err := writeIncarnation(tmp, incarnation); err != nil {
+		return err
+	}
 	if err := syncTree(tmp); err != nil {
 		return err
 	}
@@ -275,6 +304,16 @@ func (n *Node) createLocked(ctx context.Context, repo transport.RepoID, objectFo
 		return err
 	}
 	return syncDir(parent)
+}
+
+// checkedRepo is repoExists after restart recovery has checked the repo (and its incarnation)
+// in this process. Every entry point that reads a repo's refs or objects for a client or a
+// sibling goes through it, or calls recoverOnce first. The caller must not hold the repo lock.
+func (n *Node) checkedRepo(ctx context.Context, repo transport.RepoID) (string, error) {
+	if err := n.recoverOnce(ctx, repo); err != nil {
+		return "", err
+	}
+	return n.repoExists(repo)
 }
 
 func (n *Node) repoExists(repo transport.RepoID) (string, error) {
@@ -340,7 +379,7 @@ func (n *Node) Prepare(ctx context.Context, hdr transport.PrepareHeader, body io
 	}
 	defer n.prepare.Release(1)
 
-	repoDir, err := n.repoExists(hdr.Repo)
+	repoDir, err := n.checkedRepo(ctx, hdr.Repo)
 	if err != nil {
 		return transport.Prepared{}, err
 	}
@@ -441,6 +480,9 @@ func rejected(ctx context.Context, err error) error {
 // .pack first and .idx last, because readers find packs through their .idx.
 func (n *Node) Promote(ctx context.Context, repo transport.RepoID, tx transport.TxID) (transport.TxnState, error) {
 	if err := n.inject(ctx, false); err != nil {
+		return 0, err
+	}
+	if err := n.recoverOnce(ctx, repo); err != nil {
 		return 0, err
 	}
 	unlock := n.locks.lock(repo)

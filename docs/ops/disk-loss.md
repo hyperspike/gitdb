@@ -8,6 +8,8 @@ node: data directory lost: PostgreSQL has 812 replicas on node n3 and none is in
 
 Leave it down. Once its last heartbeat is older than `heartbeat_ttl` + `dead_after` (30s + 15m by default) the reconciler marks it `dead` and re-replicates its repos onto other nodes, under-replicated repos first, at most `replace_concurrency` seeds per target node at a time. `gitdb-admin node dead <id>` skips the wait. Once it is dead the node starts again, but it stays `dead` and takes no replicas: a dead node never comes back under its id. To reuse the machine, add it as a new node with a new id ([Nodes and routers](nodes-and-routers.md#adding-a-node)). The game-day rehearsal measured this path: [gameday-2026-12-13.md](../gameday-2026-12-13.md). If only some repos are missing, the node starts and logs an error; the invariant checker (`gitdb-admin check --full`) lists them.
 
+A disk that holds another database's repos (a reused volume) isn't lost: each directory is checked against its repo's incarnation on first use and quarantined if it isn't that repo's ([Repo incarnations](repo-incarnation.md)).
+
 A node that served empty replicas instead would be worse than a dead one. PostgreSQL would still call them current, so the heal loop, which only heals replicas that are behind, would never repair them.
 
 **Two disks lost before the third heals (F14).** A push is acknowledged once `write_quorum` replicas (default 2 of 3) have it. If both of those nodes lose their disks before the third replica has applied the push, the push is gone: PostgreSQL's refs name objects no replica holds, and the invariant checker reports it under I1. This is the documented cost of RF 3 with a quorum of 2.

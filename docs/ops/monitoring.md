@@ -17,6 +17,7 @@ In compose, `docker compose -f deploy/compose/docker-compose.yml --profile monit
 |---|---|---|
 | GitDBReposBelowQuorum | a repo has fewer healthy replicas on live active nodes than the write quorum, for 2m | critical |
 | GitDBRepoReplicasLost | a repo has no healthy replica left that is on disk and on a node that isn't dead, for 2m | critical |
+| GitDBRepoQuarantined | a node holds repo directories made for another repo (another database, or an id reused after PITR), quarantined and never served | warning |
 | GitDBReplicasBehind | a replica has been behind for over 10m (the age of the first commit it lacks), for 5m | warning |
 | GitDBReposMisplaced | a repo has two replicas on one host, or spans fewer zones than it could, for 1h | warning |
 | GitDBBackupRPO | a pushed change has been in no backup for over 2h (twice `backup_interval`), for 10m | critical |

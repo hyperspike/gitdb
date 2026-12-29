@@ -20,6 +20,7 @@
 - [Secret scanning](ops/secret-scanning.md)
 - [Repository maintenance](ops/maintenance.md)
 - [Disk loss and write quorum](ops/disk-loss.md)
+- [Repo incarnations](ops/repo-incarnation.md)
 - [Backup and restore](ops/backup-restore.md)
 - [PostgreSQL PITR](ops/pg-pitr.md)
 - [Erasure](ops/erasure.md)

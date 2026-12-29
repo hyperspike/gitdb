@@ -58,7 +58,7 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 			return applied, fmt.Errorf("%w: PostgreSQL has repo %d at generation %d, below the heal target %d",
 				transport.ErrConflict, repo, snap.Generation, target)
 		}
-		repoDir, created, err := n.ensureRepoCreated(ctx, repo, snap.ObjectFormat)
+		repoDir, created, err := n.ensureRepoCreated(ctx, repo, snap.ObjectFormat, snap.Incarnation)
 		if err != nil {
 			return applied, err
 		}
@@ -101,16 +101,31 @@ func (n *Node) Heal(ctx context.Context, repo transport.RepoID, target transport
 
 // ensureRepo returns the repo's directory, creating an empty repo there if it is missing.
 // The caller holds the repo lock.
-func (n *Node) ensureRepo(ctx context.Context, repo transport.RepoID, objectFormat string) (string, error) {
-	dir, _, err := n.ensureRepoCreated(ctx, repo, objectFormat)
+func (n *Node) ensureRepo(ctx context.Context, repo transport.RepoID, objectFormat, incarnation string) (string, error) {
+	dir, _, err := n.ensureRepoCreated(ctx, repo, objectFormat, incarnation)
 	return dir, err
 }
 
-// ensureRepoCreated is ensureRepo, also saying whether it created the repo.
-func (n *Node) ensureRepoCreated(ctx context.Context, repo transport.RepoID, objectFormat string) (string, bool, error) {
+// ensureRepoCreated is ensureRepo, also saying whether it created the repo. A directory there
+// stamped for another incarnation is quarantined and replaced. An unstamped one is left to its
+// caller: Heal has run restart recovery, which adopts or quarantines it, and a rebuild's Promote
+// refuses a replica with refs.
+func (n *Node) ensureRepoCreated(ctx context.Context, repo transport.RepoID, objectFormat, incarnation string) (string, bool, error) {
 	dir, err := n.repoExists(repo)
+	if err == nil {
+		stamp, serr := readIncarnation(dir)
+		if serr != nil {
+			return "", false, serr
+		}
+		if stamp != "" && stamp != incarnation {
+			if err := n.quarantineRepo(ctx, repo, dir, "stamped with incarnation "+stamp+", PostgreSQL has "+incarnation); err != nil {
+				return "", false, err
+			}
+			err = fmt.Errorf("%w: %d", transport.ErrRepoNotFound, repo)
+		}
+	}
 	if errors.Is(err, transport.ErrRepoNotFound) {
-		if err := n.createLocked(ctx, repo, objectFormat); err != nil {
+		if err := n.createLocked(ctx, repo, objectFormat, incarnation); err != nil {
 			return "", false, err
 		}
 		return n.RepoDir(repo), true, nil
@@ -268,7 +283,7 @@ func (n *Node) InternalFetch(ctx context.Context, hdr transport.InternalFetchHea
 	if err := n.inject(ctx, true); err != nil {
 		return err
 	}
-	repoDir, err := n.repoExists(hdr.Repo)
+	repoDir, err := n.checkedRepo(ctx, hdr.Repo)
 	if err != nil {
 		return err
 	}

@@ -48,9 +48,11 @@ func (n *Node) Restore(ctx context.Context, req transport.RestoreRequest) (trans
 
 	var repoDir string
 	if req.Rebuild {
+		// Not restart recovery: a lost replica has no objects for its refs to converge to.
+		// rebuildTarget checks the incarnation, and Promote refuses a replica with refs.
 		repoDir, err = n.rebuildTarget(ctx, req.Repo, req.ObjectFormat)
 	} else {
-		repoDir, err = n.repoExists(req.Repo)
+		repoDir, err = n.checkedRepo(ctx, req.Repo)
 	}
 	if err != nil {
 		return transport.RestoreResult{}, err
@@ -120,9 +122,13 @@ func (n *Node) Restore(ctx context.Context, req transport.RestoreRequest) (trans
 // repo if it is missing. Promote then refuses unless the repo's refs are none or already the
 // chain's (a repeat): a replica with other refs isn't lost, and healing is how it catches up.
 func (n *Node) rebuildTarget(ctx context.Context, repo transport.RepoID, objectFormat string) (string, error) {
+	snap, err := n.cfg.Store.Snapshot(ctx, repo)
+	if err != nil {
+		return "", err
+	}
 	unlock := n.locks.lock(repo)
 	defer unlock()
-	return n.ensureRepo(ctx, repo, objectFormat)
+	return n.ensureRepo(ctx, repo, objectFormat, snap.Incarnation)
 }
 
 // setRebuiltRefs makes a rebuilt replica's refs exactly want, at promote.

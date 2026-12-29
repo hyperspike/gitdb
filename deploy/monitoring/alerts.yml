@@ -26,6 +26,17 @@ groups:
           description: Pushes and reads of them fail. Restore them from backups with gitdb-admin restore --rebuild.
           runbook: docs/ops/runbooks.md#gitdbreporeplicaslost
 
+      - alert: GitDBRepoQuarantined
+        # A node found a repo directory that was made for another repo (another database on
+        # this disk, or an id reused after a PITR) and moved it to quarantine/repos instead of
+        # serving it (migration 0048). Nothing was served from it; it needs a look and removal.
+        expr: max by (instance) (gitdb_node_quarantined_repos) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} repo directories are quarantined on {{ $labels.instance }}"
+          description: They belong to no repo of this database. Inspect them, then remove them by hand.
+          runbook: docs/ops/runbooks.md#gitdbrepoquarantined
+
       - alert: GitDBDeletedRepoPurgeStuck
         # Deleted repos past delete_grace (or deleted --now) still have replicas on nodes that
         # aren't dead after an hour of purge passes (M6.D1): their bytes outlive the published

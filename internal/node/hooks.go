@@ -48,7 +48,7 @@ func (n *Node) RunHooks(ctx context.Context, req transport.HookRequest) (transpo
 	} else if rec == nil || rec.Repo != req.Repo {
 		return transport.HookResult{}, fmt.Errorf("%w: txn %s is not prepared here", transport.ErrConflict, req.Tx)
 	}
-	repoDir, err := n.repoExists(req.Repo)
+	repoDir, err := n.checkedRepo(ctx, req.Repo)
 	if err != nil {
 		return transport.HookResult{}, err
 	}
@@ -216,7 +216,7 @@ func (n *Node) ScanRepo(ctx context.Context, req transport.ScanRequest) (transpo
 	if n.cfg.Scanner == nil {
 		return transport.ScanResult{}, fmt.Errorf("%w: secret scanning is off on this node", errors.ErrUnsupported)
 	}
-	repoDir, err := n.repoExists(req.Repo)
+	repoDir, err := n.checkedRepo(ctx, req.Repo)
 	if err != nil {
 		return transport.ScanResult{}, err
 	}

@@ -35,49 +35,58 @@ func (n *Node) recoverOnce(ctx context.Context, repo transport.RepoID) error {
 	if _, done := n.recovered.Load(repo); done {
 		return nil
 	}
-	if err := n.recoverLocked(ctx, repo); err != nil {
+	done, err := n.recoverLocked(ctx, repo)
+	if err != nil {
 		return err
 	}
-	n.recovered.Store(repo, struct{}{})
+	if done {
+		n.recovered.Store(repo, struct{}{})
+	}
 	return nil
 }
 
-func (n *Node) recoverLocked(ctx context.Context, repo transport.RepoID) error {
+// recoverLocked checks repo's directory against PostgreSQL and repairs it. It reports whether
+// the check is done for this process: an orphan directory (no replica row) isn't, so it is
+// checked again once a replica row appears, rather than used as it is (docs/ops/repo-incarnation.md).
+func (n *Node) recoverLocked(ctx context.Context, repo transport.RepoID) (bool, error) {
 	repoDir, err := n.repoExists(repo)
 	if errors.Is(err, transport.ErrRepoNotFound) {
-		return nil // nothing on disk; Heal seeds it when asked
+		return true, nil // nothing on disk; Heal seeds it when asked
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	if k, err := clearStaleLocks(repoDir); err != nil {
-		return err
+		return false, err
 	} else if k > 0 {
 		n.cfg.Log.WarnContext(ctx, "restart recovery: removed ref locks left by a crash", "repo", int64(repo), "locks", k)
 	}
 	applied, err := n.cfg.Store.Applied(ctx, repo)
 	if errors.Is(err, transport.ErrRepoNotFound) {
-		return nil // no replica row: an orphan directory, not ours to touch
+		return false, nil // no replica row: an orphan directory, not ours to touch or use
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	snap, err := n.cfg.Store.Snapshot(ctx, repo)
 	if err != nil {
-		return err
-	}
-	want, err := n.rewind(ctx, repo, snap, applied)
-	if err != nil {
-		return err
+		return false, err
 	}
 	local, err := n.cfg.Git.ForEachRef(ctx, repoDir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	have := make(map[string]string, len(local))
 	for _, r := range local {
 		have[r.Name] = r.OID
 	}
+	if ours, err := n.checkIncarnation(ctx, repo, repoDir, snap, applied, have); err != nil || !ours {
+		return err == nil, err
+	}
+	want, err := n.rewind(ctx, repo, snap, applied)
+	if err != nil {
+		return false, err
+	}
 	if maps.Equal(have, want) {
-		return nil
+		return true, nil
 	}
 	n.cfg.Log.WarnContext(ctx, "restart recovery: local refs don't match applied_generation; repairing",
 		"repo", int64(repo), "applied", int64(applied), "pg_generation", int64(snap.Generation))
@@ -86,14 +95,14 @@ func (n *Node) recoverLocked(ctx context.Context, repo transport.RepoID) error {
 		sibling = srcs[0]
 	}
 	if err := n.converge(ctx, repo, repoDir, snap, sibling); err != nil {
-		return fmt.Errorf("restart recovery of repo %d: %w", repo, err)
+		return false, fmt.Errorf("restart recovery of repo %d: %w", repo, err)
 	}
 	if snap.Generation > applied {
 		if _, err := n.cfg.Store.CASApplied(ctx, repo, applied, snap.Generation); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // rewind returns PostgreSQL's refs at generation g, undoing ref_log entries from snap's

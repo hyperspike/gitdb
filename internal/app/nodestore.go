@@ -137,6 +137,9 @@ func (s *nodeStore) Snapshot(ctx context.Context, repo transport.RepoID) (node.S
 	}
 	snap := node.Snapshot{Generation: transport.Generation(rows[0].Generation), ObjectFormat: rows[0].ObjectFormat,
 		Head: rows[0].Head, Refs: map[string]string{}}
+	if rows[0].Incarnation.Valid {
+		snap.Incarnation = rows[0].Incarnation.String()
+	}
 	if rows[0].PoolID != nil {
 		snap.PoolID = *rows[0].PoolID
 	}
