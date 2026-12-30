@@ -179,7 +179,20 @@ func (r *Runner) UploadPack(ctx context.Context, repo, gitProtocol string, adver
 	if gitProtocol != "" {
 		env = append(env, "GIT_PROTOCOL="+gitProtocol)
 	}
-	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Args: append(args, ".")})
+	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Config: uploadFilters, Args: append(args, ".")})
+}
+
+// uploadFilters let a client make a partial clone (Hagane's repo-mount design, B1):
+// blob:none, blob:limit and tree:<depth>. The rest stay off: sparse:oid makes the server
+// read a sparse-checkout file from the repo and match every path in it, and combine would
+// let a client ask for one through it. A client asking for one of those gets git's own
+// refusal.
+var uploadFilters = [][2]string{
+	{"uploadpack.allowFilter", "true"},
+	{"uploadpackfilter.allow", "false"},
+	{"uploadpackfilter.blob:none.allow", "true"},
+	{"uploadpackfilter.blob:limit.allow", "true"},
+	{"uploadpackfilter.tree.allow", "true"},
 }
 
 // StatefulUploadPack runs one git upload-pack for a whole SSH session (M3.S1): the ref
@@ -190,7 +203,7 @@ func (r *Runner) StatefulUploadPack(ctx context.Context, repo, gitProtocol strin
 	if gitProtocol != "" {
 		env = append(env, "GIT_PROTOCOL="+gitProtocol)
 	}
-	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Args: []string{"upload-pack", "--strict", "."}})
+	return r.Run(ctx, Cmd{Dir: repo, Env: env, Stdin: in, Stdout: out, Class: Bulk, Config: uploadFilters, Args: []string{"upload-pack", "--strict", "."}})
 }
 
 // InternalUploadPack serves a node-to-node fetch (design §7): upload-pack v0 with
@@ -244,6 +257,92 @@ func (r *Runner) UnreachableWant(ctx context.Context, repo string, oids []string
 		}
 	}
 	return "", nil
+}
+
+// UnreachableObject is UnreachableWant for a fetch, where a partial clone asks for the blobs
+// and trees it left out by id (Hagane's repo-mount design, B1). A want of any type passes
+// when some ref reaches it; a missing object, or one no ref reaches, does not. Commits go
+// through UnreachableWant. Other objects are looked for first in the trees of heads (a lazy
+// fetch usually wants a file at a branch tip), then in everything the refs reach, walked
+// with the reachability bitmaps; each walk stops at the last want it finds.
+func (r *Runner) UnreachableObject(ctx context.Context, repo string, oids, heads []string) (string, error) {
+	if len(oids) == 0 {
+		return "", nil
+	}
+	out, err := r.Output(ctx, Cmd{Dir: repo, Stdin: strings.NewReader(strings.Join(oids, "\n") + "\n"),
+		Args: []string{"cat-file", "--batch-check=%(objectname) %(objecttype)"}})
+	if err != nil {
+		return "", err
+	}
+	var commits []string
+	pending := map[string]bool{}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		oid, typ, _ := strings.Cut(sc.Text(), " ")
+		switch typ {
+		case "commit":
+			commits = append(commits, oid)
+		case "tree", "blob", "tag":
+			pending[oid] = true
+		default: // "missing", or an id git didn't take
+			return oid, nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	if bad, err := r.UnreachableWant(ctx, repo, commits); err != nil || bad != "" {
+		return bad, err
+	}
+	if len(pending) == 0 {
+		return "", nil
+	}
+	if len(heads) > 0 {
+		if err := r.findObjects(ctx, repo, pending, strings.NewReader(strings.Join(heads, "\n")+"\n"),
+			"rev-list", "--objects", "--no-object-names", "--no-walk", "--stdin"); err != nil {
+			return "", err
+		}
+	}
+	if len(pending) > 0 {
+		if err := r.findObjects(ctx, repo, pending, nil,
+			"rev-list", "--objects", "--no-object-names", "--use-bitmap-index", "--all"); err != nil {
+			return "", err
+		}
+	}
+	for oid := range pending {
+		return oid, nil
+	}
+	return "", nil
+}
+
+// findObjects runs a git command that lists object ids, one a line, and deletes each it
+// lists from pending, stopping git once pending is empty.
+func (r *Runner) findObjects(ctx context.Context, repo string, pending map[string]bool, stdin io.Reader, args ...string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := r.Run(ctx, Cmd{Dir: repo, Stdin: stdin, Stdout: pw, Args: args})
+		pw.CloseWithError(err)
+		done <- err
+	}()
+	sc := bufio.NewScanner(pr)
+	for sc.Scan() && len(pending) > 0 {
+		delete(pending, sc.Text())
+	}
+	scanErr := sc.Err()
+	stopped := len(pending) == 0
+	cancel()
+	_ = pr.Close() // so git, if it is still writing, gets EPIPE rather than blocking
+	err := <-done
+	if stopped {
+		return nil // every want was found; git's exit after the cancel doesn't matter
+	}
+	if err != nil {
+		return err
+	}
+	return scanErr
 }
 
 // IsAncestor reports whether old is an ancestor of new (a fast-forward), reading objects from

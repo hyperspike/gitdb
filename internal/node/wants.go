@@ -15,7 +15,9 @@ import (
 // repo holds (checked against git 2.54). Promoted objects of a push that never committed
 // (F5), or that a pre-receive check rejected, sit in the repo until pruning, so a client that
 // knows an id could fetch them. The node therefore checks a v2 fetch's wants before git sees
-// them: ref tips pass, other wants must be commits reachable from a ref (design §6).
+// them: ref tips pass, and any other want must be an object a ref reaches (design §6). A
+// partial clone's lazy fetch asks for blobs and trees by id, so those pass too when a ref
+// reaches them (Hagane's repo-mount design, B1).
 
 // maxV2Request bounds a buffered v2 request. Haves dominate: about 50 bytes each.
 const maxV2Request = 64 << 20
@@ -66,8 +68,12 @@ func (n *Node) checkV2Fetch(ctx context.Context, repoDir string, in io.Reader) (
 		return nil, err
 	}
 	tips := make(map[string]bool, len(local))
+	var heads []string
 	for _, ref := range local {
 		tips[ref.OID] = true
+		if strings.HasPrefix(ref.Name, "refs/heads/") {
+			heads = append(heads, ref.OID)
+		}
 	}
 	var other []string
 	for _, w := range wants {
@@ -75,7 +81,7 @@ func (n *Node) checkV2Fetch(ctx context.Context, repoDir string, in io.Reader) (
 			other = append(other, w)
 		}
 	}
-	bad, err := n.cfg.Git.UnreachableWant(ctx, repoDir, other)
+	bad, err := n.cfg.Git.UnreachableObject(ctx, repoDir, other, heads)
 	if err != nil {
 		return nil, err
 	}
