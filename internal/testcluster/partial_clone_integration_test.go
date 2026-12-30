@@ -73,3 +73,38 @@ func TestPartialClone(t *testing.T) {
 		t.Fatalf("sparse:oid refused without saying why:\n%s", out)
 	}
 }
+
+// The same over SSH, where protocol v2 is split into stateless exchanges and protocol v0 is
+// one upload-pack: a blobless clone and its lazy checkout.
+func TestPartialCloneSSH(t *testing.T) {
+	needSSH(t)
+	c := New(t, Options{Nodes: 3, Routers: 1})
+	c.Seed("acme/api", false)
+	asAlice := newGitClient(t).ssh(c.SSHKey("alice", "acme", "write", ""))
+	g := asAlice.g
+	url := c.SSHURL(0, "acme/api")
+	src := t.TempDir()
+	g.run(src, "init", "-q")
+	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("over ssh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.run(src, "add", "f.txt")
+	g.run(src, "commit", "-q", "-m", "one")
+	asAlice.run(src, "push", "-q", url, "main")
+
+	parent := t.TempDir()
+	dst := filepath.Join(parent, "v2")
+	asAlice.run(parent, "clone", "-q", "--filter=blob:none", "--no-checkout", url, dst)
+	asAlice.run(dst, "checkout", "-q", "main")
+	if b, err := os.ReadFile(filepath.Join(dst, "f.txt")); err != nil || string(b) != "over ssh\n" {
+		t.Fatalf("f.txt after a lazy checkout over SSH = %q, %v", b, err)
+	}
+	// Protocol v0 serves the filtered clone, but its upload-pack allows only tips as wants,
+	// so a lazy fetch under v0 is refused; under v2, git's default, it works.
+	v0 := filepath.Join(parent, "v0")
+	asAlice.run(parent, "-c", "protocol.version=0", "clone", "-q", "--filter=blob:none", "--no-checkout", url, v0)
+	if out, err := asAlice.try(v0, "-c", "protocol.version=0", "checkout", "-q", "main"); err == nil {
+		t.Fatalf("a v0 lazy fetch by id was served:\n%s", out)
+	}
+	asAlice.run(v0, "checkout", "-q", "main")
+}
