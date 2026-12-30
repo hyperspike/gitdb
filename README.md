@@ -36,3 +36,5 @@ The dev cluster uses throwaway certificates from `scripts/dev-certs.sh` and the 
 ## Licence
 
 gitdb is open source, under the [Apache License 2.0](LICENSE), as its `api` module already was. `NOTICE` says so; the licences of the libraries it is built with are in `docs/security/licences.csv`.
+
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md); contributors sign the [CLA](CLA.md) once. Report vulnerabilities as [SECURITY.md](SECURITY.md) says.
