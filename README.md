@@ -32,3 +32,7 @@ export TESTCONTAINERS_RYUK_DISABLED=true   # if Ryuk can't reach the socket
 | `scripts/ci.sh` | what CI runs |
 
 The dev cluster uses throwaway certificates from `scripts/dev-certs.sh` and the password `dev`. It's built with failpoints, so each service's `/failpoints/` endpoint is live. Don't expose it.
+
+## Licence
+
+gitdb is open source, under the [Apache License 2.0](LICENSE), as its `api` module already was. `NOTICE` says so; the licences of the libraries it is built with are in `docs/security/licences.csv`.

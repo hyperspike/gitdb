@@ -1,0 +1,12 @@
+gitdb
+Copyright 2026 Hyperspike
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+The api module (api/) is under the same licence, as api/LICENSE says.
+
+The licences of the libraries gitdb is built with are recorded in
+docs/security/licences.csv; their texts ship with the images.
+
+"gitdb" and "Hyperspike" are names of Hyperspike. The Apache License grants
+no permission to use them, except as needed to describe where the work
+comes from (section 6).
