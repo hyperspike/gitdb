@@ -38,7 +38,7 @@ RUN apk upgrade --no-cache \
 	&& apk add --no-cache ca-certificates \
 	&& addgroup -S -g 10001 gitdb \
 	&& adduser -S -D -u 10001 -G gitdb -h /var/lib/gitdb gitdb
-USER gitdb
+USER 10001:10001
 WORKDIR /var/lib/gitdb
 
 FROM base AS router
@@ -60,11 +60,11 @@ COPY --from=build /out/gitdb-operator /usr/local/bin/
 ENTRYPOINT ["gitdb-operator"]
 
 FROM base AS node
-USER root
+USER 0
 # Nodes shell out to git (design §3); 2.45 is the oldest supported.
 RUN apk add --no-cache 'git>=2.45' \
 	&& install -d -o gitdb -g gitdb /var/lib/gitdb/data
-USER gitdb
+USER 10001:10001
 COPY --from=build /out/gitdb-node /usr/local/bin/
 ENV GITDB_DATA_DIR=/var/lib/gitdb/data
 VOLUME /var/lib/gitdb/data
@@ -93,7 +93,7 @@ COPY deploy/compose/patroni/entrypoint.sh /usr/local/bin/gitdb-patroni
 COPY deploy/compose/patroni/post-bootstrap.sh /usr/local/bin/gitdb-post-bootstrap
 COPY deploy/compose/patroni/walg.sh /usr/local/bin/gitdb-walg
 COPY deploy/compose/patroni/pg-backup.sh /usr/local/bin/gitdb-pg-backup
-USER postgres
+USER 999:999
 ENTRYPOINT ["gitdb-patroni"]
 
 # e2e clients (plan §4.7, M1.T1): the e2e test binary next to different git versions. Run with
