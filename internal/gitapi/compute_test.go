@@ -30,18 +30,23 @@ func (f *fixture) compute(h *nodev1.ComputeHeader, contents ...string) (*nodev1.
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := st.Send(&nodev1.ComputeRequest{Msg: &nodev1.ComputeRequest_Header{Header: h}}); err != nil {
-		return nil, nil, err
-	}
-	for _, c := range contents {
-		half := len(c) / 2
-		for i, part := range []string{c[:half], c[half:]} {
-			if err := st.Send(&nodev1.ComputeRequest{Msg: &nodev1.ComputeRequest_Content{Content: &gitv1.FileContent{Data: []byte(part), Last: i == 1}}}); err != nil {
-				return nil, nil, err
+	// A server that refuses the call early ends the stream while contents are still going
+	// out: Send then returns io.EOF, and the status it refused with comes from Recv.
+	send := func() error {
+		if err := st.Send(&nodev1.ComputeRequest{Msg: &nodev1.ComputeRequest_Header{Header: h}}); err != nil {
+			return err
+		}
+		for _, c := range contents {
+			half := len(c) / 2
+			for i, part := range []string{c[:half], c[half:]} {
+				if err := st.Send(&nodev1.ComputeRequest{Msg: &nodev1.ComputeRequest_Content{Content: &gitv1.FileContent{Data: []byte(part), Last: i == 1}}}); err != nil {
+					return err
+				}
 			}
 		}
+		return st.CloseSend()
 	}
-	if err := st.CloseSend(); err != nil {
+	if err := send(); err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, err
 	}
 	m, err := st.Recv()
