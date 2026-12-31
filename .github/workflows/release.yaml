@@ -5,10 +5,14 @@ name: release
 #     -fips variants to ghcr.io/hyperspike/gitdb-<service>, for linux/amd64
 #     and linux/arm64, each with an SBOM and SLSA provenance, signed keyless
 #     with cosign (scripts/images.sh);
-#   - the Helm chart to oci://ghcr.io/hyperspike/charts/gitdb, signed too;
 #   - each image scanned with Trivy, every platform (settings in trivy.yaml): a fixed HIGH or
 #     CRITICAL vulnerability stops the release before the chart and the GitHub release;
-#   - a GitHub release listing the images by digest, with the Trivy report.
+#   - the Helm chart, signed with the Hyperspike chart key (a .prov checked against KEYS; the
+#     org secrets HELM_SIGNING_KEY and HELM_SIGNING_PASSPHRASE), to
+#     oci://ghcr.io/hyperspike/charts/gitdb, signed keyless with cosign and attested;
+#   - a GitHub release listing the images by digest, with the chart, its .prov and the Trivy
+#     report. pages.yaml then adds the chart to the Helm repository at
+#     https://hyperspike.github.io/gitdb.
 # The Go modules need nothing more: the tag vX.Y.Z is the module's version,
 # and api/vX.Y.Z (tagged with it) is github.com/hyperspike/gitdb/api's.
 on:
@@ -88,35 +92,115 @@ jobs:
           name: trivy
           path: trivy.txt
 
-  chart:
+  # Signing and publishing the chart are separate jobs, as in forge-operator, valkey-operator
+  # and argoproj/argo-helm: the job holding the signing key can only read the repository, and
+  # the job that can write packages never sees the key.
+  chart-sign:
     runs-on: ubuntu-latest
     needs: [images, scan]
     permissions:
       contents: read
-      packages: write
-      id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # helm --keyring takes a legacy binary keyring, so the armored key is dearmored into a
+      # temporary directory, removed as soon as the chart is signed. A release fails rather
+      # than publish an unsigned chart.
+      - name: Package and sign the chart
+        env:
+          HELM_SIGNING_KEY: ${{ secrets.HELM_SIGNING_KEY }}
+          HELM_SIGNING_PASSPHRASE: ${{ secrets.HELM_SIGNING_PASSPHRASE }}
+        run: |
+          if [ -z "$HELM_SIGNING_KEY" ] || [ -z "$HELM_SIGNING_PASSPHRASE" ]; then
+            echo "::error::HELM_SIGNING_KEY and HELM_SIGNING_PASSPHRASE must be set to sign the chart (see docs/signing.md)"
+            exit 1
+          fi
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s\n' "$HELM_SIGNING_KEY" | gpg --dearmor >"$keydir/secring.gpg"
+          printf '%s' "$HELM_SIGNING_PASSPHRASE" >"$keydir/passphrase"
+          uid=$(gpg --show-keys --with-colons "$keydir/secring.gpg" | awk -F: '$1 == "uid" { print $10; exit }')
+          make helm-package VERSION="$GITHUB_REF_NAME" \
+            HELM_SIGN_KEY="$uid" HELM_KEYRING="$keydir/secring.gpg" HELM_PASSPHRASE_FILE="$keydir/passphrase"
+      - name: Verify the chart against KEYS
+        run: make helm-verify VERSION="$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chart-package
+          path: dist/gitdb-*.tgz*
+          if-no-files-found: error
+          retention-days: 1
+
+  chart:
+    runs-on: ubuntu-latest
+    needs: [images, chart-sign]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: chart-package
+          path: dist
+      # The package only crossed jobs, but check that what is pushed is what was signed.
+      - name: Verify the chart against KEYS
+        run: make helm-verify VERSION="$GITHUB_REF_NAME"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
-      - name: Package, push and sign the chart
+      # cosign and the attestation push read Docker's credentials, which helm registry login
+      # doesn't write.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # helm push sends the .prov next to the chart as its provenance layer.
+      - name: Push and sign the chart
+        id: push
         env:
           VERSION: ${{ needs.images.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          echo "$GH_TOKEN" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm package deploy/helm/gitdb --version "$VERSION" --app-version "$VERSION" -d dist
           helm push "dist/gitdb-$VERSION.tgz" oci://ghcr.io/hyperspike/charts 2>&1 | tee push.log
           digest=$(sed -n 's/^Digest: //p' push.log)
           [ -n "$digest" ] || { echo "::error::no digest from helm push"; exit 1; }
           cosign sign --yes "ghcr.io/hyperspike/charts/gitdb@$digest"
           echo "ghcr.io/hyperspike/charts/gitdb:$VERSION@$digest" > chart.txt
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # GHCR makes a new package private, and GITHUB_TOKEN can't change that, so a first push
+      # leaves helm install failing for anyone not logged in. Check as an anonymous user would.
+      - name: The chart can be pulled anonymously
+        env:
+          VERSION: ${{ needs.images.outputs.version }}
+        run: |
+          repo=hyperspike/charts/gitdb
+          if ! token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -er .token) ||
+             ! curl -fsS -o /dev/null -H "Authorization: Bearer ${token}" \
+               -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+               "https://ghcr.io/v2/${repo}/manifests/${VERSION}"; then
+            echo "::error::ghcr.io/${repo} is not public: set its visibility to public in the package settings, then re-run this job."
+            exit 1
+          fi
+      - name: Attest the chart on ghcr.io
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/hyperspike/charts/gitdb
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Attest the chart package
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/gitdb-*.tgz
       - uses: actions/upload-artifact@v7
         with:
           name: chart
           path: |
             chart.txt
-            dist/gitdb-*.tgz
+            dist/gitdb-*.tgz*
 
   release:
     runs-on: ubuntu-latest
@@ -124,6 +208,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Every artifact: chart-package holds the same files as chart, so merging them is harmless.
       - uses: actions/download-artifact@v8
         with:
           path: out
@@ -143,10 +228,14 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com <image>
           ```
 
+          The Helm chart is also signed with the Hyperspike chart key (`.prov` beside the `.tgz`):
+          `helm repo add gitdb https://hyperspike.github.io/gitdb`, then install with
+          `--verify --keyring <KEYS dearmored>`. See https://docs.hyperspike.io/gitdb/signing/.
+
           NOTES
           while read -r ref; do printf -- '- \x60%s\x60\n' "$ref"; done < <(cat out/images.txt out/chart.txt) >> notes.md
           pre=()
           case "$VERSION" in *-*) pre=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "gitdb $VERSION" --notes-file notes.md --generate-notes "${pre[@]}" \
-            out/images.txt out/chart.txt out/trivy.txt out/dist/gitdb-*.tgz
+            out/images.txt out/chart.txt out/trivy.txt out/dist/gitdb-*.tgz out/dist/gitdb-*.tgz.prov

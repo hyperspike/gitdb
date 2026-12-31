@@ -4,12 +4,20 @@ A distributed Git System
 
 ## Docs
 
-The docs are plain Markdown in `docs/` and read fine on GitHub. To browse them as a site, install [mdBook](https://rust-lang.github.io/mdBook/) (`brew install mdbook`) and run `make docs`. The sidebar comes from `docs/SUMMARY.md`, and a page must be listed there to be built.
+The docs are at [docs.hyperspike.io/gitdb](https://docs.hyperspike.io/gitdb/), built from `docs/` by [hyperspike/docs](https://github.com/hyperspike/docs) with the other Hyperspike projects'. `docs/README.md` is the landing page; which pages are published, and the menu, are set there. The pages are plain Markdown and read fine on GitHub too.
 
-- [Design](docs/design.md)
-- [Build plan](docs/plan.md)
-- [Language evaluation](docs/language-evaluation.md)
-- [Router tee spike](docs/spike-router-tee.md)
+- [Getting started](docs/getting-started.md) and [installation](docs/installation.md)
+- [Verifying releases](docs/signing.md)
+- [Design](docs/design.md) and the [build plan](docs/plan.md), which stay in the repository
+
+## Install
+
+```sh
+helm repo add gitdb https://hyperspike.github.io/gitdb
+helm install gitdb gitdb/gitdb --namespace gitdb --create-namespace -f values.yaml
+```
+
+The chart is also at `oci://ghcr.io/hyperspike/charts/gitdb`. See [installation](docs/installation.md) for the prerequisites and values.
 
 ## Development
 

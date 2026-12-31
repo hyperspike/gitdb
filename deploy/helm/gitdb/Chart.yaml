@@ -1,6 +1,6 @@
 apiVersion: v2
 name: gitdb
-description: GitDB on Kubernetes - routers, reconciler, and nodes run by gitdb-operator (M4.K1)
+description: GitDB on Kubernetes - routers, reconciler, and nodes run by gitdb-operator
 type: application
 version: 0.1.0
 # The release the images are; every image tag defaults to it.

@@ -1,0 +1,61 @@
+name: scan
+
+# Static scans beside ci.yaml, as in forge-operator and valkey-operator:
+#   - hadolint on the Dockerfile (settings in .hadolint.yaml); a finding fails the job.
+#   - gosec, uploaded to the repository's Security tab as SARIF, where code scanning annotates
+#     a pull request with any alert it adds. It reports and never fails: the gate is gosec
+#     inside golangci-lint (make lint), whose //nolint:gosec reviews standalone gosec can't
+#     read.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOSEC_VERSION: v2.31.0
+
+jobs:
+  hadolint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+
+  gosec:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      - id: go
+        uses: ./.github/actions/setup-go
+        with:
+          job: gosec
+      - name: gosec
+        run: |
+          go run "github.com/securego/gosec/v2/cmd/gosec@$GOSEC_VERSION" \
+            -no-fail -exclude-generated -fmt sarif -out gosec.sarif ./...
+      # A pull request from a fork gets a read-only token, which can't upload.
+      - if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: gosec.sarif
+          category: gosec
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: ${{ steps.go.outputs.key }}

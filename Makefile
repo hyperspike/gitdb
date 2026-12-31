@@ -1,10 +1,9 @@
 GOLANGCI_LINT_VERSION ?= v2.16.0
 BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
-DOCS_PORT ?= 8000
 
 .PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 k8s-chart images chart-check monitoring-check tools clean \
-	docs docs-build diagrams diagrams-mermaid diagrams-render
+	helm-package helm-verify helm-index diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
 help:
@@ -116,6 +115,38 @@ chart-check:
 		before=$$(sum); (cd internal/operator/api/v1alpha1 && go generate .); \
 		[ "$$before" = "$$(sum)" ] || { echo "chart-check: the NodeSet CRD or deepcopy was stale; regenerated, review and commit" >&2; exit 1; }
 
+# The release's chart: VERSION (v1.2.3) without its "v" is the chart's version and appVersion.
+CHART_DIR := deploy/helm/gitdb
+CHART_VERSION = $(patsubst v%,%,$(VERSION))
+CHART_PACKAGE = dist/gitdb-$(CHART_VERSION).tgz
+# Set HELM_SIGN_KEY (the key's name, email or ID), HELM_KEYRING (a binary secret keyring: an
+# armored secret key export through `gpg --dearmor`) and HELM_PASSPHRASE_FILE to sign: helm
+# package then writes the .prov next to the .tgz. Releases sign with the Hyperspike chart key,
+# whose public half is KEYS (docs/signing.md).
+HELM_SIGN_KEY ?=
+HELM_KEYRING ?=
+HELM_PASSPHRASE_FILE ?=
+HELM_SIGN_FLAGS = $(if $(HELM_SIGN_KEY),--sign --key "$(HELM_SIGN_KEY)" --keyring "$(HELM_KEYRING)" $(if $(HELM_PASSPHRASE_FILE),--passphrase-file "$(HELM_PASSPHRASE_FILE)"))
+# Where GitHub Pages serves the Helm repository's index; the charts are release assets.
+CHART_PAGES_URL ?= https://hyperspike.github.io/gitdb
+
+## helm-package: package the chart into dist/ for VERSION=v1.2.3, signed when HELM_SIGN_KEY is
+## set (a stale .prov goes first, so an unsigned chart never sits next to an old signature)
+helm-package:
+	@test -n "$(VERSION)" || { echo "VERSION is required, e.g. VERSION=v1.2.3" >&2; exit 1; }
+	@test -z "$(HELM_SIGN_KEY)" || test -n "$(HELM_KEYRING)" || { echo "HELM_KEYRING is required with HELM_SIGN_KEY" >&2; exit 1; }
+	@rm -f $(CHART_PACKAGE).prov
+	@helm package $(CHART_DIR) --version $(CHART_VERSION) --app-version $(CHART_VERSION) -d dist $(HELM_SIGN_FLAGS)
+
+## helm-verify: check the packaged chart's .prov against KEYS, for VERSION=v1.2.3
+helm-verify:
+	@k=$$(mktemp) && trap 'rm -f "$$k"' EXIT && gpg --dearmor <KEYS >"$$k" && helm verify $(CHART_PACKAGE) --keyring "$$k"
+
+## helm-index: the Helm repository GitHub Pages serves, into dist/pages: an index of every
+## release's chart, KEYS and a page on adding the repository (needs gh)
+helm-index:
+	@scripts/helm-index.sh dist/pages $(CHART_PAGES_URL)
+
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:
 	@scripts/failover.sh
@@ -132,14 +163,6 @@ $(BIN)/gitdblint: $(shell find tools/gitdblint -name '*.go' -not -path '*/testda
 ## clean: remove built tools
 clean:
 	@rm -rf $(BIN)
-
-## docs: live-reloading preview of the docs site at http://localhost:$(DOCS_PORT) (needs mdbook)
-docs:
-	@mdbook serve --hostname 127.0.0.1 --port $(DOCS_PORT)
-
-## docs-build: build the docs site into book/
-docs-build:
-	@mdbook build
 
 ## diagrams: regenerate draw.io files from Mermaid blocks, then render all .drawio to PNG
 diagrams: diagrams-mermaid diagrams-render
