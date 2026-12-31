@@ -186,3 +186,57 @@ func TestFileSignerOpenPGP(t *testing.T) {
 		t.Fatal("fingerprints don't follow the versions")
 	}
 }
+
+// A copy of the key dir, such as a Kubernetes Secret's volume, whose files are as
+// new as the pod, keeps the key's OpenPGP fingerprint through its .created file.
+func TestFileSignerCreatedFile(t *testing.T) {
+	ctx := context.Background()
+	src := &FileSigner{Dir: t.TempDir()}
+	if _, _, err := src.Sign(ctx, 0, []byte("m")); err != nil { // makes the instance key
+		t.Fatal(err)
+	}
+	ks, err := src.Keys(ctx, 0)
+	if err != nil || len(ks) != 1 {
+		t.Fatal(ks, err)
+	}
+	want := PGPFingerprint(ks[0])
+	name := SigningKeyName(0) + ".1"
+	copyDir := func(withCreated bool) *FileSigner {
+		dst := &FileSigner{Dir: t.TempDir()}
+		exts := []string{".key"}
+		if withCreated {
+			exts = append(exts, ".created")
+		}
+		for _, ext := range exts {
+			b, err := os.ReadFile(filepath.Join(src.Dir, name+ext))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(dst.Dir, name+ext)
+			if err := os.WriteFile(p, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(p, later, later); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dst
+	}
+	got, err := copyDir(true).Keys(ctx, 0)
+	if err != nil || len(got) != 1 || PGPFingerprint(got[0]) != want || !got[0].Created.Equal(ks[0].Created.Truncate(time.Second)) {
+		t.Errorf("with .created: %+v, %v; want fingerprint %s", got, err, want)
+	}
+	// Without it the modification time is taken, as before, and the fingerprint moves.
+	got, err = copyDir(false).Keys(ctx, 0)
+	if err != nil || len(got) != 1 || PGPFingerprint(got[0]) == want {
+		t.Errorf("without .created: %+v, %v", got, err)
+	}
+	bad := copyDir(true)
+	if err := os.WriteFile(filepath.Join(bad.Dir, name+".created"), []byte("yesterday\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bad.Keys(ctx, 0); err == nil || !strings.Contains(err.Error(), "Unix time") {
+		t.Errorf("a bad .created: %v", err)
+	}
+}

@@ -125,12 +125,37 @@ func (f *FileSigner) load(name string, org int64, v int) (ed25519.PrivateKey, Si
 	if len(seed) != ed25519.SeedSize {
 		return nil, SigningKey{}, fmt.Errorf("keys: %s is not an ed25519 seed", p)
 	}
-	info, err := os.Stat(p)
+	created, err := f.created(p)
 	if err != nil {
 		return nil, SigningKey{}, err
 	}
 	k := ed25519.NewKeyFromSeed(seed)
-	return k, SigningKey{Name: name, Org: org, Version: v, Public: k.Public().(ed25519.PublicKey), Created: info.ModTime()}, nil
+	return k, SigningKey{Name: name, Org: org, Version: v, Public: k.Public().(ed25519.PublicKey), Created: created}, nil
+}
+
+// created is when the key in the file p was made, which is part of its OpenPGP
+// fingerprint: the Unix seconds in p's .created file (<name>.<version>.created)
+// if there is one, else p's modification time. A copy of the dir, such as a
+// Kubernetes Secret's volume, whose files are as new as the pod, keeps the same
+// fingerprint only with the .created file.
+func (f *FileSigner) created(p string) (time.Time, error) {
+	cp := strings.TrimSuffix(p, ".key") + ".created"
+	raw, err := os.ReadFile(cp) // #nosec G304 -- under the configured key dir
+	if err == nil {
+		sec, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+		if err != nil || sec <= 0 {
+			return time.Time{}, fmt.Errorf("keys: %s is not a Unix time in seconds", cp)
+		}
+		return time.Unix(sec, 0), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, err
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
 }
 
 // RotateFileSigningKey adds a version to org's key in dir (creating it), as rotating a
@@ -169,7 +194,16 @@ func (f *FileSigner) add(name string) (int, error) {
 			_ = fh.Close()
 			return 0, err
 		}
-		return v, fh.Close()
+		if err := fh.Close(); err != nil {
+			return 0, err
+		}
+		// The key's creation time, which a copy of the dir keeps (see created).
+		created := filepath.Join(f.Dir, name+"."+strconv.Itoa(v)+".created")
+		stamp := strconv.FormatInt(time.Now().Unix(), 10) + "\n"
+		if err := os.WriteFile(created, []byte(stamp), 0o600); err != nil {
+			return 0, err
+		}
+		return v, nil
 	}
 }
 
