@@ -72,6 +72,16 @@ CREATE SCHEMA gitdb;
 
 ALTER SCHEMA gitdb OWNER TO gitdb_owner;
 
+-- Before any object: handing a table in public to gitdb_owner needs
+-- gitdb_owner to have CREATE there, which a migrator that is not a
+-- superuser (CloudNativePG's) can't do without it.
+GRANT ALL ON SCHEMA public TO gitdb_owner;
+GRANT USAGE ON SCHEMA public TO gitdb_router;
+GRANT USAGE ON SCHEMA public TO gitdb_node;
+GRANT USAGE ON SCHEMA public TO gitdb_reconciler;
+GRANT USAGE ON SCHEMA public TO gitdb_backup;
+GRANT USAGE ON SCHEMA public TO gitdb_operator;
+
 CREATE FUNCTION gitdb.acting_for(p_actor bigint, p_name text) RETURNS bigint
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public', 'pg_temp'
@@ -4084,13 +4094,6 @@ GRANT USAGE ON SCHEMA gitdb TO gitdb_reconciler;
 GRANT USAGE ON SCHEMA gitdb TO gitdb_backup;
 GRANT USAGE ON SCHEMA gitdb TO gitdb_operator;
 
-GRANT ALL ON SCHEMA public TO gitdb_owner;
-GRANT USAGE ON SCHEMA public TO gitdb_router;
-GRANT USAGE ON SCHEMA public TO gitdb_node;
-GRANT USAGE ON SCHEMA public TO gitdb_reconciler;
-GRANT USAGE ON SCHEMA public TO gitdb_backup;
-GRANT USAGE ON SCHEMA public TO gitdb_operator;
-
 REVOKE ALL ON FUNCTION gitdb.acting_for(p_actor bigint, p_name text) FROM PUBLIC;
 GRANT ALL ON FUNCTION gitdb.acting_for(p_actor bigint, p_name text) TO gitdb_router;
 
@@ -4404,7 +4407,6 @@ REVOKE ALL ON FUNCTION gitdb.team_members_membership() FROM PUBLIC;
 REVOKE ALL ON FUNCTION gitdb.touch_credential(p_credential bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION gitdb.touch_credential(p_credential bigint) TO gitdb_router;
 
-GRANT ALL ON FUNCTION pg_catalog.pg_create_restore_point(text) TO gitdb_owner;
 
 REVOKE ALL ON FUNCTION public.gitdb_effective_role(p_principal bigint, p_credential bigint, p_repo bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.gitdb_effective_role(p_principal bigint, p_credential bigint, p_repo bigint) TO gitdb_router;
