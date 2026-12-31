@@ -129,7 +129,7 @@ ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
 
 # libgit2 (M3.T1) through pygit2, whose wheels bundle libgit2 with libssh2; lg2 is the e2e
 # suite's small command-line wrapper around it.
-FROM python:3.13-alpine AS e2e-libgit2
+FROM python:3.15-alpine AS e2e-libgit2
 RUN pip install --no-cache-dir 'pygit2==1.21.0'
 COPY test/e2e/lg2/lg2.py /usr/local/bin/lg2
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
