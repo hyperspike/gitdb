@@ -1,0 +1,43 @@
+name: setup-go
+description: >
+  Go from go.mod, with this job's own build, module and golangci-lint caches restored.
+  setup-go's built-in cache is one key for every job, so only the first job to finish saved
+  it and the rest rebuilt from scratch; here each job has its own. The job saves the cache
+  itself, on main only (see the save step in ci.yaml), so pull requests read main's caches
+  without filling the repository's quota.
+inputs:
+  job:
+    description: The cache's name, one per job.
+    required: true
+outputs:
+  key:
+    description: The key to save the cache under at the end of the job.
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+    - id: key
+      shell: bash
+      run: |
+        job="go-${{ runner.os }}-${{ runner.arch }}-$(go env GOVERSION)-${{ inputs.job }}"
+        prefix="$job-${{ hashFiles('**/go.sum') }}"
+        echo "job=$job" >> "$GITHUB_OUTPUT"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+    # The key ends in the commit, so every push to main saves a fresh build cache; a restore
+    # takes the newest one with the same go.sum, else this job's newest on the same Go
+    # (Go trims build-cache entries unused for five days).
+    - uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+          ~/.cache/golangci-lint
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}-
+          ${{ steps.key.outputs.job }}-

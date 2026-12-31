@@ -6,7 +6,9 @@ name: release
 #     and linux/arm64, each with an SBOM and SLSA provenance, signed keyless
 #     with cosign (scripts/images.sh);
 #   - the Helm chart to oci://ghcr.io/hyperspike/charts/gitdb, signed too;
-#   - a GitHub release listing the images by digest.
+#   - each image scanned with Trivy, every platform (settings in trivy.yaml): a fixed HIGH or
+#     CRITICAL vulnerability stops the release before the chart and the GitHub release;
+#   - a GitHub release listing the images by digest, with the Trivy report.
 # The Go modules need nothing more: the tag vX.Y.Z is the module's version,
 # and api/vX.Y.Z (tagged with it) is github.com/hyperspike/gitdb/api's.
 on:
@@ -53,9 +55,42 @@ jobs:
           name: images
           path: images.txt
 
-  chart:
+  scan:
     runs-on: ubuntu-latest
     needs: images
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-trivy
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
+      - name: Scan every image on every platform
+        run: |
+          status=0
+          while read -r ref; do
+            for platform in linux/amd64 linux/arm64; do
+              echo "=== $ref ($platform)" | tee -a trivy.txt
+              trivy image --quiet --platform "$platform" --scanners vuln,secret "$ref" 2>&1 | tee -a trivy.txt || status=1
+            done
+          done < images.txt
+          exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy
+          path: trivy.txt
+
+  chart:
+    runs-on: ubuntu-latest
+    needs: [images, scan]
     permissions:
       contents: read
       packages: write
@@ -85,7 +120,7 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
-    needs: [images, chart]
+    needs: [images, scan, chart]
     permissions:
       contents: write
     steps:
@@ -114,4 +149,4 @@ jobs:
           case "$VERSION" in *-*) pre=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "gitdb $VERSION" --notes-file notes.md --generate-notes "${pre[@]}" \
-            out/images.txt out/chart.txt out/dist/gitdb-*.tgz
+            out/images.txt out/chart.txt out/trivy.txt out/dist/gitdb-*.tgz
