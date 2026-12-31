@@ -1,0 +1,117 @@
+name: release
+
+# A tag vX.Y.Z publishes release X.Y.Z:
+#   - the five images (router, node, reconciler, admin, operator) and their
+#     -fips variants to ghcr.io/hyperspike/gitdb-<service>, for linux/amd64
+#     and linux/arm64, each with an SBOM and SLSA provenance, signed keyless
+#     with cosign (scripts/images.sh);
+#   - the Helm chart to oci://ghcr.io/hyperspike/charts/gitdb, signed too;
+#   - a GitHub release listing the images by digest.
+# The Go modules need nothing more: the tag vX.Y.Z is the module's version,
+# and api/vX.Y.Z (tagged with it) is github.com/hyperspike/gitdb/api's.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      # The Go build cross-compiles; QEMU runs the arm64 stages' apk add.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build, push, sign and verify the images
+        env:
+          REGISTRY: ghcr.io/hyperspike
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/images.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: images
+          path: images.txt
+
+  chart:
+    runs-on: ubuntu-latest
+    needs: images
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - name: Package, push and sign the chart
+        env:
+          VERSION: ${{ needs.images.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GH_TOKEN" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package deploy/helm/gitdb --version "$VERSION" --app-version "$VERSION" -d dist
+          helm push "dist/gitdb-$VERSION.tgz" oci://ghcr.io/hyperspike/charts 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: //p' push.log)
+          [ -n "$digest" ] || { echo "::error::no digest from helm push"; exit 1; }
+          cosign sign --yes "ghcr.io/hyperspike/charts/gitdb@$digest"
+          echo "ghcr.io/hyperspike/charts/gitdb:$VERSION@$digest" > chart.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chart
+          path: |
+            chart.txt
+            dist/gitdb-*.tgz
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [images, chart]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: The GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.images.outputs.version }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Images
+
+          Signed keyless by this repository's release workflow. Verify one with:
+
+          ```
+          cosign verify --certificate-identity-regexp "^https://github.com/hyperspike/gitdb/.github/workflows/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com <image>
+          ```
+
+          NOTES
+          while read -r ref; do printf -- '- \x60%s\x60\n' "$ref"; done < <(cat out/images.txt out/chart.txt) >> notes.md
+          pre=()
+          case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "gitdb $VERSION" --notes-file notes.md --generate-notes "${pre[@]}" \
+            out/images.txt out/chart.txt out/dist/gitdb-*.tgz
