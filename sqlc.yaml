@@ -16,6 +16,8 @@ sql:
         emit_interface: true
         emit_empty_slices: true
         emit_pointers_for_null_types: true
+        # The version line changes on every sqlc bump, and generate (CI) fails on any diff.
+        omit_sqlc_version: true
 rules:
   - name: gitdb-no-unbounded-write
     message: "a DELETE or UPDATE statement must have a WHERE clause"
