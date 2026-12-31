@@ -79,6 +79,7 @@ ARG TARGETARCH
 ARG WALG_VERSION=v3.0.10
 ARG WALG_SHA256_amd64=ef16ca5fc079feab65c79cfdb75d80ce0d84622a3ab25b1fd2c8a3b9f1e0d9e5
 ARG WALG_SHA256_arm64=b137200f2adef0787ac5b460d0c2be56be0284811bbb42f5f8819daa82058223
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends patroni python3-etcd curl ca-certificates \
 	&& arch=$([ "$TARGETARCH" = arm64 ] && echo aarch64 || echo amd64) \
