@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,7 +54,13 @@ func (g *gitClient) run(dir string, args ...string) string {
 
 func (g *gitClient) commit(dir, file, content string) string {
 	g.t.Helper()
-	g.run(dir, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", file+": "+content)
+	// The message goes in a file: a single argument is limited to 128 KiB on Linux, and
+	// some tests commit larger bodies.
+	msg := filepath.Join(g.t.TempDir(), "msg")
+	if err := os.WriteFile(msg, []byte(file+": "+content), 0o600); err != nil {
+		g.t.Fatal(err)
+	}
+	g.run(dir, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-F", msg)
 	return g.run(dir, "rev-parse", "HEAD")
 }
 
