@@ -21,9 +21,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          job: generate
       - run: make generate
       - name: The generated code is committed
         run: |
@@ -33,6 +34,14 @@ jobs:
             git --no-pager diff
             exit 1
           fi
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: ${{ steps.go.outputs.key }}
 
   lint:
     runs-on: ubuntu-latest
@@ -43,35 +52,91 @@ jobs:
       # make lint runs buf breaking against the branch main.
       - name: A local main for buf breaking
         run: git show-ref -q refs/heads/main || git branch main origin/main
-      - uses: actions/setup-go@v7
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          job: lint
+      # The pinned golangci-lint binary (Makefile GOLANGCI_LINT_VERSION) rather than its installer.
+      - uses: actions/cache@v6
+        with:
+          path: bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile') }}
       - run: make lint
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: ${{ steps.go.outputs.key }}
 
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          job: test
       - run: make test
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: ${{ steps.go.outputs.key }}
 
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          job: integration
+      # The tests talk to Docker, which go test's result cache cannot see: always run them.
       - run: make test-integration
+        env:
+          GOFLAGS: -count=1
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: ${{ steps.go.outputs.key }}
 
   chart:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          job: chart
       - run: make chart-check
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: ${{ steps.go.outputs.key }}
+
+  # Trivy on the tree (settings in trivy.yaml): vulnerable Go dependencies and committed
+  # secrets fail the build; Kubernetes, Helm and Dockerfile misconfigurations are reported only.
+  trivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-trivy
+      - name: Vulnerabilities and secrets
+        run: trivy fs --scanners vuln,secret .
+      - name: Misconfigurations (report only)
+        run: trivy fs --scanners misconfig --exit-code 0 .

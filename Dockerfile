@@ -32,7 +32,10 @@ FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c60
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/hyperspike/gitdb" \
 	org.opencontainers.image.version="$VERSION"
-RUN apk add --no-cache ca-certificates \
+# apk upgrade: the base digest is pinned, so take the security fixes Alpine has published since
+# (release.yaml's trivy scan fails on a fixed HIGH or CRITICAL, as busybox's was in 3.25.1).
+RUN apk upgrade --no-cache \
+	&& apk add --no-cache ca-certificates \
 	&& addgroup -S -g 10001 gitdb \
 	&& adduser -S -D -u 10001 -G gitdb -h /var/lib/gitdb gitdb
 USER gitdb
