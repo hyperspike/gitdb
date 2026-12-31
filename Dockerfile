@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 	go build -trimpath -tags "$GO_TAGS" -ldflags "-X github.com/hyperspike/gitdb/internal/buildinfo.Version=$VERSION" -o /out/ \
 	./cmd/gitdb-router ./cmd/gitdb-node ./cmd/gitdb-reconciler ./cmd/gitdb-admin ./cmd/gitdb-operator
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS base
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/hyperspike/gitdb" \
 	org.opencontainers.image.version="$VERSION"
@@ -95,13 +95,13 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 	CGO_ENABLED=0 go test -c -trimpath -tags e2e -o /out/e2e.test ./test/e2e
 
 # git 2.30, the oldest client git supported.
-FROM alpine:3.13 AS e2e-git-oldest
+FROM alpine:3.25 AS e2e-git-oldest
 RUN apk add --no-cache git openssh-client ca-certificates
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
 ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
 
 # The git the node image ships.
-FROM alpine:3.24 AS e2e-git-node
+FROM alpine:3.25 AS e2e-git-node
 RUN apk add --no-cache 'git>=2.45' openssh-client ca-certificates
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
 ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]
