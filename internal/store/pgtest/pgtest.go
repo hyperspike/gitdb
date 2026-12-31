@@ -212,14 +212,18 @@ func (db *DB) Conn(t testing.TB, user string) *pgx.Conn {
 }
 
 // CreateNodeLogin creates the per-node login node_<id> in gitdb_node (design §11.7). Roles are
-// cluster-wide, so it is a no-op if the login already exists.
+// cluster-wide, so it is a no-op if the login already exists, including when another test on
+// the same server creates it at the same moment (CREATE ROLE then fails with a unique
+// violation on pg_authid, which IF NOT EXISTS can't prevent).
 func (db *DB) CreateNodeLogin(t testing.TB, nodeID string) string {
 	t.Helper()
 	role := "node_" + nodeID
 	_, err := db.Super.Exec(context.Background(), fmt.Sprintf(`DO $$ BEGIN
 		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s') THEN
 			CREATE ROLE %[1]s LOGIN PASSWORD '%[2]s' IN ROLE gitdb_node;
-		END IF; END $$`, role, Password))
+		END IF;
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+		END $$`, role, Password))
 	if err != nil {
 		t.Fatalf("pgtest: create node login: %v", err)
 	}
