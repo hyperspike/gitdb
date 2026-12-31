@@ -114,7 +114,9 @@ func TestMaintenance(t *testing.T) {
 // I5: a lagging replica holds promoted packs its refs don't reach, so it never prunes; the
 // reconciler skips it and a direct request is refused until it catches up.
 func TestPruneGuard(t *testing.T) {
-	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true})
+	// heal_after is measured by Postgres's now(), not the fake clock: at the 10s default the
+	// heal lands right at eventually's 10s deadline.
+	c := New(t, Options{Nodes: 3, Routers: 1, Reconciler: true, Env: reconcilerEnv})
 	g, u, src := pushSetup(t, c)
 	g.run(src, "push", "-q", u, "main")
 	repo := repoID(t, c)
