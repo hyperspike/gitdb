@@ -64,7 +64,7 @@ VOLUME /var/lib/gitdb/data
 ENTRYPOINT ["gitdb-node"]
 
 # PostgreSQL under Patroni for the compose cluster (plan M2.P1). Development only.
-FROM postgres:17-bookworm AS patroni
+FROM postgres:19-bookworm AS patroni
 ARG TARGETARCH
 # WAL-G archives WAL and takes base backups to the bucket's pg/ prefix, encrypted with
 # libsodium (M4.B3, design §9.2, §11.8). The Ubuntu 22.04 build links against glibc 2.35,
