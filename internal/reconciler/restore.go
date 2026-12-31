@@ -138,6 +138,12 @@ func (r *Reconciler) Restores(ctx context.Context) error {
 			if ferr := r.cfg.Store.FailRestore(ctx, job, retry, err); ferr != nil {
 				return ferr
 			}
+			if retry {
+				// The job is pending again and the oldest, so claiming now would take it straight
+				// back and spend every attempt within milliseconds, before a lagging replica or
+				// an unavailable node has had a chance to recover. The next pass retries it.
+				return nil
+			}
 			continue
 		}
 		r.m.restores.WithLabelValues("ok").Inc()
