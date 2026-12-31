@@ -3317,7 +3317,7 @@ CREATE TABLE public.secret_scan_queue (
     reason text NOT NULL,
     generation bigint NOT NULL,
     tips bytea[] NOT NULL,
-    exclude bytea[],
+    "exclude" bytea[],
     txid uuid,
     principal_id bigint,
     rules_version text,

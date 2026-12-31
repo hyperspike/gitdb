@@ -108,6 +108,10 @@ type Files struct {
 type stamp struct {
 	mod  time.Time
 	size int64
+	// file tells files apart that share a size and a modification time, as
+	// a rename of a new file over the old one within the filesystem's
+	// timestamp granularity does (fileID: the inode on Unix).
+	file uint64
 }
 
 // Source holds a key pair and CA bundle loaded from Files and reloads them when the files
@@ -208,7 +212,7 @@ func (s *Source) stat() ([3]stamp, error) {
 		if err != nil {
 			return out, fmt.Errorf("tls: %w", err)
 		}
-		out[i] = stamp{mod: fi.ModTime(), size: fi.Size()}
+		out[i] = stamp{mod: fi.ModTime(), size: fi.Size(), file: fileID(fi)}
 	}
 	return out, nil
 }
