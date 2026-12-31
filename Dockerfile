@@ -8,6 +8,10 @@
 # The build runs on the builder's own platform and cross-compiles, so a multi-arch build
 # needs no emulation for Go.
 
+# The e2e image of the oldest client git supported (git 2.30). An ARG, so Dependabot leaves
+# it where it is; ARGs used in FROM come before the first.
+ARG GIT_OLDEST_IMAGE=alpine:3.13
+
 # Release bases are pinned by digest (TM-5); bump the tag and the digest together.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
@@ -64,7 +68,7 @@ VOLUME /var/lib/gitdb/data
 ENTRYPOINT ["gitdb-node"]
 
 # PostgreSQL under Patroni for the compose cluster (plan M2.P1). Development only.
-FROM postgres:19-bookworm AS patroni
+FROM postgres:17-bookworm AS patroni
 ARG TARGETARCH
 # WAL-G archives WAL and takes base backups to the bucket's pg/ prefix, encrypted with
 # libsodium (M4.B3, design §9.2, §11.8). The Ubuntu 22.04 build links against glibc 2.35,
@@ -94,8 +98,8 @@ FROM build AS e2e-build
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
 	CGO_ENABLED=0 go test -c -trimpath -tags e2e -o /out/e2e.test ./test/e2e
 
-# git 2.30, the oldest client git supported.
-FROM alpine:3.25 AS e2e-git-oldest
+# git 2.30, the oldest client git supported: GIT_OLDEST_IMAGE's (alpine 3.13).
+FROM ${GIT_OLDEST_IMAGE} AS e2e-git-oldest
 RUN apk add --no-cache git openssh-client ca-certificates
 COPY --from=e2e-build /out/e2e.test /usr/local/bin/
 ENTRYPOINT ["e2e.test", "-test.v", "-test.timeout=60m"]

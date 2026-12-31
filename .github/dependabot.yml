@@ -13,3 +13,7 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: {interval: weekly}
+    # A new PostgreSQL major is a decision (what gitdb supports, WAL-G, upgrades), not a bump.
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
