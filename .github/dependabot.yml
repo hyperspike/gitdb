@@ -5,6 +5,12 @@ updates:
     schedule: {interval: weekly}
     groups:
       go: {patterns: ['*']}
+    # controller-runtime pins the Kubernetes minor it builds against; a k8s.io minor ahead of
+    # it doesn't compile (v0.25 with k8s.io 0.38: structured-merge-diff v6 against v7). A
+    # controller-runtime bump brings its k8s.io minor along.
+    ignore:
+      - dependency-name: 'k8s.io/*'
+        update-types: [version-update:semver-minor]
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
