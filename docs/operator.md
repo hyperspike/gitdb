@@ -380,6 +380,13 @@ make k8s-chart      # the chart and operator on minikube, under load (scripts/k8
 make bundle VERSION=v0.3.0-dev OPERATOR_IMG=…   # the OLM bundle in dist/bundle, validated
 ```
 
+A cluster to try it on by hand: `make minikube` starts a 3-node minikube (profile `gitdb`; kvm2,
+cri-o and Cilium on Linux, with the Gateway API, the registry addon and PVCs writable by the
+nodes' UID) and installs nothing of GitDB's. Push images through `make registry-proxy` to
+`localhost:5000/<image>`, which the pods pull by that name; `make tunnel` reaches LoadBalancer
+Services. After `minikube stop`, `make minikube` again starts it at the right Kubernetes version
+and lets the nodes pull from the registry; `make minikube-destroy` deletes it.
+
 Where it departs from the scaffold, and why:
 
 - **Metrics.** They are served on GitDB's own `/metrics` (`:9090`, plain HTTP), like every

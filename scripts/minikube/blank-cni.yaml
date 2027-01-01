@@ -1,0 +1,10 @@
+# A CNI that is only a ConfigMap, so kubeadm installs none and Cilium takes its place
+# (scripts/minikube.sh). minikube keeps this file's path in the profile and reads it again on
+# every minikube start, so it lives here rather than in a temporary directory.
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: blank-cni
+  namespace: kube-system
+data:
+  description: This CM intentionally left blank to fake out minikube/kubeadm

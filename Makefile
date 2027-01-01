@@ -3,7 +3,8 @@ BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 
 .PHONY: dev-down help generate lint test test-envtest test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 k8s-chart images chart-check manifests monitoring-check tools clean \
-	helm-package helm-verify helm-index bundle bundle-build bundle-push catalog catalog-build catalog-push diagrams diagrams-mermaid diagrams-render
+	helm-package helm-verify helm-index bundle bundle-build bundle-push catalog catalog-build catalog-push diagrams diagrams-mermaid diagrams-render \
+	minikube minikube-registry minikube-destroy tunnel registry-proxy
 
 ## help: list targets
 help:
@@ -216,6 +217,36 @@ if [ -z "$$want" ] || [ "$$want" != "$$got" ]; then \
 fi; \
 chmod +x $(1).tmp; mv $(1).tmp $(1)
 endef
+
+# A local cluster for gitdb-operator and the chart, as in pivot's Makefile: make minikube, then
+# the chart or OLM (docs/operator.md). Its own profile and network, so it runs beside pivot's.
+MINIKUBE_PROFILE ?= gitdb
+K8S_VERSION ?= 1.37.3
+CILIUM_VERSION ?= 1.20.5
+
+## minikube: start a 3-node minikube cluster (MINIKUBE_PROFILE, default gitdb) for development:
+## kvm2, cri-o and Cilium without kube-proxy on Linux, the Gateway API, the registry addon and
+## PVCs writable by rootless pods (NODES=, MEMORY=, CPUS=, DRIVER=; see scripts/minikube.sh)
+minikube:
+	@PROFILE=$(MINIKUBE_PROFILE) K8S_VERSION=$(K8S_VERSION) CILIUM_VERSION=$(CILIUM_VERSION) scripts/minikube.sh
+
+## minikube-registry: let the nodes pull localhost:5000/<image> (the registry addon) again,
+## after a minikube stop and start; make minikube does it once
+minikube-registry:
+	@PROFILE=$(MINIKUBE_PROFILE) scripts/minikube.sh registry
+
+## minikube-destroy: delete the minikube cluster
+minikube-destroy:
+	@minikube delete -p $(MINIKUBE_PROFILE)
+
+## tunnel: minikube's tunnel, to reach LoadBalancer Services and Gateways from the host
+tunnel:
+	@minikube tunnel -p $(MINIKUBE_PROFILE)
+
+## registry-proxy: forward localhost:5000 to the registry addon, to push locally built images,
+## which pods then pull as localhost:5000/<image>
+registry-proxy:
+	@kubectl --context $(MINIKUBE_PROFILE) port-forward --namespace kube-system service/registry 5000:80
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:
