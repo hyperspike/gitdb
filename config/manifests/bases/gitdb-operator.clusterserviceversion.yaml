@@ -1,0 +1,128 @@
+# The base of the OLM bundle's ClusterServiceVersion. make bundle fills in the install
+# strategy (the Deployment and RBAC from config/default), the CRD from config/crd,
+# alm-examples from config/samples, the version, the image and createdAt; this file carries
+# what OLM and OperatorHub show about the operator. The icon is config/manifests/icon.svg.
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  annotations:
+    alm-examples: '[]'
+    capabilities: Seamless Upgrades
+    categories: Database, Storage
+    description: Runs the storage nodes of GitDB, distributed Git storage, through adding, draining, replacing and ordered rolling upgrades.
+    repository: https://github.com/hyperspike/gitdb
+    support: Hyperspike
+    operatorframework.io/suggested-namespace: gitdb-operator-system
+  name: gitdb-operator.v0.0.0
+  namespace: placeholder
+spec:
+  apiservicedefinitions: {}
+  customresourcedefinitions:
+    owned:
+    - kind: NodeSet
+      name: nodesets.gitdb.hyperspike.io
+      version: v1alpha1
+      displayName: NodeSet
+      description: A set of GitDB storage nodes, each with its own id, disk, PostgreSQL login and certificates.
+      resources:
+      - {kind: Pod, version: v1}
+      - {kind: PersistentVolumeClaim, version: v1}
+      - {kind: Certificate, version: v1}
+      specDescriptors:
+      - path: replicas
+        displayName: Replicas
+        description: How many active nodes to run. Lowering it drains the newest nodes first.
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:podCount']
+      - path: version
+        displayName: Version
+        description: The release the nodes run. Nodes roll to a new one one at a time, in order.
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:text']
+      - path: image
+        displayName: Image
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:text']
+      - path: storage.size
+        displayName: Disk size
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:text']
+      - path: storage.storageClassName
+        displayName: Storage class
+        x-descriptors: ['urn:alm:descriptor:io.kubernetes:StorageClass']
+      - path: postgres.operatorLogin.secretName
+        displayName: Operator login Secret
+        description: The Secret with the operator's PostgreSQL credentials, as gitdb_operator.
+        x-descriptors: ['urn:alm:descriptor:io.kubernetes:Secret']
+      - path: retire
+        displayName: Retire
+        description: Nodes to drain and remove.
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:advanced']
+      statusDescriptors:
+      - path: readyNodes
+        displayName: Ready nodes
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:podCount']
+      - path: currentVersion
+        displayName: Current version
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:text']
+      - path: belowQuorum
+        displayName: Repositories below quorum
+        x-descriptors: ['urn:alm:descriptor:com.tectonic.ui:text']
+      - path: conditions
+        displayName: Conditions
+        x-descriptors: ['urn:alm:descriptor:io.kubernetes.conditions']
+  description: |
+    gitdb-operator runs the storage nodes of [GitDB](https://github.com/hyperspike/gitdb), a
+    distributed Git storage service that keeps every repository as a Git repository on local
+    NVMe, with three replicas, and its refs in PostgreSQL.
+
+    Nodes aren't interchangeable pods, so a StatefulSet doesn't fit them. The operator runs a
+    **NodeSet**:
+
+    - **Ids are never reused.** A replaced node is a new one, with a new id.
+    - **Scaling down drains first.** A node keeps serving until PostgreSQL shows no replica
+      left on it, then goes, with its login, certificates and disk.
+    - **Lost hosts are replaced.** A node whose disk or host is gone is marked dead, and a
+      new node takes its place while the reconciler re-replicates its repositories.
+    - **Upgrades roll in order**: the reconciler, then nodes one at a time while no repository
+      is below quorum, then the routers.
+
+    One operator runs the NodeSets of any number of GitDB clusters. Each NodeSet names the
+    Secret the operator logs in to its PostgreSQL with. The routers and reconciler are
+    installed with the GitDB Helm chart, with `operator.enabled=false` and `--skip-crds`.
+    It needs cert-manager. See the
+    [gitdb-operator guide](https://docs.hyperspike.io/gitdb/operator/).
+  displayName: GitDB Operator
+  icon:
+  - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIiB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJnaXRkYi1vcGVyYXRvciI+CiAgPHRpdGxlPmdpdGRiLW9wZXJhdG9yPC90aXRsZT4KICA8cGF0aCBkPSJNMTQgMjIgQzE0IDEyIDg2IDEyIDg2IDIyIEw4NiA3OCBDODYgODggMTQgODggMTQgNzggWiIgZmlsbD0iIzJmNWQ4YSIvPgogIDxlbGxpcHNlIGN4PSI1MCIgY3k9IjIyIiByeD0iMzYiIHJ5PSI5IiBmaWxsPSIjNGE3ZmIzIi8+CiAgPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNMzggNDAgTDM4IDcyIi8+CiAgICA8cGF0aCBkPSJNMzggNTYgQzM4IDQ4IDYyIDUyIDYyIDQ0Ii8+CiAgPC9nPgogIDxnIGZpbGw9IiNmZmZmZmYiPgogICAgPGNpcmNsZSBjeD0iMzgiIGN5PSI0MCIgcj0iNiIvPgogICAgPGNpcmNsZSBjeD0iMzgiIGN5PSI3MiIgcj0iNiIvPgogICAgPGNpcmNsZSBjeD0iNjIiIGN5PSI0MiIgcj0iNiIvPgogIDwvZz4KPC9zdmc+Cg==
+    mediatype: image/svg+xml
+  install:
+    spec:
+      deployments: null
+    strategy: ""
+  # The operator reads OLM's target namespaces from olm.targetNamespaces (GITDB_NAMESPACE);
+  # empty watches them all. OLM v1 installs it for all namespaces.
+  installModes:
+  - supported: true
+    type: OwnNamespace
+  - supported: true
+    type: SingleNamespace
+  - supported: true
+    type: MultiNamespace
+  - supported: true
+    type: AllNamespaces
+  keywords:
+  - git
+  - gitdb
+  - storage
+  - database
+  links:
+  - name: Documentation
+    url: https://docs.hyperspike.io/gitdb/operator/
+  - name: Source
+    url: https://github.com/hyperspike/gitdb
+  maintainers:
+  - name: Hyperspike
+    email: dan@hyperspike.io
+  maturity: alpha
+  minKubeVersion: 1.30.0
+  provider:
+    name: Hyperspike
+    url: https://hyperspike.io
+  version: 0.0.0

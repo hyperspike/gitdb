@@ -7,7 +7,7 @@ GitDB on Kubernetes is a Helm chart, [deploy/helm/gitdb](../../deploy/helm/gitdb
 | Routers | Deployment (3), LoadBalancer Service, PDB | Drain on SIGTERM; the grace period covers `drain_delay` + `drain_timeout` |
 | Reconciler | Deployment (2), PDB | One holds the reconciler lock, the other is a hot spare (F16) |
 | Nodes | a `NodeSet`, run by the operator; headless Service; PDB | One pod per node id, each with its own disk, login and certificates |
-| Operator | Deployment (1, or more with leader election) | Logs into PostgreSQL as `gitdb_operator` |
+| Operator | Deployment (1, or more with leader election); or none, with `operator.enabled=false` and an operator from OLM | Logs into PostgreSQL as `gitdb_operator`; [gitdb-operator](../operator.md) |
 | Migrations | a pre-install and pre-upgrade hook Job | `gitdb-admin migrate up` as the migrator |
 | Certificates | cert-manager `Certificate`s | mTLS identities (`spiffe://<td>/<role>/<name>`), PostgreSQL client certificates, the HTTPS certificate |
 | NetworkPolicies | ingress only | Node ports from routers, the reconciler and nodes; git ports from `networkPolicy.gitFrom`; metrics from `networkPolicy.metricsFrom` |
@@ -102,6 +102,7 @@ The operator marks it dead (the reconciler then re-replicates its repos, under-r
 ## Upgrading
 
 ```sh
+kubectl apply --server-side -f deploy/helm/gitdb/crds/   # Helm doesn't upgrade CRDs
 helm upgrade gitdb deploy/helm/gitdb -n gitdb --reuse-values --set image.tag=0.2.0
 ```
 
@@ -146,6 +147,8 @@ Enforce it at admission too (Kyverno's `verifyImages` or the Sigstore policy con
 | `router.drainDelay`, `router.drainTimeout` | 10s, 2m | Must fit in `router.terminationGracePeriodSeconds` (150) |
 | `postgres.auth` | `cert` | `passfile` reads `pgpass` from each service's Secret (nodes always use certificates) |
 | `operator.manageNodeLogins` | `true` | Off before PostgreSQL 16 or with a managed database that provisions logins |
+| `operator.enabled` | `true` | Off when an operator installed through OLM runs every GitDB cluster; install with `--skip-crds` ([gitdb-operator](../operator.md#installing-with-olm)) |
+| `operator.namespaced` | `true` | Watch the release's namespace (a Role); `false` watches every namespace (a ClusterRole) |
 | `networkPolicy.metricsFrom` | the `monitoring` namespace | Who may scrape :9090 |
 | `podMonitor.enabled` | `false` | A Prometheus Operator PodMonitor; the alert rules are in [deploy/monitoring](../../deploy/monitoring) |
 

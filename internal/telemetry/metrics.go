@@ -20,7 +20,11 @@ func NewRegistry() *prometheus.Registry {
 	return reg
 }
 
-// MetricsHandler serves reg in the Prometheus exposition format.
-func MetricsHandler(reg *prometheus.Registry) http.Handler {
-	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
+// MetricsHandler serves reg, and any extra gatherers (a library's own registry, such as
+// controller-runtime's), in the Prometheus exposition format.
+func MetricsHandler(reg *prometheus.Registry, extra ...prometheus.Gatherer) http.Handler {
+	if len(extra) == 0 {
+		return promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
+	}
+	return promhttp.HandlerFor(append(prometheus.Gatherers{reg}, extra...), promhttp.HandlerOpts{Registry: reg})
 }

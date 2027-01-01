@@ -66,7 +66,7 @@ secrets:
   reconciler: gitdb-reconciler
   # Nodes, mounted at /etc/gitdb/shared: [s3-secret-key, secret-finding.key].
   node: gitdb-node
-  # Operator: [pgpass].
+  # Operator: [pgpass], with postgres.auth=passfile. The NodeSet names it as its operator login.
   operator: gitdb-operator
 
 # Settings every service gets as GITDB_<KEY> (design §13), e.g. {WRITE_QUORUM: "2"}.
@@ -134,8 +134,13 @@ nodes:
   affinity: {}
 
 operator:
+  # Run gitdb-operator with the release. Off when one operator runs every GitDB cluster in
+  # the Kubernetes cluster (installed through OLM, docs/operator.md): the chart still makes
+  # the NodeSet and the operator's PostgreSQL login, and that operator reads it from
+  # the NodeSet's spec.postgres.operatorLogin. Install with --skip-crds then: OLM owns the CRD.
+  enabled: true
   replicas: 1
-  # Watch only this release's namespace.
+  # Watch only this release's namespace (a Role); false watches every namespace (a ClusterRole).
   namespaced: true
   # Create node_<id> logins in PostgreSQL and disable retired ones (needs PostgreSQL 16).
   manageNodeLogins: true

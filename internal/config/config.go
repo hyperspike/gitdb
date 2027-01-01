@@ -1,5 +1,10 @@
 package config
 
+import (
+	"slices"
+	"strings"
+)
+
 // Defaults holds every default from design §13, keyed by the setting's name there. It is the
 // only place defaults live: fields name their setting with a `design` tag, and a test checks
 // this map against the §13 table, so a change to one without the other fails CI.
@@ -358,14 +363,32 @@ type Reconciler struct {
 type Operator struct {
 	Common `key:""`
 
-	// Namespace limits the operator to one namespace's NodeSets; empty watches all.
-	Namespace string `key:"namespace" help:"namespace whose NodeSets to run; empty means every namespace"`
+	// Namespace limits the operator to some namespaces' NodeSets: one, or several separated by
+	// commas (OLM's olm.targetNamespaces). Empty watches all.
+	Namespace string `key:"namespace" help:"namespaces whose NodeSets to run, comma-separated; empty means every namespace"`
 	// LeaderElection lets several replicas run with one active, through a Lease.
 	LeaderElection bool `key:"leader_election" help:"elect a leader through a Lease, for more than one replica"`
 	// ManageNodeLogins creates node_<id> logins and disables retired ones. Off when they are
 	// provisioned outside the operator (PostgreSQL before 16, or a managed database).
 	ManageNodeLogins bool     `key:"manage_node_logins" default:"true" help:"create and disable the nodes' PostgreSQL logins"`
 	Resync           Duration `key:"resync" default:"15s" help:"how often each NodeSet is looked at when nothing in Kubernetes changes"`
+	// Concurrency is how many NodeSets are reconciled at once.
+	Concurrency int `key:"concurrency" default:"1" help:"how many NodeSets to reconcile at once"`
 
 	HeartbeatTTL Duration `key:"heartbeat_ttl" design:"heartbeat_ttl"`
+}
+
+// OptionalKeys are the Common settings the operator may go without: pg.dsn is needed only for NodeSets without spec.postgres.operatorLogin. An
+// operator that runs several GitDB clusters (an OLM install) has none of its own.
+func (*Operator) OptionalKeys() []string { return []string{"pg.dsn"} }
+
+// Namespaces are the namespaces Namespace lists; none means every namespace.
+func (o *Operator) Namespaces() []string {
+	var out []string
+	for _, n := range strings.Split(o.Namespace, ",") {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }

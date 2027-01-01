@@ -1,0 +1,11 @@
+# role.yaml is generated from the +kubebuilder:rbac markers on the reconciler (make manifests).
+resources:
+- service_account.yaml
+- role.yaml
+- role_binding.yaml
+- leader_election_role.yaml
+- leader_election_role_binding.yaml
+# For cluster admins to grant: who may edit or read NodeSets. The operator doesn't use them.
+- nodeset_admin_role.yaml
+- nodeset_editor_role.yaml
+- nodeset_viewer_role.yaml

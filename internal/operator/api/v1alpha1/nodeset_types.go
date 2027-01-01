@@ -1,47 +1,72 @@
-// Package v1alpha1 is the gitdb.hyperspike.io/v1alpha1 API: the NodeSet that gitdb-operator
-// runs (M4.K1).
-//
-// +kubebuilder:object:generate=true
-// +groupName=gitdb.hyperspike.io
 package v1alpha1
-
-//go:generate go tool -modfile=../../../../tools/go.mod controller-gen object crd paths=. output:crd:dir=../../../../deploy/helm/gitdb/crds
 
 import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// GroupVersion is gitdb.hyperspike.io/v1alpha1.
-var GroupVersion = schema.GroupVersion{Group: "gitdb.hyperspike.io", Version: "v1alpha1"}
+// Condition types of a NodeSet.
+const (
+	// ConditionAvailable is True while at least spec.replicas nodes are ready.
+	ConditionAvailable = "Available"
+	// ConditionDatabaseReachable is True while the operator can read the set's PostgreSQL.
+	ConditionDatabaseReachable = "DatabaseReachable"
+	// ConditionRolling is True while a node's pod is being replaced for a new version or pod
+	// spec; False says why nothing rolls (UpToDate, or what a roll waits for).
+	ConditionRolling = "Rolling"
+)
 
-// AddToScheme adds the types to a scheme.
-func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &NodeSet{}, &NodeSetList{})
-	metav1.AddToGroupVersion(s, GroupVersion)
-	return nil
-}
+// Condition reasons.
+const (
+	ReasonReadyNodes     = "ReadyNodes"
+	ReasonConnected      = "Connected"
+	ReasonNoCredentials  = "NoCredentials"
+	ReasonDatabaseError  = "Error"
+	ReasonUpToDate       = "UpToDate"
+	ReasonRolling        = "Rolling"
+	ReasonNodeNotReady   = "NodeNotReady"
+	ReasonWaitingForGate = "WaitingForGate"
+	ReasonBelowQuorum    = "BelowQuorum"
+)
+
+// NodePhase is where a node is in its lifecycle.
+// +kubebuilder:validation:Enum=Active;Retiring;Lost
+type NodePhase string
+
+const (
+	// NodeActive counts towards spec.replicas.
+	NodeActive NodePhase = "Active"
+	// NodeRetiring is draining; it is removed once no replica is left on it.
+	NodeRetiring NodePhase = "Retiring"
+	// NodeLost was marked dead; its replicas are being replaced, and it is removed.
+	NodeLost NodePhase = "Lost"
+)
 
 // NodeSet is a set of gitdb-node pods, each with its own id, disk, login and certificates.
 // Ids are <name>-<serial> and never reused: a dead node can't come back under its id
 // (design §7), so a replaced node is a new one.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:shortName=gns,categories=gitdb
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 52",message="a NodeSet's name is at most 52 characters: its node ids, <name>-<serial>, are pod hostnames"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.retire) || self.spec.retire.all(id, id.startsWith(self.metadata.name + '-'))",message="spec.retire names nodes of this set, <name>-<serial>"
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.activeNodes
 // +kubebuilder:printcolumn:name="Desired",type=integer,JSONPath=`.spec.replicas`
 // +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyNodes`
 // +kubebuilder:printcolumn:name="Retiring",type=integer,JSONPath=`.status.retiringNodes`
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.status.currentVersion`
+// +kubebuilder:printcolumn:name="Available",type=string,JSONPath=`.status.conditions[?(@.type=="Available")].status`,priority=1
+// +kubebuilder:printcolumn:name="Rolling",type=string,JSONPath=`.status.conditions[?(@.type=="Rolling")].reason`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type NodeSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   NodeSetSpec   `json:"spec"`
+	// +required
+	Spec NodeSetSpec `json:"spec"`
+	// +optional
 	Status NodeSetStatus `json:"status,omitempty"`
 }
 
@@ -65,15 +90,22 @@ type NodeSetSpec struct {
 	// one at a time, only after the gating Deployment (Gates.Before) has rolled out at it, and
 	// only while no repo is below quorum.
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
 	Version string `json:"version"`
 
-	Image           string            `json:"image"`
+	// Image is gitdb-node's image, at Version.
+	// +kubebuilder:validation:MinLength=1
+	Image string `json:"image"`
+	// +kubebuilder:validation:Enum=Always;IfNotPresent;Never
+	// +optional
 	ImagePullPolicy corev1.PullPolicy `json:"imagePullPolicy,omitempty"`
 	// +optional
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
 	// ServiceName is the headless Service that gives each pod <id>.<service>.<namespace>.svc,
 	// the address peers dial (control_advertise, bulk_advertise).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
 	ServiceName string `json:"serviceName"`
 
 	Storage StorageSpec `json:"storage"`
@@ -97,6 +129,9 @@ type NodeSetSpec struct {
 
 	// Retire names nodes to drain and remove, e.g. before their host is decommissioned. A
 	// replacement is created at once, since a retiring node doesn't count towards Replicas.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=63
 	// +optional
 	Retire []string `json:"retire,omitempty"`
 
@@ -124,7 +159,9 @@ type StorageSpec struct {
 type PostgresSpec struct {
 	// Hosts is host:port[,host:port...]; with several, target_session_attrs=read-write
 	// follows a failover (M2.P1).
-	Hosts    string `json:"hosts"`
+	// +kubebuilder:validation:MinLength=1
+	Hosts string `json:"hosts"`
+	// +kubebuilder:validation:MinLength=1
 	Database string `json:"database"`
 	// Params are extra DSN parameters, e.g. connect_timeout=5.
 	// +optional
@@ -133,12 +170,33 @@ type PostgresSpec struct {
 	// Unset, the PostgreSQL client certificate's issuer CA (its ca.crt) is used.
 	// +optional
 	RootCA *corev1.SecretKeySelector `json:"rootCA,omitempty"`
+	// OperatorLogin is how the operator itself logs in to this set's database, as
+	// gitdb_operator (migration 0022). Unset, it uses its own pg.dsn, if it has one: an
+	// operator that runs several GitDB clusters (installed through OLM, say) needs it set.
+	// +optional
+	OperatorLogin *OperatorLogin `json:"operatorLogin,omitempty"`
+}
+
+// OperatorLogin names the Secret, in the NodeSet's namespace, that holds the operator's
+// PostgreSQL credentials: a client certificate with CN gitdb_operator (tls.crt and tls.key,
+// and ca.crt unless PostgresSpec.RootCA is set, as a cert-manager Certificate writes them), or
+// a password (password), or a passfile (pgpass). The operator reads it when it connects and
+// again whenever the Secret changes, so a renewed certificate is picked up.
+type OperatorLogin struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	SecretName string `json:"secretName"`
+	// User is the login; default gitdb_operator.
+	// +optional
+	User string `json:"user,omitempty"`
 }
 
 // CertificatesSpec says how each node's certificates are issued. The operator makes
 // cert-manager Certificates: one for mTLS (spiffe://<trust domain>/node/<id>, design
 // §11.7) and one for PostgreSQL (CN node_<id>).
 type CertificatesSpec struct {
+	// Issuer signs each node's mTLS certificate (and its PostgreSQL one, unless Postgres is
+	// set): a CA issuer for the cluster CA.
 	Issuer IssuerRef `json:"issuer"`
 	// Postgres is the issuer of the PostgreSQL client certificate; unset uses Issuer.
 	// +optional
@@ -154,8 +212,10 @@ type CertificatesSpec struct {
 
 // IssuerRef is a cert-manager issuer.
 type IssuerRef struct {
+	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
 	// +kubebuilder:default=Issuer
+	// +kubebuilder:validation:Enum=Issuer;ClusterIssuer
 	// +optional
 	Kind string `json:"kind,omitempty"`
 	// +kubebuilder:default=cert-manager.io
@@ -171,10 +231,14 @@ type GatesSpec struct {
 	Before string `json:"before,omitempty"`
 	// After are Deployments held paused until every node runs Version (the routers): routers
 	// call every node RPC, so they go last. The operator unpauses them.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=253
 	// +optional
 	After []string `json:"after,omitempty"`
 	// Quorum is write_quorum; a node rolls only while no repo has fewer healthy replicas.
 	// Default 2.
+	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Quorum int32 `json:"quorum,omitempty"`
 }
@@ -224,11 +288,14 @@ type NodeSetStatus struct {
 	// BelowQuorum is the repos below write quorum at the last look.
 	// +optional
 	BelowQuorum int32 `json:"belowQuorum"`
+	// +listType=map
+	// +listMapKey=id
 	// +optional
 	Nodes []NodeStatus `json:"nodes,omitempty"`
-	// +optional
+	// Conditions: Available, DatabaseReachable and Rolling.
 	// +listType=map
 	// +listMapKey=type
+	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
@@ -237,7 +304,7 @@ type NodeStatus struct {
 	ID string `json:"id"`
 	// Phase: Active, Retiring (draining; removed once its replicas have moved) or Lost
 	// (marked dead; its replicas are being replaced, and it is removed).
-	Phase string `json:"phase"`
+	Phase NodePhase `json:"phase"`
 	// State is the node's row in PostgreSQL: active, draining or dead, or empty before its
 	// first heartbeat.
 	// +optional

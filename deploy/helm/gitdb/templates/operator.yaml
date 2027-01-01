@@ -3,45 +3,48 @@
 {{- $certAuth := eq .Values.postgres.auth "cert" -}}
 # gitdb-operator runs the NodeSet (M4.K1). It logs into PostgreSQL as gitdb_operator
 # (migration 0022): node and replica counts, node states, and per-node logins; never a repo's
-# name or a ref. It needs no mTLS certificate: it calls no node.
+# name or a ref. It needs no mTLS certificate: it calls no node. The login is the NodeSet's
+# spec.postgres.operatorLogin; the operator here also gets it as its pg.dsn, for a NodeSet
+# CRD too old to carry that field (Helm doesn't upgrade CRDs).
+{{- if $certAuth }}
+# Its login, which the NodeSet names; made even when another operator (OLM's) runs it.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-pg
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+spec:
+  secretName: {{ $name }}-pg
+  commonName: gitdb_operator
+  usages: [client auth, digital signature]
+  duration: {{ .Values.certificates.duration }}
+  renewBefore: {{ .Values.certificates.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {{- include "gitdb.pgIssuerRef" . | nindent 4 }}
+{{- end }}
+{{- if .Values.operator.enabled }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $name }}
   labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
 ---
+# The rules are config/rbac/role.yaml's, made from the operator's +kubebuilder:rbac markers
+# (make manifests copies them to files/).
+{{- $rules := (.Files.Get "files/operator-role.yaml" | fromYaml).rules }}
+{{- if .Values.operator.namespaced }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $name }}
   labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
 rules:
-- apiGroups: [gitdb.hyperspike.io]
-  resources: [nodesets]
-  verbs: [get, list, watch, update, patch]
-- apiGroups: [gitdb.hyperspike.io]
-  resources: [nodesets/status]
-  verbs: [get, update, patch]
-- apiGroups: [""]
-  resources: [pods, persistentvolumeclaims]
-  verbs: [get, list, watch, create, delete, patch]
-# Only the certificate Secrets of retired nodes, by name.
-- apiGroups: [""]
-  resources: [secrets]
-  verbs: [delete]
-- apiGroups: [cert-manager.io]
-  resources: [certificates]
-  verbs: [get, list, watch, create, update, delete]
-# The upgrade gates: read the reconciler's rollout, unpause the routers.
-- apiGroups: [apps]
-  resources: [deployments]
-  verbs: [get, list, watch, patch]
+{{- toYaml $rules | nindent 0 }}
+# Leader election, in the operator's namespace.
 - apiGroups: [coordination.k8s.io]
   resources: [leases]
   verbs: [get, list, watch, create, update, patch, delete]
-- apiGroups: ["", events.k8s.io]
-  resources: [events]
-  verbs: [create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -61,6 +64,34 @@ rules:
 - apiGroups: [""]
   resources: [persistentvolumes, nodes]
   verbs: [get, list, watch]
+{{- else }}
+# Every namespace's NodeSets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ $name }}
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+rules:
+{{- toYaml $rules | nindent 0 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-leader-election
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+rules:
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-leader-election
+  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-leader-election}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -69,22 +100,6 @@ metadata:
   labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Namespace }}-{{ $name }}}
 subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}]
-{{- if $certAuth }}
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: {{ $name }}-pg
-  labels: {{- include "gitdb.labels" $ctx | nindent 4 }}
-spec:
-  secretName: {{ $name }}-pg
-  commonName: gitdb_operator
-  usages: [client auth, digital signature]
-  duration: {{ .Values.certificates.duration }}
-  renewBefore: {{ .Values.certificates.renewBefore }}
-  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
-  issuerRef: {{- include "gitdb.pgIssuerRef" . | nindent 4 }}
-{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -158,3 +173,4 @@ spec:
       {{- end }}
       - name: tmp
         emptyDir: {}
+{{- end }}

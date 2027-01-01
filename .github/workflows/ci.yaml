@@ -80,6 +80,8 @@ jobs:
         with:
           job: test
       - run: make test
+      # The operator against a real API server, with the CRD as generated.
+      - run: make test-envtest
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
@@ -131,6 +133,18 @@ jobs:
 
   # Trivy on the tree (settings in trivy.yaml): vulnerable Go dependencies and committed
   # secrets fail the build; Kubernetes, Helm and Dockerfile misconfigurations are reported only.
+  # The OLM bundle is made for each release, not committed: check it still generates from
+  # config/manifests and passes operator-sdk's operatorframework validation.
+  olm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: go
+        uses: ./.github/actions/setup-go
+        with:
+          job: olm
+      - run: make bundle VERSION=v0.0.1
+
   trivy:
     runs-on: ubuntu-latest
     steps:

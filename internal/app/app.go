@@ -43,6 +43,8 @@ type Deps struct {
 	HTTP net.Listener
 	// Ready is called once the service is ready (tests use it instead of polling /readyz).
 	Ready func()
+	// Gatherers are served on /metrics beside Registry: registries a library keeps itself.
+	Gatherers []prometheus.Gatherer
 }
 
 func (d *Deps) defaults(service, instance string, c config.Common) {
@@ -74,7 +76,7 @@ func (h *health) isReady() bool { return h.ready.Load() && (h.check == nil || h.
 // serveHTTP serves metrics and health until ctx ends.
 func serveHTTP(ctx context.Context, d Deps, addr string, h *health) error {
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", telemetry.MetricsHandler(d.Registry))
+	mux.Handle("/metrics", telemetry.MetricsHandler(d.Registry, d.Gatherers...))
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if !h.isReady() {

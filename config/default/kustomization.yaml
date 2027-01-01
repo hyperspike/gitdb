@@ -1,0 +1,9 @@
+# gitdb-operator on its own, with its CRD: kubectl apply -k config/default. This is also what
+# the OLM bundle is made from (config/manifests).
+namespace: gitdb-operator-system
+labels:
+- pairs: {app.kubernetes.io/part-of: gitdb}
+resources:
+- ../crd
+- ../rbac
+- ../manager

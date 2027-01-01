@@ -3,10 +3,9 @@ package operator
 import (
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -114,6 +114,12 @@ func (f *fakeDB) state(id string) string {
 	return ""
 }
 
+// fixedDB gives every NodeSet the same database.
+type fixedDB struct{ db DB }
+
+func (f fixedDB) For(context.Context, *v1alpha1.NodeSet) (DB, error) { return f.db, nil }
+func (fixedDB) Forget(types.NamespacedName)                          {}
+
 type harness struct {
 	t   *testing.T
 	c   client.Client
@@ -145,7 +151,7 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 	c := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&v1alpha1.NodeSet{}).
 		WithObjects(append([]client.Object{ns}, objs...)...).Build()
 	h := &harness{t: t, c: c, db: newFakeDB(), now: time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)}
-	h.r = &Reconciler{Client: c, DB: h.db, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	h.r = &Reconciler{Client: c, DBs: fixedDB{h.db},
 		ManageLogins: true, Alive: 30 * time.Second, Resync: 10 * time.Second, Now: func() time.Time { return h.now }}
 	return h
 }
@@ -248,7 +254,16 @@ func (h *harness) up() {
 
 func TestAddNodes(t *testing.T) {
 	h := newHarness(t)
+	rec := events.NewFakeRecorder(16)
+	h.r.Recorder = rec
 	h.up()
+	var added []string
+	for len(rec.Events) > 0 {
+		if e := <-rec.Events; strings.Contains(e, "NodeAdded") {
+			added = append(added, e)
+		}
+	}
+	eq(t, "events", added, []string{"Normal NodeAdded added node node-0", "Normal NodeAdded added node node-1", "Normal NodeAdded added node node-2"})
 	eq(t, "pvcs", h.pvcs(), map[string]string{"node-0": "", "node-1": "", "node-2": ""})
 	eq(t, "certs", h.certs(), []string{"node-0-mtls", "node-0-pg", "node-1-mtls", "node-1-pg", "node-2-mtls", "node-2-pg"})
 	eq(t, "logins", h.db.logins, map[string]bool{"node_node-0": true, "node_node-1": true, "node_node-2": true})
