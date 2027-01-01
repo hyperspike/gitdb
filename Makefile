@@ -2,8 +2,8 @@ GOLANGCI_LINT_VERSION ?= v2.16.0
 BIN := $(CURDIR)/bin
 GOTOOL := go tool -modfile=tools/go.mod
 
-.PHONY: dev-down help generate lint test test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 k8s-chart images chart-check monitoring-check tools clean \
-	helm-package helm-verify helm-index diagrams diagrams-mermaid diagrams-render
+.PHONY: dev-down help generate lint test test-envtest test-integration test-e2e fuzz audit dev soak maint-load pg-pitr-test failover gameday frontdoor frontdoor-f27 k8s-chart images chart-check manifests monitoring-check tools clean \
+	helm-package helm-verify helm-index bundle bundle-build bundle-push catalog catalog-build catalog-push diagrams diagrams-mermaid diagrams-render
 
 ## help: list targets
 help:
@@ -29,6 +29,13 @@ test:
 	@go test -race ./...
 	@cd api && go test -race ./...
 	@cd tools && go test ./...
+
+## test-envtest: gitdb-operator against a real API server and the CRD in config/crd (envtest);
+## setup-envtest fetches the binaries for ENVTEST_K8S_VERSION once
+ENVTEST_K8S_VERSION ?= 1.37.0
+test-envtest:
+	@KUBEBUILDER_ASSETS="$$($(GOTOOL) setup-envtest use -i -p path $(ENVTEST_K8S_VERSION) 2>/dev/null || $(GOTOOL) setup-envtest use -p path $(ENVTEST_K8S_VERSION))" \
+		go test -race -count=1 -run Envtest ./internal/operator/
 
 ## test-integration: tests that need Docker (PostgreSQL via testcontainers) and failpoints
 test-integration:
@@ -111,9 +118,16 @@ images:
 chart-check:
 	@helm lint deploy/helm/gitdb --set router.https.dnsNames='{git.example.com}'
 	@helm template gitdb deploy/helm/gitdb --set router.https.dnsNames='{git.example.com}' >/dev/null
-	@sum() { cat deploy/helm/gitdb/crds/*.yaml internal/operator/api/v1alpha1/zz_generated.deepcopy.go | shasum; }; \
-		before=$$(sum); (cd internal/operator/api/v1alpha1 && go generate .); \
-		[ "$$before" = "$$(sum)" ] || { echo "chart-check: the NodeSet CRD or deepcopy was stale; regenerated, review and commit" >&2; exit 1; }
+	@sum() { cat deploy/helm/gitdb/crds/*.yaml deploy/helm/gitdb/files/*.yaml config/crd/bases/*.yaml config/rbac/role.yaml internal/operator/api/v1alpha1/zz_generated.deepcopy.go | shasum; }; \
+		before=$$(sum); $(MAKE) -s manifests; \
+		[ "$$before" = "$$(sum)" ] || { echo "chart-check: the NodeSet CRD, the operator's RBAC or deepcopy was stale; regenerated, review and commit" >&2; exit 1; }
+
+## manifests: regenerate the NodeSet CRD and deepcopy, and the operator's RBAC from its
+## +kubebuilder:rbac markers, into config/ and the chart
+manifests:
+	@mkdir -p deploy/helm/gitdb/files
+	@(cd internal/operator/api/v1alpha1 && go generate .)
+	@(cd internal/operator && go generate .)
 
 # The release's chart: VERSION (v1.2.3) without its "v" is the chart's version and appVersion.
 CHART_DIR := deploy/helm/gitdb
@@ -146,6 +160,62 @@ helm-verify:
 ## release's chart, KEYS and a page on adding the repository (needs gh)
 helm-index:
 	@scripts/helm-index.sh dist/pages $(CHART_PAGES_URL)
+
+# OLM (docs/operator.md, "Installing with OLM"). The bundle is made for each release from
+# config/manifests and isn't committed; its version is the chart's, VERSION without its "v".
+OPERATOR_SDK_VERSION ?= v1.42.3
+OPM_VERSION ?= v1.74.0
+OPERATOR_SDK = $(BIN)/operator-sdk-$(OPERATOR_SDK_VERSION)
+OPM = $(BIN)/opm-$(OPM_VERSION)
+OPERATOR_IMG ?= ghcr.io/hyperspike/gitdb-operator:$(CHART_VERSION)
+BUNDLE_REPO ?= ghcr.io/hyperspike/gitdb-operator-bundle
+BUNDLE_IMG ?= $(BUNDLE_REPO):$(CHART_VERSION)
+CATALOG_IMG ?= ghcr.io/hyperspike/gitdb-operator-catalog:latest
+BUNDLE_CHANNEL ?= stable
+CONTAINER_TOOL ?= docker
+HOST_OS = $(shell go env GOHOSTOS)
+HOST_ARCH = $(shell go env GOHOSTARCH)
+
+## bundle: the OLM bundle in dist/bundle for VERSION=v1.2.3 (OPERATOR_IMG, default the
+## release's operator image), validated with operator-sdk's operatorframework suite
+bundle: $(OPERATOR_SDK)
+	@test -n "$(VERSION)" || { echo "VERSION is required, e.g. VERSION=v1.2.3" >&2; exit 1; }
+	@OPERATOR_SDK=$(OPERATOR_SDK) scripts/olm.sh bundle $(CHART_VERSION) $(OPERATOR_IMG)
+
+## bundle-build, bundle-push: the bundle image BUNDLE_IMG, from dist/bundle
+bundle-build:
+	@$(CONTAINER_TOOL) build -f bundle.Dockerfile -t $(BUNDLE_IMG) .
+bundle-push:
+	@$(CONTAINER_TOOL) push $(BUNDLE_IMG)
+
+## catalog: the file-based catalog of every release's bundle in dist/catalog (the bundle
+## images must be pushed); catalog-build, catalog-push: its image, CATALOG_IMG
+catalog: $(OPM)
+	@OPM=$(OPM) scripts/olm.sh catalog dist/catalog $(BUNDLE_CHANNEL) $(BUNDLE_REPO)
+catalog-build:
+	@$(CONTAINER_TOOL) build -f scripts/olm/catalog.Dockerfile -t $(CATALOG_IMG) dist
+catalog-push:
+	@$(CONTAINER_TOOL) push $(CATALOG_IMG)
+
+# operator-sdk and opm come from their GitHub releases, checked against the release's
+# checksums, since they build what is published.
+$(OPERATOR_SDK):
+	@$(call download-tool,$@,https://github.com/operator-framework/operator-sdk/releases/download/$(OPERATOR_SDK_VERSION),operator-sdk_$(HOST_OS)_$(HOST_ARCH))
+$(OPM):
+	@$(call download-tool,$@,https://github.com/operator-framework/operator-registry/releases/download/$(OPM_VERSION),$(HOST_OS)-$(HOST_ARCH)-opm)
+
+DOWNLOAD_CURL = curl -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 --retry-all-errors
+define download-tool
+mkdir -p $(BIN); \
+echo "Downloading $(2)/$(3)"; \
+$(DOWNLOAD_CURL) -o $(1).tmp $(2)/$(3); \
+want=$$($(DOWNLOAD_CURL) $(2)/checksums.txt | awk '$$2 == "$(3)" { print $$1 }'); \
+got=$$( (sha256sum $(1).tmp 2>/dev/null || shasum -a 256 $(1).tmp) | awk '{ print $$1 }'); \
+if [ -z "$$want" ] || [ "$$want" != "$$got" ]; then \
+  echo "checksum mismatch for $(3): want '$$want', got '$$got'" >&2; rm -f $(1).tmp; exit 1; \
+fi; \
+chmod +x $(1).tmp; mv $(1).tmp $(1)
+endef
 
 ## failover: kill the Patroni primary under a push workload (F12; needs `make dev`)
 failover:

@@ -20,6 +20,8 @@ gitdb-operator, which runs the nodes on Kubernetes.
 - [Verifying releases](signing.md): checking the images' and the chart's signatures.
 - [Kubernetes](ops/kubernetes.md): what the chart runs, its prerequisites, node lifecycle and
   the values worth knowing.
+- [gitdb-operator](operator.md): the NodeSet, installing the operator with OLM, its
+  PostgreSQL login, conditions and permissions.
 
 ## Operating
 

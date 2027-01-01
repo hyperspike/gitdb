@@ -1,0 +1,29 @@
+# Three nodes of a GitDB cluster whose routers and reconciler are already running (the Helm
+# chart with operator.enabled=false makes this NodeSet, and everything it names, itself).
+apiVersion: gitdb.hyperspike.io/v1alpha1
+kind: NodeSet
+metadata:
+  name: gitdb-node
+  namespace: gitdb
+spec:
+  replicas: 3
+  version: "0.1.0"
+  image: ghcr.io/hyperspike/gitdb-node:0.1.0
+  serviceName: gitdb-node
+  storage:
+    storageClassName: local-nvme
+    size: 500Gi
+  postgres:
+    hosts: pg-a.db:5432,pg-b.db:5432
+    database: gitdb
+    # A Secret with a client certificate for gitdb_operator (a cert-manager Certificate's).
+    operatorLogin:
+      secretName: gitdb-operator-pg
+  certificates:
+    issuer: {name: gitdb-ca, kind: Issuer}
+    trustDomain: gitdb
+  sharedSecret: gitdb-node
+  gates:
+    before: gitdb-reconciler
+    after: [gitdb-router]
+    quorum: 2

@@ -1,0 +1,7 @@
+# The input to make bundle: the CSV base, config/default (the Deployment, RBAC and CRD), the
+# samples (alm-examples) and the scorecard tests. OLM installs and upgrades the CRD.
+resources:
+- bases/gitdb-operator.clusterserviceversion.yaml
+- ../default
+- ../samples
+- ../scorecard

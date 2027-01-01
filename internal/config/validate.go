@@ -13,6 +13,10 @@ func Validate(cfg any) error {
 	if err != nil {
 		return err
 	}
+	var optional []string
+	if o, ok := cfg.(interface{ OptionalKeys() []string }); ok {
+		optional = o.OptionalKeys()
+	}
 	var errs []error
 	for _, f := range fs {
 		switch v := f.v.Interface().(type) {
@@ -33,7 +37,7 @@ func Validate(cfg any) error {
 				errs = append(errs, fmt.Errorf("%s must be between 0 and 1, got %g", f.key, v))
 			}
 		case string:
-			if f.required && v == "" {
+			if f.required && v == "" && !slices.Contains(optional, f.key) {
 				errs = append(errs, fmt.Errorf("%s is required (flag --%s or env %s)", f.key, f.flagName(), f.envName()))
 			}
 			if f.key == "log.level" && !slices.Contains([]string{"debug", "info", "warn", "error"}, v) {

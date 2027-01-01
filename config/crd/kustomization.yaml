@@ -1,0 +1,3 @@
+# The NodeSet CRD, generated from internal/operator/api/v1alpha1 (make manifests).
+resources:
+- bases/gitdb.hyperspike.io_nodesets.yaml

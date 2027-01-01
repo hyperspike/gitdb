@@ -1,0 +1,23 @@
+# The kubebuilder project file (https://book.kubebuilder.io/reference/project-config.html):
+# what operator-sdk's bundle tooling reads to know the layout. gitdb-operator isn't scaffolded
+# by kubebuilder; it follows its conventions with its API under internal/operator/api and its
+# command in cmd/gitdb-operator (docs/operator.md, "Development").
+domain: hyperspike.io
+layout:
+- go.kubebuilder.io/v4
+plugins:
+  manifests.sdk.operatorframework.io/v2: {}
+  scorecard.sdk.operatorframework.io/v2: {}
+projectName: gitdb-operator
+repo: github.com/hyperspike/gitdb
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: hyperspike.io
+  group: gitdb
+  kind: NodeSet
+  path: github.com/hyperspike/gitdb/internal/operator/api/v1alpha1
+  version: v1alpha1
+version: "3"

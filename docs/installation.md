@@ -2,7 +2,8 @@
 
 GitDB installs on Kubernetes with one Helm chart. The chart runs the routers and the
 reconciler, and gitdb-operator, which runs the storage nodes. What each piece is and why the
-nodes need an operator is in [Kubernetes](ops/kubernetes.md).
+nodes need an operator is in [Kubernetes](ops/kubernetes.md). To run one operator for every
+GitDB cluster, installed through OLM, see [gitdb-operator](operator.md#installing-with-olm).
 
 ## Prerequisites
 
@@ -89,7 +90,9 @@ helm repo update
 helm upgrade gitdb gitdb/gitdb --namespace gitdb --reuse-values --version 0.3.0
 ```
 
-The migrations run first, in a pre-upgrade hook. Then the reconciler rolls, then the nodes one
+Helm doesn't upgrade CRDs: apply the release's NodeSet CRD first
+([gitdb-operator: upgrading](operator.md#upgrading)). The migrations run first, in a
+pre-upgrade hook. Then the reconciler rolls, then the nodes one
 at a time while no repository is below quorum, then the routers. Don't pass `--wait`: Helm
 would wait on the routers, which the operator holds until the nodes have rolled. Watch
 `kubectl get nodeset` instead. [Kubernetes: upgrading](ops/kubernetes.md#upgrading) has the

@@ -1,0 +1,16 @@
+# Grants viewer access to NodeSets. It aggregates into the cluster's built-in view role.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gitdb-nodeset-viewer
+  labels:
+    app.kubernetes.io/name: gitdb-operator
+    app.kubernetes.io/managed-by: kustomize
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+- apiGroups: [gitdb.hyperspike.io]
+  resources: [nodesets]
+  verbs: [get, list, watch]
+- apiGroups: [gitdb.hyperspike.io]
+  resources: [nodesets/status]
+  verbs: [get]

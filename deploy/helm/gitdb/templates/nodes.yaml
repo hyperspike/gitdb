@@ -61,6 +61,13 @@ spec:
     {{- if .Values.postgres.rootCA.secret }}
     rootCA: {name: {{ .Values.postgres.rootCA.secret }}, key: {{ .Values.postgres.rootCA.key }}}
     {{- end }}
+    # The operator's own login, as gitdb_operator: its client certificate, or its passfile.
+    operatorLogin:
+      {{- if eq .Values.postgres.auth "cert" }}
+      secretName: {{ include "gitdb.fullname" . }}-operator-pg
+      {{- else }}
+      secretName: {{ .Values.secrets.operator }}
+      {{- end }}
   certificates:
     issuer: {{- include "gitdb.issuerRef" .Values.certificates.issuer | nindent 6 }}
     {{- with .Values.certificates.postgresIssuer }}{{ if .name }}

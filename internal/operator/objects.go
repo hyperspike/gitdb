@@ -32,9 +32,9 @@ const (
 	// AnnHash on a pod is the hash of the NodeSet fields it was built from.
 	AnnHash = "gitdb.hyperspike.io/pod-hash"
 
-	PhaseActive   = "Active"
-	PhaseRetiring = "Retiring"
-	PhaseLost     = "Lost"
+	PhaseActive   = v1alpha1.NodeActive
+	PhaseRetiring = v1alpha1.NodeRetiring
+	PhaseLost     = v1alpha1.NodeLost
 )
 
 // Ports and paths in a node's pod.

@@ -1,0 +1,14 @@
+# Leader election, in the operator's own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gitdb-operator-leader-election
+  namespace: system
+  labels: {app.kubernetes.io/name: gitdb-operator, app.kubernetes.io/managed-by: kustomize}
+rules:
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [events.k8s.io]
+  resources: [events]
+  verbs: [create, patch]

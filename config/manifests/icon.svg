@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="gitdb-operator">
+  <title>gitdb-operator</title>
+  <path d="M14 22 C14 12 86 12 86 22 L86 78 C86 88 14 88 14 78 Z" fill="#2f5d8a"/>
+  <ellipse cx="50" cy="22" rx="36" ry="9" fill="#4a7fb3"/>
+  <g fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round">
+    <path d="M38 40 L38 72"/>
+    <path d="M38 56 C38 48 62 52 62 44"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="38" cy="40" r="6"/>
+    <circle cx="38" cy="72" r="6"/>
+    <circle cx="62" cy="42" r="6"/>
+  </g>
+</svg>
